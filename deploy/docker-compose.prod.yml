@@ -1,0 +1,77 @@
+# Reference production topology (single host). Put a TLS-terminating proxy
+# (Caddy / Nginx / a cloud load balancer) in front and route:
+#   api.example.com  -> api:3000      (REST + /realtime websockets + /media)
+#   order.example.com -> customer:8080
+#   app.example.com   -> staff:8080
+#   admin.example.com -> platform:8080  (restrict by IP / VPN)
+# Secrets come from an .env file that is NOT committed (see docs/DEPLOYMENT.md).
+name: dinecore
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: dinecore
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?}
+      DINECORE_OWNER_PASSWORD: ${DINECORE_OWNER_PASSWORD:?}
+      DINECORE_APP_PASSWORD: ${DINECORE_APP_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ../db/bootstrap:/dinecore/bootstrap:ro
+      - ../db/docker-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d dinecore']
+      interval: 10s
+    # No published port: only the API and the migrator reach the database.
+
+  migrate:
+    image: node:24-alpine
+    working_dir: /repo
+    command: ['sh', '-c', 'npm ci --ignore-scripts --no-audit --no-fund && node tools/db/migrate.mjs']
+    environment:
+      DATABASE_MIGRATION_URL: postgresql://dinecore_owner:${DINECORE_OWNER_PASSWORD}@db:5432/dinecore
+    volumes:
+      - ..:/repo:ro
+      - migrate_node_modules:/repo/node_modules
+    depends_on:
+      db: { condition: service_healthy }
+    restart: 'no'
+
+  api:
+    image: ${REGISTRY:-dinecore}/api:${TAG:-latest}
+    restart: always
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://dinecore_app:${DINECORE_APP_PASSWORD}@db:5432/dinecore
+      TRUST_PROXY: '1'
+    volumes:
+      - media:/data/media
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    read_only: true
+    tmpfs: ['/tmp']
+    security_opt: ['no-new-privileges:true']
+    cap_drop: ['ALL']
+
+  customer:
+    image: ${REGISTRY:-dinecore}/customer-web:${TAG:-latest}
+    restart: always
+    environment:
+      API_ORIGIN: ${API_ORIGIN:?}
+      EXTRA_CONNECT_SRC: https://raw.githubusercontent.com   # only needed for the demo 3D model
+  staff:
+    image: ${REGISTRY:-dinecore}/staff-web:${TAG:-latest}
+    restart: always
+    environment: { API_ORIGIN: '${API_ORIGIN:?}' }
+  platform:
+    image: ${REGISTRY:-dinecore}/platform-admin:${TAG:-latest}
+    restart: always
+    environment: { API_ORIGIN: '${API_ORIGIN:?}' }
+
+volumes:
+  pgdata:
+  media:
+  migrate_node_modules:

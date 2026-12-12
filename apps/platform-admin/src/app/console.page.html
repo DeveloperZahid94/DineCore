@@ -1,0 +1,175 @@
+<header class="top">
+  <div class="brand"><span class="mark" aria-hidden="true"><dc-icon name="shield" [size]="18" /></span><strong>DineCore Platform</strong></div>
+  <div class="me">
+    <span class="who"><span class="avatar">{{ (auth.admin()?.fullName ?? '?').charAt(0) }}</span><span class="dc-faint">{{ auth.admin()?.email }}</span></span>
+    <button type="button" class="dc-btn dc-btn--sm" (click)="signOut()"><dc-icon name="logout" [size]="15" />Sign out</button>
+  </div>
+</header>
+
+<main class="dc-page" id="main">
+  <div class="tabs-row">
+    <div class="dc-tabs" role="tablist" aria-label="Sections">
+      @for (x of tabs; track x.id) {
+        <button type="button" role="tab" [attr.aria-selected]="tab() === x.id" (click)="show(x.id)">
+          <dc-icon [name]="x.icon" [size]="15" />{{ x.label }}
+          @if (x.id === 'billing' && overview()?.billing?.overdueInvoices) { <span class="pill">{{ overview()?.billing?.overdueInvoices }}</span> }
+        </button>
+      }
+    </div>
+    <button class="dc-btn dc-btn--primary new" type="button" (click)="creating.set(true)"><dc-icon name="plus" [size]="16" />New restaurant</button>
+  </div>
+
+  @switch (tab()) {
+    @case ('overview') {
+      @if (overview(); as o) {
+        <section class="stats" aria-label="Payments">
+          <div class="dc-card dc-stat" dcSpotlight dcReveal [dcRevealIndex]="0">
+            <span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="wallet" /></span><span class="label">Unpaid</span>
+            <span class="value money">{{ lines(o.billing.outstanding) }}</span><span class="hint">{{ o.billing.openInvoices }} open invoice{{ o.billing.openInvoices === 1 ? '' : 's' }}</span>
+          </div>
+          <div class="dc-card dc-stat" [class.danger]="o.billing.overdueInvoices > 0" dcSpotlight dcReveal [dcRevealIndex]="1">
+            <span class="dc-icon-tile dc-icon-tile--danger"><dc-icon name="warning" /></span><span class="label">Overdue</span>
+            <span class="value money">{{ o.billing.overdueInvoices ? lines(o.billing.overdue) : 'None' }}</span><span class="hint">{{ o.billing.overdueInvoices }} invoice{{ o.billing.overdueInvoices === 1 ? '' : 's' }} past due date</span>
+          </div>
+          <div class="dc-card dc-stat" dcSpotlight dcReveal [dcRevealIndex]="2">
+            <span class="dc-icon-tile dc-icon-tile--info"><dc-icon name="calendarClock" /></span><span class="label">Due in 7 days</span>
+            <span class="value money">{{ lines(o.billing.dueSoon) }}</span><span class="hint">{{ o.billing.dueSoonInvoices }} invoice{{ o.billing.dueSoonInvoices === 1 ? '' : 's' }}</span>
+          </div>
+          <div class="dc-card dc-stat" dcSpotlight dcReveal [dcRevealIndex]="3">
+            <span class="dc-icon-tile dc-icon-tile--success"><dc-icon name="checkCircle" /></span><span class="label">Collected (30 days)</span>
+            <span class="value money">{{ lines(o.billing.collected30d) }}</span><span class="hint">Recorded payments</span>
+          </div>
+          <div class="dc-card dc-stat" dcSpotlight dcReveal [dcRevealIndex]="4">
+            <span class="dc-icon-tile dc-icon-tile--violet"><dc-icon name="trend" /></span><span class="label">Monthly recurring</span>
+            <span class="value money">{{ lines(o.billing.mrr) }}</span><span class="hint">Active & past-due paid plans</span>
+          </div>
+        </section>
+
+        <div class="bento">
+          <section class="dc-card attention" dcReveal [dcRevealIndex]="5">
+            <div class="card-head">
+              <h2><dc-icon name="bell" [size]="18" />{{ attentionTitle() }}</h2>
+              <button class="dc-btn dc-btn--sm dc-btn--ghost" type="button" (click)="show('billing')">All billing<dc-icon name="arrowRight" [size]="14" /></button>
+            </div>
+            @if (attention().length) {
+              <dc-invoice-list [invoices]="attention()" [showTenant]="true" [compact]="true" (changed)="loadOverview()" (openTenant)="open($event)" />
+            } @else {
+              <div class="dc-empty"><dc-icon name="checkCircle" [size]="32" /><strong>All caught up</strong><span>Nothing is overdue or due this week.</span></div>
+            }
+          </section>
+
+          <section class="dc-card mix" dcReveal [dcRevealIndex]="6">
+            <h2><dc-icon name="store" [size]="18" />Restaurants</h2>
+            <div class="big"><span [dcCountUp]="o.tenants"></span><span class="dc-faint">{{ activeShare() }}% active · {{ o.newTenants30d }} new in 30 days</span></div>
+            <ul class="status-list">
+              <li><span class="dc-badge dc-badge--info">Trial</span><strong>{{ o.trialingTenants }}</strong></li>
+              <li><span class="dc-badge dc-badge--warning">Past due</span><strong>{{ o.pastDueTenants }}</strong></li>
+              <li><span class="dc-badge dc-badge--danger">Suspended</span><strong>{{ o.suspendedTenants }}</strong></li>
+              <li><span class="dc-badge">Closed</span><strong>{{ o.closedTenants }}</strong></li>
+            </ul>
+            <h3>By plan</h3>
+            <ul class="status-list">
+              @for (p of o.plans; track p.code) { <li><span>{{ p.name }}</span><strong>{{ p.tenants }}</strong></li> }
+            </ul>
+            <p class="dc-faint small">{{ o.branches | number }} branches · {{ o.staff | number }} staff · {{ o.ordersToday | number }} orders today</p>
+          </section>
+        </div>
+      } @else {
+        <section class="stats">@for (i of [1, 2, 3, 4, 5]; track i) { <div class="dc-card"><div class="dc-skeleton" style="height: 72px"></div></div> }</section>
+      }
+    }
+
+    @case ('tenants') {
+      <section class="dc-card dc-card--flush">
+        <form class="filters" (ngSubmit)="loadTenants(true)">
+          <label class="dc-field grow search"><span class="dc-sr-only">Search</span>
+            <dc-icon name="search" [size]="16" class="s-ico" />
+            <input class="dc-input" name="search" [(ngModel)]="search" placeholder="Search by name or address…" />
+          </label>
+          <label class="dc-field"><span class="dc-sr-only">Status</span>
+            <select class="dc-select" name="status" [(ngModel)]="status" (ngModelChange)="loadTenants(true)">
+              <option value="">All statuses</option><option value="active">Active</option>
+              <option value="suspended">Suspended</option><option value="closed">Closed</option>
+            </select>
+          </label>
+          <button class="dc-btn" type="submit"><dc-icon name="search" [size]="15" />Search</button>
+        </form>
+        <div class="dc-table-wrap">
+          <table class="dc-table">
+            <thead><tr><th>Restaurant</th><th>Owner</th><th>Membership</th><th class="num">Balance</th><th>Status</th><th class="num">Orders (30d)</th><th>Joined</th></tr></thead>
+            <tbody>
+              @for (t of tenants(); track t.id) {
+                <tr class="click" tabindex="0" (click)="open(t.id)" (keydown.enter)="open(t.id)">
+                  <td><strong>{{ t.name }}</strong><br /><span class="dc-faint">{{ t.slug }} · {{ t.branches }} branch{{ t.branches === 1 ? '' : 'es' }}</span></td>
+                  <td>{{ t.owner?.name }}<br /><span class="dc-faint">{{ t.owner?.email }}</span></td>
+                  <td>
+                    <span class="dc-badge" [class]="'dc-badge ' + subBadge[t.subscriptionStatus]">{{ subLabel[t.subscriptionStatus] }}</span>
+                    <br /><span class="dc-faint">{{ t.planName }} · {{ t.billingCycle }}</span>
+                    @if (t.cancelAtPeriodEnd) { <br /><span class="pa-warning-text small">ends {{ t.planExpiresAt | date: 'mediumDate' }}</span> }
+                    @else if (t.planExpiresAt) { <br /><span class="dc-faint small">paid to {{ t.planExpiresAt | date: 'mediumDate' }}</span> }
+                  </td>
+                  <td class="num" [class.pa-danger-text]="t.overdue">
+                    <strong>{{ money(t.openBalance, t.balanceCurrency) }}</strong>
+                    @if (t.nextDueDate) { <br /><span class="small" [class.dc-faint]="!t.overdue">{{ t.overdue ? 'overdue since' : 'due' }} {{ t.nextDueDate | date: 'd MMM' }}</span> }
+                  </td>
+                  <td><span class="dc-badge" [class.dc-badge--success]="t.status === 'active'" [class.dc-badge--danger]="t.status !== 'active'">{{ t.status }}</span></td>
+                  <td class="num">{{ t.orders30d | number }}</td>
+                  <td>{{ t.createdAt | date: 'mediumDate' }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="7"><div class="dc-empty"><dc-icon name="search" [size]="32" /><strong>No restaurants found</strong></div></td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        <footer class="pager">
+          <span class="dc-faint">{{ total() === 0 ? 0 : offset() + 1 }}–{{ offset() + tenants().length }} of {{ total() }}</span>
+          <button class="dc-btn dc-btn--sm" type="button" [disabled]="offset() === 0" (click)="page(-1)"><dc-icon name="arrowRight" [size]="14" class="flip" />Previous</button>
+          <button class="dc-btn dc-btn--sm" type="button" [disabled]="offset() + tenants().length >= total()" (click)="page(1)">Next<dc-icon name="arrowRight" [size]="14" /></button>
+        </footer>
+      </section>
+    }
+
+    @case ('billing') {
+      <dc-billing [overview]="overview()" (changed)="refreshAll()" (openTenant)="open($event)" />
+    }
+
+    @case ('plans') {
+      <dc-plans [plans]="plans()" (changed)="refreshAll()" />
+    }
+
+    @case ('audit') {
+      <section class="dc-card dc-card--flush">
+        <div class="dc-table-wrap">
+          <table class="dc-table">
+            <thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Restaurant</th><th>Details</th><th>IP</th></tr></thead>
+            <tbody>
+              @for (a of audit(); track $index) {
+                <tr>
+                  <td>{{ a.at | date: 'medium' }}</td><td>{{ a.adminEmail }}</td>
+                  <td><span class="dc-badge dc-badge--info">{{ actionLabel(a.action) }}</span></td>
+                  <td>{{ a.tenantName ?? '—' }}</td>
+                  <td class="dc-faint data">{{ a.data | json }}</td><td class="dc-faint">{{ a.ip ?? '—' }}</td>
+                </tr>
+              } @empty {
+                <tr><td colspan="6"><div class="dc-empty"><dc-icon name="audit" [size]="32" /><strong>No admin actions yet</strong></div></td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+  }
+</main>
+
+<dc-sheet [open]="!!selectedId()" [wide]="true" [label]="selectedName()" (closed)="selectedId.set(null)">
+  @if (selectedId(); as id) {
+    <dc-tenant-detail [tenantId]="id" [plans]="plans()" (changed)="refreshAll()" />
+  }
+</dc-sheet>
+
+<dc-sheet [open]="creating()" [wide]="true" label="New restaurant" (closed)="creating.set(false)">
+  @if (creating()) {
+    <dc-new-tenant [plans]="plans()" (created)="refreshAll()" (closed)="creating.set(false)" (openTenant)="open($event)" />
+  }
+</dc-sheet>

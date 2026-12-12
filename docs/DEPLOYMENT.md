@@ -1,0 +1,78 @@
+# Deployment & operations
+
+## Topology
+
+| Component | Image | Notes |
+|---|---|---|
+| API + realtime + outbox dispatcher | `deploy/docker/api.Dockerfile` | Node 24, non-root, read-only filesystem, media on a volume. One instance for the MVP. |
+| Customer app (QR ordering) | `deploy/docker/web.Dockerfile --build-arg APP=customer-web` | nginx with a strict CSP; `API_ORIGIN` is injected at start |
+| Staff app | `… APP=staff-web` | |
+| Platform admin | `… APP=platform-admin` | Restrict by IP allow-list or VPN at the proxy |
+| PostgreSQL 18 | managed service recommended | Point-in-time recovery on, daily snapshots |
+
+`deploy/docker-compose.prod.yml` is a single-host reference. Put a TLS proxy in front (Caddy, nginx or a cloud load balancer):
+
+```
+api.example.com   -> api:3000      (also /realtime websockets and /media)
+order.example.com -> customer:8080
+app.example.com   -> staff:8080
+admin.example.com -> platform:8080 (IP-restricted)
+```
+
+All four hosts must share the same registrable domain (`example.com`), so the `SameSite=Strict` refresh cookie works.
+
+## Configuration (`.env.production`, never committed)
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `DATABASE_URL` | yes | `dinecore_app` connection: **execute-only** role |
+| `JWT_PRIVATE_KEY` / `JWT_PUBLIC_KEY` | yes | Ed25519 pair (`npm run keys:generate`). Rotate by deploying a new pair; users sign in again. |
+| `CORS_ORIGINS` | yes | Exact app origins, comma-separated |
+| `PUBLIC_ORDER_URL` | yes | e.g. `https://order.example.com` (QR links) |
+| `STAFF_APP_URL` | yes | e.g. `https://app.example.com` (emails) |
+| `SMTP_URL`, `MAIL_FROM` | yes | Transactional email |
+| `TRUST_PROXY` | yes behind a proxy | Number of proxies, so client IPs and rate limits are correct |
+| `PLATFORM_MFA_KEY` | to enable the platform admin | 32-byte base64 (`npm run keys:mfa`). **Losing it means re-enrolling every admin's MFA.** |
+| `ANTHROPIC_API_KEY` | optional | Enables AI (concierge, menu writer). `AI_MODEL` defaults to `claude-opus-5-5`. |
+| `MEDIA_DIR` | optional | Defaults to `/data/media` in the image |
+
+Store secrets in your platform's secret manager and inject them as environment variables.
+
+## First deployment
+
+1. Create the database. Run `db/bootstrap/00_roles.sql` once as superuser with strong `owner_password` and `app_password`.
+2. Apply the schema: `DATABASE_MIGRATION_URL=… npm run db:migrate` (or run the `migrate` service in the compose file). The SQL can also be run by hand: see `db/README.md`.
+3. Start the API and the three web containers.
+4. Create the first platform admin **on a trusted machine**:
+   `npm run platform:create-admin -- --email ops@example.com --name "Ops"`. Store the password and enrol the TOTP secret immediately; both are shown only once.
+5. Smoke test: `API_URL=https://api.example.com npm run test:api`. It creates two test restaurants; suspend or close them in the platform admin afterwards.
+
+## Releases
+
+* CI (`.github/workflows/ci.yml`) runs the SQL security tests, unit tests, builds, the API end-to-end suite, cross-browser end-to-end tests, secret scanning and dependency audit, then builds all images.
+* **Migrations are forward-only.** Never edit an applied `V###` file. Function and seed files (`R__*`) are re-applied whenever their content changes.
+* Order: run migrations, then roll out the API, then the web apps. Design migrations to be backward compatible with the previous API version (expand, then contract).
+* **Rollback:** redeploy the previous image tags. Function files are idempotent, so re-run `db:migrate` from the previous commit to restore the previous function versions. Undo a table migration only with a new migration.
+
+## Backups & restore (targets: RPO 24 h, RTO 4 h)
+
+* Managed PostgreSQL: enable automated daily snapshots **and** point-in-time recovery (WAL archiving). Keep at least 14 days.
+* Self-hosted: run nightly `pg_dump -Fc -d dinecore -f dinecore-$(date +%F).dump` as superuser, with encrypted off-site copies.
+* The media volume (`/data/media`) needs its own daily backup, or move it to S3/R2 with versioning.
+* **Restore drill, monthly:** restore the latest dump into a scratch database, run `npm run db:status` (it should report nothing pending) and `npm run db:test`, then start an API against it and run `npm run test:api`. Record how long it took.
+
+## Monitoring
+
+* `GET /health` (liveness) and `GET /ready` (database reachable) are for the load balancer.
+* Logs are structured JSON (pino) with a `requestId` that is also returned in the `X-Request-Id` header and in every error body. Headers and credentials are never logged.
+* Alert on: 5xx rate, `/ready` failures, outbox lag (`SELECT count(*) FROM core.outbox_events WHERE published_at IS NULL AND created_at < now() - interval '1 minute'`), database CPU and connections, and failed-login spikes (audit actions `auth.login_failed` and `platform.login_failed`).
+
+## Load testing
+
+`k6 run -e API=https://api.example.com -e QR=<table token> tools/load/k6-guest-ordering.js` checks the targets in the SRS: reads p95 < 500 ms, orders p95 < 2 s, errors < 1 %. Rate limits are per IP by design, so use several load generators for large runs.
+
+## Scaling beyond one API instance
+
+1. Add the Socket.IO Redis or Postgres adapter, so events reach sockets on every instance.
+2. Keep the outbox dispatcher on all instances. `FOR UPDATE SKIP LOCKED` already makes concurrent dispatchers safe.
+3. Move the rate-limit store to Redis, and media to object storage (`MediaStore` is the only class to swap).

@@ -1,0 +1,13 @@
+node_modules
+dist
+tmp
+.nx
+.angular
+.git
+.env
+.env.*
+var
+coverage
+**/*.spec.ts
+test-results
+playwright-report

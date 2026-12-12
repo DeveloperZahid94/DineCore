@@ -1,0 +1,111 @@
+import type { Server as HttpServer } from 'node:http';
+import { Server, type Namespace } from 'socket.io';
+import type { Logger } from 'pino';
+import { z } from 'zod';
+import { hashToken, type TokenService } from '../../common/security/tokens';
+import type { Database } from '../database/db';
+
+export interface OutboxEvent {
+  id: string;
+  tenant_id: string;
+  branch_id: string | null;
+  session_id: string | null;
+  topic: string;
+  payload: Record<string, unknown>;
+}
+
+/** Topics a guest may receive for their own session. */
+const GUEST_TOPICS = new Set([
+  'order.created', 'order.updated', 'order.ready', 'order.served', 'order.cancelled',
+  'service.request.updated', 'bill.generated', 'payment.recorded', 'payment.reversed', 'table.session.closed',
+]);
+
+const joinSchema = z.object({ branchId: z.uuid() });
+
+/**
+ * Socket.IO is a NOTIFICATION channel only: events carry ids/statuses and clients
+ * re-fetch through the authorised REST API. Rooms are assigned by the server:
+ *   /staff  -> `branch:{id}` (only branches in the verified token)
+ *   /guest  -> `session:{id}` (from the verified guest token)
+ */
+export class Realtime {
+  readonly io: Server;
+  private readonly staff: Namespace;
+  private readonly guest: Namespace;
+
+  constructor(
+    http: HttpServer,
+    origins: string[],
+    private readonly tokens: TokenService,
+    private readonly db: Database,
+    private readonly logger: Logger,
+  ) {
+    this.io = new Server(http, {
+      path: '/realtime',
+      cors: { origin: origins, credentials: false },
+      serveClient: false,
+      maxHttpBufferSize: 16_000,
+    });
+    this.staff = this.io.of('/staff');
+    this.guest = this.io.of('/guest');
+    this.configureStaff();
+    this.configureGuest();
+  }
+
+  private configureStaff() {
+    this.staff.use(async (socket, next) => {
+      try {
+        const auth = await this.tokens.verifyAccessToken(String(socket.handshake.auth?.['token'] ?? ''));
+        if (auth.mustChangePassword) throw new Error('password change required');
+        socket.data['auth'] = auth;
+        // Disconnect when the access token expires; the client reconnects with a fresh one.
+        const ms = auth.expiresAt * 1000 - Date.now();
+        const timer = setTimeout(() => socket.disconnect(true), Math.max(ms, 0));
+        socket.on('disconnect', () => clearTimeout(timer));
+        next();
+      } catch {
+        next(new Error('unauthorized'));
+      }
+    });
+    this.staff.on('connection', (socket) => {
+      socket.on('join', (raw: unknown, ack?: (r: { ok: boolean }) => void) => {
+        const parsed = joinSchema.safeParse(raw);
+        const auth = socket.data['auth'];
+        const allowed = parsed.success && (auth.allBranches || auth.branchIds.includes(parsed.data.branchId));
+        if (allowed) {
+          for (const room of socket.rooms) if (room.startsWith('branch:')) socket.leave(room);
+          socket.join(`branch:${parsed.data.branchId}`);
+        }
+        if (typeof ack === 'function') ack({ ok: !!allowed });
+      });
+    });
+  }
+
+  private configureGuest() {
+    this.guest.use(async (socket, next) => {
+      try {
+        const token = String(socket.handshake.auth?.['guestToken'] ?? '');
+        if (token.length < 20 || token.length > 200) throw new Error('bad token');
+        const rows = await this.db.system({ requestId: 'socket' }, (q) =>
+          q<{ session_id: string }>('SELECT session_id FROM sys.guest_resolve($1)', [hashToken(token)]),
+        );
+        if (!rows[0]) throw new Error('unknown');
+        socket.data['sessionId'] = rows[0].session_id;
+        next();
+      } catch {
+        next(new Error('unauthorized'));
+      }
+    });
+    this.guest.on('connection', (socket) => socket.join(`session:${socket.data['sessionId']}`));
+  }
+
+  publish(e: OutboxEvent) {
+    const message = { topic: e.topic, payload: e.payload, at: Date.now() };
+    if (e.branch_id) this.staff.to(`branch:${e.branch_id}`).emit('event', message);
+    if (e.session_id && GUEST_TOPICS.has(e.topic)) this.guest.to(`session:${e.session_id}`).emit('event', message);
+  }
+
+  close() {
+    return new Promise<void>((resolve) => this.io.close(() => resolve()));
+  }
+}

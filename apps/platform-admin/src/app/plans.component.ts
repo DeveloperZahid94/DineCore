@@ -1,0 +1,161 @@
+import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { IconComponent, RevealDirective, SheetComponent, SpotlightDirective } from '@dinecore/ui';
+import { ToastService, errorMessage, fieldErrors } from '@dinecore/web-core';
+import { PlatformApi, money, type Plan } from './platform-api';
+
+interface PlanForm {
+  code: string; name: string; description: string; priceMonthly: string; priceYearly: string; currency: string;
+  trialDays: number; maxBranches: number; maxTables: number; maxStaff: number; features: string; sortOrder: number; isActive: boolean;
+}
+
+/** Membership plans: what restaurants can buy, at what price and with which limits. */
+@Component({
+  selector: 'dc-plans',
+  imports: [FormsModule, IconComponent, SheetComponent, SpotlightDirective, RevealDirective],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="head">
+      <p class="dc-muted">Limits apply when restaurants add branches, tables or staff; existing ones are never removed. Retired plans stay with current members but can't be chosen for new ones.</p>
+      <button class="dc-btn dc-btn--primary" type="button" (click)="edit(null)"><dc-icon name="plus" [size]="16" />New plan</button>
+    </div>
+
+    <div class="grid">
+      @for (p of plans(); track p.id; let i = $index) {
+        <article class="dc-card plan" [class.retired]="!p.isActive" dcSpotlight dcReveal [dcRevealIndex]="i">
+          <header>
+            <div>
+              <h3>{{ p.name }}</h3>
+              <span class="dc-faint pa-mono">{{ p.code }}</span>
+            </div>
+            <span class="dc-badge" [class.dc-badge--success]="p.isActive">{{ p.isActive ? 'Active' : 'Retired' }}</span>
+          </header>
+          <div class="price">
+            <strong>{{ isFree(p) ? 'Free' : fmt(p.priceMonthly, p.currency) }}</strong>@if (!isFree(p)) { <span>/ month</span> }
+          </div>
+          <p class="dc-faint yearly">
+            @if (!isFree(p)) { {{ fmt(p.priceYearly, p.currency) }} / year }
+            @if (p.trialDays) { {{ isFree(p) ? '' : ' · ' }}{{ p.trialDays }}-day trial }
+          </p>
+          @if (p.description) { <p class="desc">{{ p.description }}</p> }
+          <ul class="limits">
+            <li><dc-icon name="building" [size]="14" />{{ p.maxBranches }} branch{{ p.maxBranches === 1 ? '' : 'es' }}</li>
+            <li><dc-icon name="chair" [size]="14" />{{ p.maxTables }} tables</li>
+            <li><dc-icon name="users" [size]="14" />{{ p.maxStaff }} staff</li>
+          </ul>
+          @if (p.features.length) {
+            <ul class="features">@for (f of p.features; track f) { <li><dc-icon name="check" [size]="14" />{{ f }}</li> }</ul>
+          }
+          <footer>
+            <span class="dc-faint"><dc-icon name="store" [size]="14" /> {{ p.tenants }} restaurant{{ p.tenants === 1 ? '' : 's' }}</span>
+            <button class="dc-btn dc-btn--sm" type="button" (click)="edit(p)" [attr.aria-label]="'Edit ' + p.name"><dc-icon name="edit" [size]="14" />Edit</button>
+          </footer>
+        </article>
+      }
+    </div>
+
+    <dc-sheet [open]="!!form()" [label]="editing() ? 'Edit plan' : 'New plan'" (closed)="form.set(null)">
+      @if (form(); as f) {
+        <form class="pa-sheet" (ngSubmit)="save(f)" #pf="ngForm">
+          <header><h2>{{ editing() ? 'Edit ' + f.name : 'New plan' }}</h2>
+            <p class="dc-muted">{{ editing() ? 'Changes apply to new invoices; current paid periods are not re-priced.' : 'Create a membership restaurants can be put on.' }}</p></header>
+          <div class="dc-form-grid">
+            <label class="dc-field"><span>Code</span>
+              <input class="dc-input pa-mono" name="code" required pattern="[a-z0-9][a-z0-9_\\-]{1,29}" [(ngModel)]="f.code" [readonly]="editing()"
+                     [attr.aria-invalid]="!!errors()['code']" />
+              <small>{{ editing() ? 'Codes cannot change.' : 'e.g. pro, chain-2025. Lowercase, cannot be changed later.' }}</small>
+            </label>
+            <label class="dc-field"><span>Name</span><input class="dc-input" name="name" required minlength="2" maxlength="60" [(ngModel)]="f.name" /></label>
+          </div>
+          <label class="dc-field"><span>Short description</span><input class="dc-input" name="description" maxlength="300" [(ngModel)]="f.description" /></label>
+          <div class="dc-form-grid">
+            <label class="dc-field"><span>Monthly price</span><input class="dc-input pa-mono" name="priceMonthly" required inputmode="decimal" pattern="\\d{1,10}(\\.\\d{1,2})?" [(ngModel)]="f.priceMonthly" [attr.aria-invalid]="!!errors()['priceMonthly']" /></label>
+            <label class="dc-field"><span>Yearly price</span><input class="dc-input pa-mono" name="priceYearly" required inputmode="decimal" pattern="\\d{1,10}(\\.\\d{1,2})?" [(ngModel)]="f.priceYearly" [attr.aria-invalid]="!!errors()['priceYearly']" /></label>
+            <label class="dc-field"><span>Currency</span><input class="dc-input pa-mono" name="currency" required pattern="[A-Z]{3}" maxlength="3" [(ngModel)]="f.currency" (ngModelChange)="f.currency = $event.toUpperCase()" /></label>
+            <label class="dc-field"><span>Free trial (days)</span><input class="dc-input" type="number" min="0" max="365" name="trialDays" [(ngModel)]="f.trialDays" /></label>
+          </div>
+          <div class="dc-form-grid">
+            <label class="dc-field"><span>Max branches</span><input class="dc-input" type="number" min="1" name="maxBranches" required [(ngModel)]="f.maxBranches" /></label>
+            <label class="dc-field"><span>Max tables</span><input class="dc-input" type="number" min="1" name="maxTables" required [(ngModel)]="f.maxTables" /></label>
+            <label class="dc-field"><span>Max staff</span><input class="dc-input" type="number" min="1" name="maxStaff" required [(ngModel)]="f.maxStaff" /></label>
+            <label class="dc-field"><span>Display order</span><input class="dc-input" type="number" min="0" name="sortOrder" [(ngModel)]="f.sortOrder" /></label>
+          </div>
+          <label class="dc-field"><span>Features (one per line)</span>
+            <textarea class="dc-textarea" name="features" rows="5" [(ngModel)]="f.features" placeholder="QR ordering&#10;Kitchen display"></textarea>
+          </label>
+          <label class="pa-switch"><input type="checkbox" role="switch" name="isActive" [(ngModel)]="f.isActive" />Available for new memberships</label>
+          <div class="pa-row pa-row--end">
+            <button class="dc-btn dc-btn--ghost" type="button" (click)="form.set(null)">Cancel</button>
+            <button class="dc-btn dc-btn--primary" type="submit" [disabled]="busy() || pf.invalid"><dc-icon name="save" [size]="16" />Save plan</button>
+          </div>
+        </form>
+      }
+    </dc-sheet>
+  `,
+  styles: `
+    :host { display: flex; flex-direction: column; gap: var(--dc-space-4); }
+    .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--dc-space-3); p { margin: 0; max-width: 70ch; font-size: var(--dc-text-sm); } }
+    .grid { display: grid; gap: var(--dc-space-4); grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); }
+    .plan { display: flex; flex-direction: column; gap: var(--dc-space-3);
+      &.retired { opacity: 0.7; }
+      header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; h3 { margin: 0; font-size: var(--dc-text-lg); } }
+      .price { display: flex; align-items: baseline; gap: 6px; strong { font: 600 var(--dc-text-2xl) / 1 var(--dc-font-display); } span { color: var(--dc-text-muted); } }
+      .yearly { margin: -6px 0 0; font-size: var(--dc-text-sm); }
+      .desc { margin: 0; font-size: var(--dc-text-sm); color: var(--dc-text-muted); }
+      ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: var(--dc-text-sm);
+        li { display: flex; align-items: center; gap: 8px; } dc-icon { color: var(--dc-brand-2); } }
+      .limits { flex-direction: row; flex-wrap: wrap; gap: 6px 14px; color: var(--dc-text-muted); }
+      footer { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: var(--dc-space-3); border-top: 1px solid var(--dc-border);
+        span { display: inline-flex; align-items: center; gap: 6px; font-size: var(--dc-text-sm); } }
+    }
+    form.pa-sheet { gap: var(--dc-space-4); }
+  `,
+})
+export class PlansComponent {
+  private readonly api = inject(PlatformApi);
+  private readonly toast = inject(ToastService);
+  readonly plans = input.required<Plan[]>();
+  readonly changed = output<void>();
+
+  protected readonly form = signal<PlanForm | null>(null);
+  protected readonly editing = signal(false);
+  protected readonly busy = signal(false);
+  protected readonly errors = signal<Record<string, string>>({});
+
+  protected fmt = money;
+  protected isFree = (p: Plan) => Number(p.priceMonthly) === 0 && Number(p.priceYearly) === 0;
+
+  protected edit(p: Plan | null) {
+    this.errors.set({});
+    this.editing.set(!!p);
+    this.form.set(
+      p
+        ? { code: p.code, name: p.name, description: p.description, priceMonthly: p.priceMonthly, priceYearly: p.priceYearly,
+            currency: p.currency, trialDays: p.trialDays, maxBranches: p.maxBranches, maxTables: p.maxTables, maxStaff: p.maxStaff,
+            features: p.features.join('\n'), sortOrder: p.sortOrder, isActive: p.isActive }
+        : { code: '', name: '', description: '', priceMonthly: '0', priceYearly: '0', currency: 'USD', trialDays: 0,
+            maxBranches: 1, maxTables: 30, maxStaff: 25, features: '', sortOrder: this.plans().length, isActive: true },
+    );
+  }
+
+  protected async save(f: PlanForm) {
+    this.busy.set(true);
+    this.errors.set({});
+    try {
+      await this.api.savePlan(f.code.trim().toLowerCase(), {
+        name: f.name, description: f.description, priceMonthly: String(f.priceMonthly).trim(), priceYearly: String(f.priceYearly).trim(),
+        currency: f.currency, trialDays: Number(f.trialDays), maxBranches: Number(f.maxBranches), maxTables: Number(f.maxTables),
+        maxStaff: Number(f.maxStaff), sortOrder: Number(f.sortOrder), isActive: f.isActive,
+        features: f.features.split('\n').map((s) => s.trim()).filter(Boolean),
+      });
+      this.toast.success(`Plan "${f.name}" saved`);
+      this.form.set(null);
+      this.changed.emit();
+    } catch (err) {
+      this.errors.set(fieldErrors(err));
+      this.toast.error(errorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+}

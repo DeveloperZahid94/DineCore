@@ -1,0 +1,59 @@
+.head-title { display: flex; align-items: center; gap: 14px; }
+.area { display: flex; flex-direction: column; gap: var(--dc-space-4); }
+.area-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+  h2 { display: flex; align-items: center; gap: 12px; font-size: var(--dc-text-xl); .dc-faint { font: 600 var(--dc-text-xs) var(--dc-font-sans); } } }
+.row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.none { font-size: var(--dc-text-sm); }
+.tables { display: grid; gap: var(--dc-space-3); grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); }
+.table {
+  display: flex; flex-direction: column; gap: 12px; padding: var(--dc-space-4); border-radius: var(--dc-radius-lg);
+  background: radial-gradient(160px 120px at 0% 0%, rgb(124 184 255 / 0.1), transparent 70%), rgb(0 0 0 / 0.22);
+  border: 1px solid var(--dc-border); box-shadow: var(--dc-highlight);
+  transition: transform var(--dc-dur) var(--dc-ease-out), border-color var(--dc-dur), box-shadow var(--dc-dur);
+  &:hover { transform: translateY(-2px); border-color: var(--dc-border-strong); box-shadow: var(--dc-highlight), var(--dc-shadow-md); }
+  &.inactive { opacity: 0.6; }
+}
+.t-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  .t-qr { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; color: #0b0a09;
+    background: linear-gradient(145deg, #fff, #d9d2c8); box-shadow: 0 8px 20px -8px rgb(255 255 255 / 0.4); }
+  .t-label { font: 600 var(--dc-text-xl) var(--dc-font-display); }
+  .seats { display: inline-flex; align-items: center; gap: 4px; font-size: var(--dc-text-xs); margin-right: auto; } }
+.qr-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: var(--dc-text-sm); }
+.link { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 0; color: var(--dc-brand-2); font-weight: 700; font-size: var(--dc-text-sm); text-decoration: none; cursor: pointer;
+  &:hover { text-decoration: underline; } }
+.t-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; .dc-btn--ghost { padding-inline: 8px; } .del { margin-left: auto; width: 32px; min-width: 0; padding: 0; } }
+
+.small-form { display: flex; flex-direction: column; gap: 16px; padding: 32px var(--dc-gutter) 24px;
+  h2 { font-size: var(--dc-text-xl); padding-right: 48px; } }
+.actions { display: flex; justify-content: flex-end; gap: 10px; }
+
+// ---------------------------------------------------------------- print preview
+.print-view { position: fixed; inset: 0; z-index: 70; overflow: auto; background: radial-gradient(900px 500px at 50% 0%, rgb(255 122 47 / 0.14), transparent 60%), #1b1816; }
+.print-bar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 16px var(--dc-gutter); background: rgb(12 11 10 / 0.92); backdrop-filter: var(--dc-blur); border-bottom: 1px solid var(--dc-border);
+  h2 { display: flex; align-items: center; gap: 10px; font-size: var(--dc-text-xl); } p { font-size: var(--dc-text-sm); } }
+.sheet { display: grid; gap: 24px; justify-content: center; padding: 24px; grid-template-columns: repeat(auto-fill, minmax(280px, 360px)); }
+// Printed cards: intentionally light (paper) — printer-friendly black on white.
+.card {
+  --paper: #ffffff; --ink: #141210; --ink-2: #5d564d; --accent: #c4541c;
+  display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 28px 24px;
+  background: var(--paper); color: var(--ink); border-radius: 22px; text-align: center; box-shadow: 0 30px 60px -30px rgb(0 0 0 / 0.8);
+  border-top: 6px solid var(--accent);
+  img { width: 72%; max-width: 240px; aspect-ratio: 1; margin: 10px 0; image-rendering: pixelated; }
+  .r-name { font: 600 1.1rem var(--dc-font-display); letter-spacing: 0.02em; }
+  .t-name { font: 600 2.4rem/1 var(--dc-font-display); }
+  .cta { font: 800 1.15rem var(--dc-font-sans); color: var(--accent); text-transform: uppercase; letter-spacing: 0.12em; }
+  .sub { font-size: 0.82rem; color: var(--ink-2); max-width: 26ch; }
+  .area { margin-top: 6px; font-size: 0.72rem; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.1em; }
+}
+
+@media print {
+  .screen-only { display: none !important; }
+  .print-view { position: static; overflow: visible; background: none; }
+  .sheet { display: block; padding: 0; }
+  .card {
+    box-shadow: none; border: 1px dashed #999; border-radius: 0; page-break-inside: avoid; break-inside: avoid;
+    height: 138mm; justify-content: center; margin: 0 auto 6mm; width: 180mm;
+    img { width: 80mm; max-width: none; }
+  }
+}

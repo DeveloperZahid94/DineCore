@@ -1,0 +1,26 @@
+.head-title { display: flex; align-items: center; gap: 14px; }
+.search { position: relative; max-width: 440px; .dc-input { padding-left: 40px; border-radius: var(--dc-radius-pill); }
+  .s-ico { position: absolute; left: 15px; top: 50%; transform: translateY(-50%); color: var(--dc-text-faint); pointer-events: none; } }
+.people { list-style: none; margin: 0; padding: 0;
+  li { display: grid; grid-template-columns: 44px 1fr; gap: 10px 14px; align-items: center; padding: 16px var(--dc-space-5); border-bottom: 1px solid var(--dc-border);
+    transition: background var(--dc-dur-fast);
+    &:hover { background: linear-gradient(90deg, color-mix(in oklab, var(--dc-brand) 6%, transparent), transparent 70%); }
+    &:last-child { border-bottom: 0; } }
+}
+.avatar { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-weight: 800; font-size: var(--dc-text-sm);
+  border: 1px solid var(--dc-border-strong); background: linear-gradient(145deg, rgb(124 92 255 / 0.45), color-mix(in oklab, var(--dc-brand) 45%, transparent)); box-shadow: var(--dc-highlight); }
+.who { display: flex; flex-direction: column; min-width: 0; strong { display: inline-flex; gap: 8px; align-items: center; } span { font-size: var(--dc-text-xs); overflow: hidden; text-overflow: ellipsis; } }
+.role, .status { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--dc-text-xs); }
+.row-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; }
+
+.small-form { display: flex; flex-direction: column; gap: 16px; padding: 32px var(--dc-gutter) 24px; h2 { display: flex; align-items: center; gap: 12px; font-size: var(--dc-text-xl); padding-right: 48px; } }
+.branch-pick { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px;
+  legend { padding: 0; margin-bottom: 8px; font-size: var(--dc-text-sm); font-weight: 700; color: var(--dc-text-muted); } small { font-size: var(--dc-text-xs); } }
+.actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+
+@media (min-width: 980px) {
+  .people li { grid-template-columns: 44px minmax(200px, 1.5fr) minmax(160px, 1fr) minmax(140px, 0.9fr) 270px; }
+  .role, .status, .row-actions { grid-column: auto; }
+  .role, .status { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .row-actions { justify-content: flex-end; }
+}

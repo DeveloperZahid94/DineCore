@@ -1,0 +1,172 @@
+<section class="dc-page">
+  <header class="dc-page-head">
+    <div class="head-title">
+      <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="settings" [size]="24" /></span>
+      <div><h1>Settings</h1><p>Your restaurant, branches and how bills are calculated.</p></div>
+    </div>
+  </header>
+
+  <div class="dc-tabs" role="tablist" aria-label="Settings sections">
+    @if (canTenant()) { <button type="button" role="tab" [attr.aria-selected]="tab() === 'restaurant'" (click)="tab.set('restaurant')"><dc-icon name="palette" [size]="15" />Restaurant</button> }
+    @if (canBranch()) {
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'branch'" (click)="tab.set('branch')"><dc-icon name="store" [size]="15" />This branch</button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'billing'" (click)="tab.set('billing')"><dc-icon name="percent" [size]="15" />Billing &amp; service</button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'branches'" (click)="tab.set('branches')"><dc-icon name="building" [size]="15" />All branches</button>
+    }
+  </div>
+
+  @switch (tab()) {
+    @case ('restaurant') {
+      @if (tenant(); as tn) {
+        <div class="split">
+          <form class="dc-card form" (ngSubmit)="saveTenant()">
+            <label class="dc-field"><span>Restaurant name</span><input class="dc-input" name="name" [(ngModel)]="t.name" maxlength="120" required /></label>
+            <label class="dc-field"><span>Tagline</span><input class="dc-input" name="tagline" [(ngModel)]="t.tagline" maxlength="120" placeholder="e.g. Fire, smoke &amp; slow-cooked stories" /><small>Shown to guests at the top of the menu.</small></label>
+            <div class="dc-form-grid">
+              <label class="dc-field"><span>Currency</span>
+                <select class="dc-select" name="currency" [(ngModel)]="t.currency">@for (c of currencies; track c) { <option [value]="c">{{ c }}</option> }</select>
+                <small>Changing currency does not convert existing prices.</small>
+              </label>
+              <label class="dc-field"><span>Number format</span>
+                <select class="dc-select" name="locale" [(ngModel)]="t.locale">@for (l of locales; track l) { <option [value]="l">{{ l }}</option> }</select>
+              </label>
+            </div>
+            <div class="dc-form-grid">
+              <label class="dc-field"><span>Brand colour</span>
+                <div class="color-row">
+                  <input class="dc-input color" type="color" name="brandColor" [(ngModel)]="t.brandColor" (ngModelChange)="previewColor.set($event)" />
+                  <input class="dc-input" name="brandColorHex" [(ngModel)]="t.brandColor" (ngModelChange)="previewColor.set($event)" pattern="#[0-9a-fA-F]{6}" />
+                </div>
+              </label>
+              <div class="dc-field"><span>Logo</span>
+                <div class="logo-row">
+                  @if (t.logoUrl) { <img class="logo" [src]="mediaUrl(api, t.logoUrl)" alt="Current logo" /> }
+                  <label class="dc-btn dc-btn--sm"><input type="file" accept="image/jpeg,image/png,image/webp" class="dc-sr-only" (change)="uploadLogo($event)" /><dc-icon name="upload" [size]="15" />
+                    {{ uploading() ? 'Uploading…' : t.logoUrl ? 'Replace' : 'Upload logo' }}</label>
+                  @if (t.logoUrl) { <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="t.logoUrl = null">Remove</button> }
+                </div>
+              </div>
+            </div>
+            <div class="plan"><span class="dc-badge dc-badge--brand">{{ tn.plan_name }}</span>
+              <span class="dc-faint">Up to {{ tn.max_branches }} branches · {{ tn.max_tables }} tables · {{ tn.max_staff }} staff
+                @if (tn.plan_expires_at) { · renews {{ tn.plan_expires_at.slice(0, 10) }} }</span></div>
+            <div class="actions"><button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving() || uploading()"><dc-icon name="save" [size]="16" />Save restaurant</button></div>
+          </form>
+
+          <aside class="preview" [style.--p]="previewColor()" aria-label="Guest app preview">
+            <p class="dc-faint cap">Guest menu preview</p>
+            <div class="phone">
+              <div class="p-top">
+                @if (t.logoUrl) { <img [src]="mediaUrl(api, t.logoUrl)" alt="" /> } @else { <span class="mark">{{ t.name.charAt(0) || 'R' }}</span> }
+                <strong>{{ t.name || 'Your restaurant' }}</strong>
+              </div>
+              <p class="p-hero">What are you <em>craving</em> tonight?</p>
+              <div class="p-chips"><span class="on">Mains</span><span>Drinks</span></div>
+              <div class="p-cta">Add to order</div>
+            </div>
+          </aside>
+        </div>
+      } @else { <div class="dc-skeleton" style="height: 320px"></div> }
+    }
+
+    @case ('branch') {
+      @if (branch()) {
+        <form class="dc-card form narrow" (ngSubmit)="saveBranch()">
+          <h2><span class="dc-icon-tile dc-icon-tile--info"><dc-icon name="store" [size]="18" /></span>{{ branch()!.name }}</h2>
+          <div class="dc-form-grid">
+            <label class="dc-field"><span>Branch name</span><input class="dc-input" name="bname" [(ngModel)]="b.name" maxlength="120" required [attr.aria-invalid]="!!errors()['name']" /></label>
+            <label class="dc-field"><span>Phone</span><input class="dc-input" type="tel" name="phone" [(ngModel)]="b.phone" maxlength="30" /></label>
+          </div>
+          <label class="dc-field"><span>Address</span><input class="dc-input" name="addr" [(ngModel)]="b.addressLine" maxlength="200" /></label>
+          <div class="dc-form-grid">
+            <label class="dc-field"><span>City</span><input class="dc-input" name="city" [(ngModel)]="b.city" maxlength="80" /></label>
+            <label class="dc-field"><span>Country code</span><input class="dc-input" name="country" [(ngModel)]="b.country" maxlength="2" placeholder="PK" [attr.aria-invalid]="!!errors()['country']" />
+              @if (errors()['country']) { <span class="dc-error">Use a 2-letter code such as PK</span> }</label>
+          </div>
+          <label class="dc-field"><span>Time zone</span>
+            <select class="dc-select" name="tz" [(ngModel)]="b.timezone">@for (z of zones; track z) { <option [value]="z">{{ z }}</option> }</select>
+            <small>Reports and order numbers follow this branch’s local day.</small>
+          </label>
+          <label class="dc-check"><input type="checkbox" name="active" [(ngModel)]="b.isActive" /> Open for orders</label>
+          <div class="actions"><button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving()"><dc-icon name="save" [size]="16" />Save branch</button></div>
+        </form>
+      } @else { <div class="dc-skeleton" style="height: 320px"></div> }
+    }
+
+    @case ('billing') {
+      @if (branch()) {
+        <div class="split">
+          <form class="dc-card form" (ngSubmit)="saveBilling()">
+            <h2><span class="dc-icon-tile dc-icon-tile--success"><dc-icon name="percent" [size]="18" /></span>{{ branch()!.name }} — billing &amp; service</h2>
+            @if (!billingKnown()) {
+              <p class="dc-alert" role="alert">The current tax and service values could not be loaded, so the form starts empty. Saving will overwrite them — check every field.</p>
+            }
+            <div class="dc-form-grid">
+              <label class="dc-field"><span>Tax rate (%)</span><input class="dc-input" type="number" min="0" max="100" step="0.01" name="tax" [(ngModel)]="bill.taxRate" /></label>
+              <label class="dc-field"><span>Service charge (%)</span><input class="dc-input" type="number" min="0" max="100" step="0.01" name="svc" [(ngModel)]="bill.serviceChargeRate" /></label>
+            </div>
+            <label class="dc-check"><input type="checkbox" name="incl" [(ngModel)]="bill.taxInclusive" /> Menu prices already include tax</label>
+            <div class="switch-box">
+              <label class="dc-check"><input type="checkbox" name="confirm" [(ngModel)]="bill.requireOrderConfirmation" /> A waiter confirms the first order from each table</label>
+              <p class="dc-faint">Stops prank orders from someone who photographed a table’s QR code: a new table’s first order waits until staff confirm the guests are really seated. After that, the table orders freely.</p>
+            </div>
+            <label class="dc-field"><span>Receipt footer</span>
+              <textarea class="dc-textarea" name="footer" [(ngModel)]="bill.receiptFooter" maxlength="300" rows="2" placeholder="Thank you for dining with us!"></textarea>
+            </label>
+            <div class="actions"><button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving()"><dc-icon name="save" [size]="16" />Save settings</button></div>
+          </form>
+          <aside class="dc-card receipt" aria-label="Example bill">
+            <p class="dc-faint cap"><dc-icon name="receipt" [size]="14" />Example bill</p>
+            <dl>
+              <div><dt>Food subtotal</dt><dd>{{ example().sub | number: '1.2-2' }}</dd></div>
+              <div><dt>Service ({{ bill.serviceChargeRate }}%)</dt><dd>{{ example().svc | number: '1.2-2' }}</dd></div>
+              <div><dt>Tax ({{ bill.taxRate }}%{{ bill.taxInclusive ? ', included' : '' }})</dt><dd>{{ example().tax | number: '1.2-2' }}</dd></div>
+              <div class="total"><dt>Guest pays</dt><dd>{{ example().total | number: '1.2-2' }}</dd></div>
+            </dl>
+            <p class="dc-faint">Bills are always calculated by the server with these settings.</p>
+          </aside>
+        </div>
+      } @else { <div class="dc-skeleton" style="height: 320px"></div> }
+    }
+
+    @case ('branches') {
+      <div class="dc-card dc-card--flush">
+        <div class="card-bar"><p class="dc-muted">{{ allBranches()?.length ?? 0 }} branches</p>
+          <button type="button" class="dc-btn dc-btn--primary dc-btn--sm" (click)="creating.set(true)"><dc-icon name="plus" [size]="15" />New branch</button></div>
+        @if (!allBranches()) { <div class="dc-skeleton" style="height: 160px; margin: 16px"></div> }
+        @else {
+          <ul class="rows">
+            @for (br of allBranches(); track br.id; let i = $index) {
+              <li dcReveal [dcRevealIndex]="i">
+                <span class="dc-icon-tile"><dc-icon name="store" [size]="18" /></span>
+                <div class="who"><strong>{{ br.name }}</strong><span class="dc-faint">{{ br.city || '—' }} · {{ br.timezone }}</span></div>
+                @if (br.isActive) { <span class="dc-badge dc-badge--success">Open</span> } @else { <span class="dc-badge">Closed</span> }
+                @if (br.id === branches.currentId()) { <span class="dc-badge dc-badge--brand">Current</span> }
+                <span class="row-actions">
+                  @if (br.id !== branches.currentId()) { <button type="button" class="dc-btn dc-btn--sm" (click)="branches.select(br.id); tab.set('branch')"><dc-icon name="settings" [size]="14" />Manage</button> }
+                  <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="archiving.set(br)" [disabled]="allBranches()!.length < 2"><dc-icon name="archive" [size]="14" />Archive</button>
+                </span>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+    }
+  }
+</section>
+
+<dc-sheet [open]="creating()" label="New branch" (closed)="creating.set(false)">
+  <form class="small-form" (ngSubmit)="createBranch()">
+    <h2><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="building" [size]="18" /></span>New branch</h2>
+    <label class="dc-field"><span>Name</span><input class="dc-input" name="nbname" [(ngModel)]="nb.name" maxlength="120" required placeholder="e.g. DHA Phase 5" /></label>
+    <label class="dc-field"><span>City</span><input class="dc-input" name="nbcity" [(ngModel)]="nb.city" maxlength="80" /></label>
+    <label class="dc-field"><span>Time zone</span>
+      <select class="dc-select" name="nbtz" [(ngModel)]="nb.timezone">@for (z of zones; track z) { <option [value]="z">{{ z }}</option> }</select></label>
+    <div class="actions"><button type="button" class="dc-btn" (click)="creating.set(false)">Cancel</button>
+      <button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving() || nb.name.trim().length < 2"><dc-icon name="plus" [size]="16" />Create branch</button></div>
+  </form>
+</dc-sheet>
+
+<dc-confirm [open]="!!archiving()" [title]="'Archive ' + (archiving()?.name ?? '') + '?'" [busy]="saving()" confirmLabel="Archive"
+            message="The branch stops taking orders and disappears from menus. Its history and reports are kept."
+            (confirmed)="archiveBranch()" (cancelled)="archiving.set(null)" />

@@ -1,0 +1,177 @@
+<!-- Living WebGL aurora behind everything -->
+<dc-aurora class="page-aurora" [intensity]="0.7" />
+<div class="page-grid dc-grid-bg" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"
+      >{{ menu().restaurant.name.charAt(0) }}</span
+    >
+    <div class="brand-text">
+      <strong>{{ menu().restaurant.name }}</strong>
+      <span>{{ menu().table.branchName }}</span>
+    </div>
+  </div>
+  @if (mode() === 'live') {
+    <button type="button" class="table-pill" (click)="showOrders()" [attr.aria-label]="'Table ' + menu().table.label + ', my orders'">
+      <span class="live" [class.off]="!store.connected()" aria-hidden="true"></span>{{ menu().table.label }}
+      @if (activeOrderCount() > 0) { <span class="pill-count">{{ activeOrderCount() }}</span> }
+    </button>
+  } @else {
+    <span class="table-pill"><span class="live" aria-hidden="true"></span>{{ menu().table.label }}</span>
+  }
+</header>
+
+@if (store.sessionEnded()) {
+  <div class="ended" role="status">This table session has ended. Thank you for dining with us! Scan the QR code to start a new order.</div>
+}
+
+@if (loadError()) {
+  <div class="load-state" role="alert"><span class="dc-icon-tile dc-icon-tile--danger dc-icon-tile--lg" aria-hidden="true"><dc-icon name="alert" [size]="24" /></span><p>{{ loadError() }}</p><a href="/">Scan your table QR again</a></div>
+} @else if (!loaded()) {
+  <div class="load-state" aria-busy="true"><span class="spinner" aria-hidden="true"></span><p>Setting your table…</p></div>
+} @else {
+<main id="main">
+  <!-- Hero: copy + real-time 3D dining scene -->
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-scene" aria-hidden="true"><dc-scene variant="dining" [accent]="menu().restaurant.brandColor || '#ff7a2f'" /></div>
+    <div class="hero-copy">
+      <p class="eyebrow"><span class="eyebrow-dot"></span>{{ greeting }}@if (menu().restaurant.tagline) { · {{ menu().restaurant.tagline }} }</p>
+      <h1 id="hero-title">What are you <em>craving</em> tonight?</h1>
+      <p class="hero-sub">Fresh from our kitchen to {{ tableName() }} — order in seconds, track it live.</p>
+
+      <form class="ai-search dc-aurora-border" (submit)="$event.preventDefault(); askAi(q.value); q.value = ''">
+        <span class="ai-icon" aria-hidden="true"><dc-icon name="sparkles" [size]="20" /></span>
+        <label class="dc-sr-only" for="ai-q">Ask the AI concierge</label>
+        <input #q id="ai-q" type="text" maxlength="200" autocomplete="off" [placeholder]="'Try “' + prompt() + '”'" />
+        <button type="submit"><dc-icon name="sparkles" [size]="16" /><span>Ask AI</span></button>
+      </form>
+
+      <ul class="hero-facts" aria-label="Highlights">
+        <li><dc-icon name="clock" [size]="15" />Live order tracking</li>
+        <li><dc-icon name="box" [size]="15" />3D &amp; AR dishes</li>
+        <li><dc-icon name="concierge" [size]="15" />Call staff anytime</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- Chef's picks -->
+  <section class="picks" aria-labelledby="picks-title">
+    <div class="section-head">
+      <h2 id="picks-title">Chef's picks</h2>
+      <span class="hint">Swipe <dc-icon name="arrowRight" [size]="14" /></span>
+    </div>
+    <div class="carousel dc-no-scrollbar">
+      @for (it of picks(); track it.id) {
+      <dc-item-card
+        variant="feature"
+        [item]="it"
+        [currency]="currency()"
+        [locale]="locale()"
+        (selected)="openItem($event)"
+      />
+      }
+    </div>
+  </section>
+
+  <!-- Sticky category navigation -->
+  <nav class="cats" aria-label="Menu categories">
+    <div class="cats-track dc-no-scrollbar">
+      @for (c of sections(); track c.id) {
+      <button
+        #chip
+        type="button"
+        class="cat"
+        [attr.data-id]="c.id"
+        [class.on]="activeCategory() === c.id"
+        [attr.aria-current]="activeCategory() === c.id ? 'true' : null"
+        (click)="scrollTo(c.id)"
+      >
+        @if (c.icon) { <span aria-hidden="true">{{ c.icon }}</span> } {{ c.name
+        }}
+      </button>
+      }
+    </div>
+  </nav>
+
+  <!-- Menu sections -->
+  @for (s of sections(); track s.id) {
+  <section
+    #section
+    class="category"
+    [id]="'cat-' + s.id"
+    [attr.data-id]="s.id"
+    [attr.aria-labelledby]="'h-' + s.id"
+  >
+    <h2 [id]="'h-' + s.id">
+      {{ s.name }} <span class="count">{{ s.items.length }}</span>
+    </h2>
+    <div class="grid">
+      @for (it of s.items; track it.id) {
+      <dc-item-card
+        [item]="it"
+        [currency]="currency()"
+        [locale]="locale()"
+        (selected)="openItem($event)"
+      />
+      }
+    </div>
+  </section>
+  }
+
+  <footer class="page-foot">
+    <p>
+      Applicable taxes are shown on your bill. Please tell our staff about any
+      allergies.
+    </p>
+    <p class="powered">Powered by <strong>DineCore</strong></p>
+  </footer>
+</main>
+}
+
+<!-- Floating actions -->
+<div class="dock">
+  <button
+    type="button"
+    class="fab-ai"
+    (click)="askAi()"
+    aria-label="Open AI concierge"
+  >
+    <dc-icon name="sparkles" [size]="24" />
+  </button>
+  @if (cart.count() > 0) {
+  <button
+    type="button"
+    class="cart-bar"
+    [class.bump]="cartBump()"
+    (click)="cartOpen.set(true)"
+  >
+    <dc-icon name="bag" [size]="18" /><span class="badge">{{ cart.count() }}</span>
+    <span>View order</span>
+    <strong>{{ cart.totalMinor() | money: currency() : locale() }}</strong>
+  </button>
+  }
+</div>
+
+<dc-item-sheet
+  [item]="selectedItem()"
+  [menu]="menu()"
+  (closed)="selectedItem.set(null)"
+  (openItem)="openItem($event)"
+/>
+<dc-concierge-sheet
+  [open]="conciergeOpen()"
+  [menu]="menu()"
+  [initialQuestion]="conciergeQuestion()"
+  (closed)="closeConcierge()"
+  (selectItem)="openItem($event)"
+/>
+<dc-cart-sheet
+  [open]="cartOpen()"
+  [currency]="currency()"
+  [locale]="locale()"
+  [tableLabel]="menu().table.label + ' · ' + menu().table.branchName"
+  (closed)="cartOpen.set(false)"
+  (ordersRequested)="showOrders()"
+/>
+<dc-orders-sheet [open]="ordersOpen()" [currency]="currency()" [locale]="locale()" (closed)="ordersOpen.set(false)" />

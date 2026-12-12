@@ -1,0 +1,143 @@
+import { Router, type CookieOptions, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import {
+  acceptInviteSchema,
+  changePasswordSchema,
+  forgotPasswordRequestSchema,
+  loginRequestSchema,
+  registerRequestSchema,
+  resetPasswordRequestSchema,
+} from '@dinecore/contracts';
+import { validateBody } from '../../common/middleware/validate';
+import { requireTrustedOrigin } from '../../common/middleware/trusted-origin';
+import { hashPassword } from '../../common/security/passwords';
+import { hashToken, newOpaqueToken, type TokenService } from '../../common/security/tokens';
+import { requestMeta } from '../../common/http';
+import { AppError } from '../../common/errors';
+import type { Database } from '../../infrastructure/database/db';
+import type { Mailer } from '../../infrastructure/mail/mailer';
+import type { AuthService, ClientMeta, IssuedSession } from './auth.service';
+
+const COOKIE = 'dc_rt';
+const COOKIE_PATH = '/api/v1/auth';
+
+export interface AuthRouteOptions {
+  corsOrigins: string[];
+  secureCookies: boolean;
+  staffAppUrl: string;
+  /** Sign-in attempts per IP per 15 minutes. */
+  credentialLimit: number;
+}
+
+export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, tokens: TokenService, opts: AuthRouteOptions) {
+  const router = Router();
+
+  // Brute-force protection on credential endpoints (per IP).
+  const credentialLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: opts.credentialLimit,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: { code: 'rate_limited', message: 'Too many attempts. Please wait a few minutes.' } },
+  });
+
+  const cookieOptions = (expires?: Date): CookieOptions => ({
+    httpOnly: true,
+    secure: opts.secureCookies,
+    sameSite: 'strict',
+    path: COOKIE_PATH,
+    ...(expires ? { expires } : {}),
+  });
+
+  const meta = (req: Request): ClientMeta => ({ ...requestMeta(req), userAgent: req.headers['user-agent'] });
+
+  const send = (res: Response, session: IssuedSession, status = 200) => {
+    res.cookie(COOKIE, session.refreshToken, cookieOptions(session.refreshExpires));
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(status).json(session.body);
+  };
+
+  const cookieGuard = requireTrustedOrigin(opts.corsOrigins);
+
+  router.post('/register', credentialLimiter, validateBody(registerRequestSchema), async (req, res) => {
+    send(res, await auth.register(req.body, meta(req)), 201);
+  });
+
+  router.post('/login', credentialLimiter, validateBody(loginRequestSchema), async (req, res) => {
+    send(res, await auth.login(req.body, meta(req)));
+  });
+
+  router.post('/refresh', cookieGuard, async (req, res) => {
+    try {
+      send(res, await auth.refresh(req.cookies?.[COOKIE], meta(req)));
+    } catch (err) {
+      res.clearCookie(COOKIE, cookieOptions());
+      throw err;
+    }
+  });
+
+  router.post('/logout', cookieGuard, async (req, res) => {
+    await auth.logout(req.cookies?.[COOKIE], meta(req));
+    res.clearCookie(COOKIE, cookieOptions());
+    res.status(204).end();
+  });
+
+  // ---- Password reset (identical response whether or not the account exists)
+  router.post('/forgot-password', credentialLimiter, validateBody(forgotPasswordRequestSchema), async (req, res) => {
+    const { token, hash } = newOpaqueToken();
+    const rows = await db.system(requestMeta(req), (q) =>
+      q<{ user_id: string; full_name: string; email: string }>('SELECT * FROM sys.auth_request_password_reset($1, $2, $3)', [
+        req.body.email,
+        hash,
+        new Date(Date.now() + 30 * 60 * 1000),
+      ]),
+    );
+    if (rows[0]) {
+      void mailer.passwordReset(rows[0].email, {
+        name: rows[0].full_name,
+        url: `${opts.staffAppUrl}/reset-password?token=${token}`,
+      });
+    }
+    res.status(202).json({ message: 'If that email is registered, a reset link is on its way.' });
+  });
+
+  router.post('/reset-password', credentialLimiter, validateBody(resetPasswordRequestSchema), async (req, res) => {
+    const passwordHash = await hashPassword(req.body.password);
+    await db.system(requestMeta(req), (q) => q('SELECT sys.auth_reset_password($1, $2)', [hashToken(req.body.token), passwordHash]));
+    res.status(204).end();
+  });
+
+  // ---- Change password (signed in). Works with a temporary password too, which
+  // is why it lives here, outside the authenticate() middleware that blocks those.
+  router.post('/change-password', credentialLimiter, validateBody(changePasswordSchema), async (req, res) => {
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) throw AppError.unauthorized();
+    let userId: string;
+    try {
+      userId = (await tokens.verifyAccessToken(header.slice(7))).userId;
+    } catch {
+      throw AppError.unauthorized('Your session has expired. Please sign in again.');
+    }
+    send(res, await auth.changePassword(userId, req.body.currentPassword, req.body.newPassword, meta(req)));
+  });
+
+  // ---- Staff invitations
+  router.get('/invites/:token', credentialLimiter, async (req, res) => {
+    const token = String(req.params['token'] ?? '');
+    if (token.length < 20 || token.length > 200) throw AppError.notFound('This invitation is invalid or has expired');
+    const [row] = await db.system(requestMeta(req), (q) =>
+      q<{ email: string; full_name: string; tenant_name: string; role_name: string }>('SELECT * FROM sys.auth_invite_preview($1)', [
+        hashToken(token),
+      ]),
+    );
+    if (!row) throw AppError.notFound('This invitation is invalid or has expired');
+    res.json({ email: row.email, fullName: row.full_name, restaurantName: row.tenant_name, roleName: row.role_name });
+  });
+
+  router.post('/invites/accept', credentialLimiter, validateBody(acceptInviteSchema), async (req, res) => {
+    const passwordHash = await hashPassword(req.body.password);
+    send(res, await auth.acceptInvite(hashToken(req.body.token), passwordHash, meta(req)), 201);
+  });
+
+  return router;
+}

@@ -1,0 +1,195 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { io, type Socket } from 'socket.io-client';
+import type { PlaceOrder, PublicMenu } from '@dinecore/contracts';
+import { API_URL, mediaUrl } from '@dinecore/web-core';
+import { DEMO_MENU } from '../data/demo-menu';
+
+export type GuestOrderStatus =
+  | 'awaiting_confirmation' | 'pending' | 'accepted' | 'preparing' | 'ready' | 'served' | 'completed' | 'cancelled';
+
+export interface GuestOrder {
+  id: string;
+  orderNumber: number;
+  status: GuestOrderStatus;
+  subtotal: string;
+  placedAt: string;
+  readyAt: string | null;
+  servedAt: string | null;
+  cancelReason: string | null;
+  items: { id: string; name: string; variantName: string | null; quantity: number; lineTotal: string; note: string | null;
+           options: { group: string; name: string }[] }[];
+}
+
+export interface GuestSession {
+  sessionId: string;
+  status: 'open' | 'bill_requested' | 'closed';
+  tableLabel: string;
+  orders: GuestOrder[];
+  openRequests: { id: string; kind: string; status: string }[];
+  bill: { billNumber: string; status: string; subtotal: string; serviceCharge: string; tax: string; total: string; paid: string } | null;
+}
+
+interface Stored { guestToken: string; sessionId: string; qrToken: string }
+const KEY = 'dc.guest.v1';
+
+/**
+ * Guest state for one table session. The guest token is kept in sessionStorage
+ * (per tab, never a cookie => no CSRF surface) and sent as X-Guest-Token.
+ */
+@Injectable({ providedIn: 'root' })
+export class GuestStore {
+  private readonly http = inject(HttpClient);
+  private readonly api = inject(API_URL);
+  private readonly zone = inject(NgZone);
+
+  readonly mode = signal<'live' | 'demo'>('live');
+  readonly menu = signal<PublicMenu | null>(null);
+  readonly session = signal<GuestSession | null>(null);
+  readonly connected = signal(false);
+  readonly sessionEnded = signal(false);
+  private stored = signal<Stored | null>(this.restore());
+  private socket?: Socket;
+
+  readonly hasSession = computed(() => !!this.stored());
+  readonly sessionId = computed(() => this.stored()?.sessionId ?? null);
+  readonly activeOrders = computed(() =>
+    (this.session()?.orders ?? []).filter((o) => !['served', 'completed', 'cancelled'].includes(o.status)),
+  );
+
+  /** Resolve a QR token (restaurant/table names or why it is unavailable). */
+  resolveQr(qrToken: string) {
+    return firstValueFrom(
+      this.http.get<{ restaurantName: string; branchName: string; tableLabel: string; brandColor: string | null; unavailableReason: string | null }>(
+        `${this.api}/api/v1/public/qr/${encodeURIComponent(qrToken)}`,
+      ),
+    );
+  }
+
+  async join(qrToken: string) {
+    const existing = this.stored();
+    if (existing?.qrToken === qrToken) {
+      // Same table, same tab: keep the existing guest token if it still works.
+      try {
+        await this.loadSession();
+        return;
+      } catch {
+        /* fall through to a fresh join */
+      }
+    }
+    const res = await firstValueFrom(
+      this.http.post<{ guestToken: string; sessionId: string }>(`${this.api}/api/v1/public/sessions`, { qrToken }),
+    );
+    this.persist({ guestToken: res.guestToken, sessionId: res.sessionId, qrToken });
+    this.sessionEnded.set(false);
+  }
+
+  startDemo() {
+    this.mode.set('demo');
+    this.menu.set(DEMO_MENU);
+  }
+
+  async loadMenu() {
+    if (this.mode() === 'demo') return;
+    const menu = await firstValueFrom(this.http.get<PublicMenu>(`${this.api}/api/v1/public/menu`, { headers: this.headers() }));
+    // Uploaded media are API-relative; make them absolute for <img> / <model-viewer>.
+    menu.items = menu.items.map((i) => ({ ...i, imageUrl: mediaUrl(this.api, i.imageUrl), modelUrl: mediaUrl(this.api, i.modelUrl) }));
+    menu.restaurant.logoUrl = mediaUrl(this.api, menu.restaurant.logoUrl);
+    this.menu.set(menu);
+    this.connect();
+  }
+
+  async loadSession() {
+    if (this.mode() === 'demo' || !this.stored()) return;
+    try {
+      const s = await firstValueFrom(this.http.get<GuestSession>(`${this.api}/api/v1/public/session`, { headers: this.headers() }));
+      this.session.set(s);
+      if (s.status === 'closed') this.sessionEnded.set(true);
+    } catch (err) {
+      if (err instanceof HttpErrorResponse && err.status === 401) this.endSession();
+      throw err;
+    }
+  }
+
+  placeOrder(body: PlaceOrder, idempotencyKey: string) {
+    return firstValueFrom(
+      this.http.post<{ orderId: string; orderNumber: number; status: GuestOrderStatus; duplicate: boolean }>(
+        `${this.api}/api/v1/public/orders`,
+        body,
+        { headers: { ...this.headers(), 'Idempotency-Key': idempotencyKey } },
+      ),
+    ).finally(() => void this.loadSession().catch(() => undefined));
+  }
+
+  cancelOrder(orderId: string) {
+    return firstValueFrom(this.http.post(`${this.api}/api/v1/public/orders/${orderId}/cancel`, null, { headers: this.headers() })).finally(
+      () => void this.loadSession().catch(() => undefined),
+    );
+  }
+
+  request(kind: 'waiter' | 'bill' | 'water' | 'cutlery') {
+    return firstValueFrom(this.http.post(`${this.api}/api/v1/public/requests`, { kind }, { headers: this.headers() })).finally(
+      () => void this.loadSession().catch(() => undefined),
+    );
+  }
+
+  concierge(question: string) {
+    return firstValueFrom(
+      this.http.post<{ text: string; itemIds: string[] }>(`${this.api}/api/v1/public/ai/concierge`, { question }, { headers: this.headers() }),
+    );
+  }
+
+  endSession() {
+    this.sessionEnded.set(true);
+    this.socket?.disconnect();
+    this.socket = undefined;
+  }
+
+  private connect() {
+    if (this.socket || !this.stored()) return;
+    let first = true;
+    this.socket = io(`${this.api}/guest`, {
+      path: '/realtime',
+      transports: ['websocket'],
+      auth: (cb) => cb({ guestToken: this.stored()?.guestToken }),
+      reconnectionDelayMax: 8000,
+    });
+    this.socket.on('connect', () =>
+      this.zone.run(() => {
+        this.connected.set(true);
+        if (!first) void this.loadSession().catch(() => undefined); // catch up after reconnect
+        first = false;
+      }),
+    );
+    this.socket.on('disconnect', () => this.zone.run(() => this.connected.set(false)));
+    this.socket.on('event', (e: { topic: string }) =>
+      this.zone.run(() => {
+        if (e.topic === 'table.session.closed') this.sessionEnded.set(true);
+        void this.loadSession().catch(() => undefined);
+      }),
+    );
+  }
+
+  private headers() {
+    return { 'X-Guest-Token': this.stored()?.guestToken ?? '' };
+  }
+
+  private persist(s: Stored) {
+    this.stored.set(s);
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify(s));
+    } catch {
+      /* private mode: in-memory only */
+    }
+  }
+
+  private restore(): Stored | null {
+    try {
+      const raw = sessionStorage.getItem(KEY);
+      return raw ? (JSON.parse(raw) as Stored) : null;
+    } catch {
+      return null;
+    }
+  }
+}

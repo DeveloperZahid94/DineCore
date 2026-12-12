@@ -1,0 +1,273 @@
+import { z } from 'zod';
+import { emailSchema, passwordSchema } from './auth';
+
+const name = (max = 100) => z.string().trim().min(1).max(max);
+const money = z.string().trim().regex(/^\d{1,10}(\.\d{1,2})?$/, 'Enter an amount like 1250 or 1250.50');
+const version = z.number().int().positive();
+const percent = z.number().min(0).max(100);
+
+// ---------------------------------------------------------------- staff
+export const ROLE_CODES = ['admin', 'branch_manager', 'kitchen_manager', 'cashier', 'waiter', 'chef', 'auditor'] as const;
+export const staffInviteSchema = z.object({
+  email: emailSchema,
+  fullName: name(120),
+  role: z.enum(ROLE_CODES),
+  branchIds: z.array(z.uuid()).max(100).default([]),
+});
+export type StaffInvite = z.infer<typeof staffInviteSchema>;
+
+export const staffUpdateSchema = z.object({
+  version,
+  fullName: name(120),
+  phone: z.string().trim().max(30).nullish(),
+  role: z.enum(ROLE_CODES),
+  branchIds: z.array(z.uuid()).max(100).default([]),
+  status: z.enum(['active', 'disabled']),
+});
+export type StaffUpdate = z.infer<typeof staffUpdateSchema>;
+
+export const acceptInviteSchema = z.object({ token: z.string().min(20).max(200), password: passwordSchema });
+
+// ---------------------------------------------------------------- tenant & branch settings
+export const tenantUpdateSchema = z.object({
+  version,
+  name: name(120),
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  locale: z.string().min(2).max(20),
+  brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullish(),
+  logoUrl: z.string().max(500).nullish(),
+  tagline: z.string().trim().max(120).nullish(),
+});
+
+export const branchSettingsSchema = z.object({
+  version,
+  taxRate: percent,
+  serviceChargeRate: percent,
+  taxInclusive: z.boolean(),
+  requireOrderConfirmation: z.boolean(),
+  receiptFooter: z.string().trim().max(300).nullish(),
+});
+
+// ---------------------------------------------------------------- venue
+export const areaSchema = z.object({ name: name(60), sortOrder: z.number().int().default(0) });
+export const areaUpdateSchema = areaSchema.extend({ version });
+
+export const tableCreateSchema = z.object({
+  areaId: z.uuid(),
+  label: name(20),
+  seats: z.number().int().min(1).max(50).default(4),
+});
+export const tableUpdateSchema = tableCreateSchema.extend({ version, isActive: z.boolean() });
+
+export const stationSchema = z.object({
+  name: name(40),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#ff8a3d'),
+  sortOrder: z.number().int().default(0),
+});
+export const stationUpdateSchema = stationSchema.extend({ version });
+
+// ---------------------------------------------------------------- menu
+export const DIETARY_TAGS = ['veg', 'vegan', 'spicy', 'gluten_free', 'contains_nuts', 'chef_pick', 'new'] as const;
+
+export const categorySchema = z.object({
+  name: name(60),
+  icon: z.string().max(8).nullish(),
+  sortOrder: z.number().int().default(0),
+});
+export const categoryUpdateSchema = categorySchema.extend({ version, isActive: z.boolean() });
+
+const mediaUrl = z
+  .string()
+  .max(500)
+  .regex(/^(https:\/\/[^\s<>"]+|\/media\/[A-Za-z0-9/_.-]+)$/, 'Use an uploaded file or an https:// link')
+  .nullish();
+
+export const menuItemSchema = z.object({
+  categoryId: z.uuid(),
+  stationId: z.uuid().nullish(),
+  name: name(100),
+  description: z.string().trim().max(600).default(''),
+  imageUrl: mediaUrl,
+  modelUrl: mediaUrl,
+  basePrice: money,
+  tags: z.array(z.enum(DIETARY_TAGS)).max(7).default([]),
+  prepMinutes: z.number().int().min(0).max(240).nullish(),
+  calories: z.number().int().min(0).max(10000).nullish(),
+  isAvailable: z.boolean().default(true),
+  sortOrder: z.number().int().default(0),
+  variants: z
+    .array(z.object({ id: z.uuid().optional(), name: name(40), price: money, sortOrder: z.number().int().default(0) }))
+    .max(12)
+    .default([]),
+  addOnGroups: z
+    .array(
+      z.object({
+        id: z.uuid().optional(),
+        name: name(60),
+        minSelect: z.number().int().min(0).max(20).default(0),
+        maxSelect: z.number().int().min(1).max(20).default(1),
+        sortOrder: z.number().int().default(0),
+        options: z
+          .array(
+            z.object({
+              id: z.uuid().optional(),
+              name: name(60),
+              price: money.default('0'),
+              isAvailable: z.boolean().default(true),
+              sortOrder: z.number().int().default(0),
+            }),
+          )
+          .max(30)
+          .default([]),
+      }),
+    )
+    .max(10)
+    .default([]),
+});
+export type MenuItemInput = z.infer<typeof menuItemSchema>;
+export const menuItemUpdateSchema = menuItemSchema.extend({ version });
+
+export const availabilitySchema = z.object({ branchId: z.uuid().nullish(), available: z.boolean() });
+
+export const aiDescribeSchema = z.object({
+  name: name(100),
+  category: z.string().max(60).optional(),
+  notes: z.string().max(400).optional(),
+  cuisine: z.string().max(60).optional(),
+});
+
+// ---------------------------------------------------------------- orders, kitchen, service
+export const orderLineSchema = z.object({
+  menuItemId: z.uuid(),
+  variantId: z.uuid().nullish(),
+  optionIds: z.array(z.uuid()).max(30).default([]),
+  quantity: z.number().int().min(1).max(50),
+  note: z.string().trim().max(200).nullish(),
+});
+export const placeOrderSchema = z.object({
+  items: z.array(orderLineSchema).min(1).max(30),
+  note: z.string().trim().max(300).nullish(),
+});
+export type PlaceOrder = z.infer<typeof placeOrderSchema>;
+
+export const reasonSchema = z.object({ reason: z.string().trim().min(3).max(300) });
+export const ticketStatusSchema = z.object({ status: z.enum(['accepted', 'preparing', 'ready', 'served']) });
+export const itemReadySchema = z.object({ ready: z.boolean() });
+export const requestStatusSchema = z.object({ status: z.enum(['acknowledged', 'resolved']) });
+
+// ---------------------------------------------------------------- billing
+export const paymentSchema = z.object({ amount: money, tendered: money });
+
+// ---------------------------------------------------------------- reports
+export const reportRangeSchema = z.object({
+  branchId: z.uuid().optional(),
+  from: z.iso.date(),
+  to: z.iso.date(),
+});
+
+// ---------------------------------------------------------------- public (guest)
+export const joinSessionSchema = z.object({ qrToken: z.string().regex(/^[A-Za-z0-9_-]{32,64}$/) });
+export const guestRequestSchema = z.object({
+  kind: z.enum(['waiter', 'bill', 'water', 'cutlery']),
+  note: z.string().trim().max(200).nullish(),
+});
+export const conciergeSchema = z.object({ question: z.string().trim().min(2).max(300) });
+
+// ---------------------------------------------------------------- platform
+export const platformLoginSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1).max(128),
+  totp: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code'),
+});
+export const tenantStatusSchema = z.object({ status: z.enum(['active', 'suspended', 'closed']), reason: z.string().trim().min(3).max(300) });
+const planCode = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{1,29}$/, 'Use 2–30 lowercase letters, numbers, - or _');
+const reason = z.string().trim().min(3, 'Give a short reason').max(300);
+const billingCycle = z.enum(['monthly', 'yearly']);
+const optionalEmail = z.union([emailSchema, z.literal('')]).nullish();
+
+/** A membership plan, created or edited by the platform admin. */
+export const planSaveSchema = z.object({
+  name: z.string().trim().min(2).max(60),
+  description: z.string().trim().max(300).default(''),
+  priceMonthly: money,
+  priceYearly: money,
+  currency: z.string().regex(/^[A-Z]{3}$/, 'Use a 3-letter currency code'),
+  trialDays: z.number().int().min(0).max(365).default(0),
+  maxBranches: z.number().int().min(1).max(10000),
+  maxTables: z.number().int().min(1).max(100000),
+  maxStaff: z.number().int().min(1).max(100000),
+  features: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
+  sortOrder: z.number().int().min(0).max(1000).default(0),
+  isActive: z.boolean().default(true),
+});
+export const planCodeParam = planCode;
+export type PlanSave = z.infer<typeof planSaveSchema>;
+
+/** Platform admin onboards a restaurant; the owner gets a temporary password. */
+export const tenantCreateSchema = z.object({
+  restaurantName: z.string().trim().min(2).max(120),
+  slug: z.string().trim().toLowerCase().regex(/^[a-z0-9](?:[a-z0-9-]{1,48}[a-z0-9])$/, 'Use 3–50 lowercase letters, numbers or hyphens'),
+  currency: z.string().regex(/^[A-Z]{3}$/, 'Use a 3-letter currency code'),
+  timezone: z.string().min(1).max(64),
+  branchName: z.string().trim().min(2).max(120),
+  ownerName: z.string().trim().min(1).max(120),
+  ownerEmail: emailSchema,
+  planCode,
+  billingCycle: billingCycle.default('monthly'),
+  billingEmail: optionalEmail,
+  sendEmail: z.boolean().default(true),
+});
+export type TenantCreate = z.infer<typeof tenantCreateSchema>;
+
+export const subscriptionUpdateSchema = z.object({
+  planCode,
+  billingCycle,
+  billingEmail: optionalEmail,
+  /** Paid-through date. Omit to keep the current one. */
+  paidThrough: z.iso.date().nullish(),
+});
+export const membershipCancelSchema = z.object({ mode: z.enum(['period_end', 'immediate']), reason });
+export const membershipResumeSchema = z.object({ reason });
+export const userPasswordResetSchema = z.object({ sendEmail: z.boolean().default(true) });
+
+export const invoiceGenerateSchema = z.object({
+  dueDays: z.number().int().min(0).max(90).default(7),
+  notes: z.string().trim().max(500).nullish(),
+  sendEmail: z.boolean().default(true),
+});
+export const invoicesGenerateDueSchema = z.object({
+  daysAhead: z.number().int().min(0).max(60).default(7),
+  dueDays: z.number().int().min(0).max(90).default(7),
+  sendEmail: z.boolean().default(true),
+});
+export const invoicePaymentSchema = z.object({
+  method: z.enum(['bank_transfer', 'card', 'cash', 'cheque', 'online', 'other']),
+  reference: z.string().trim().max(120).nullish(),
+  paidAt: z.iso.date().nullish(),
+  notes: z.string().trim().max(500).nullish(),
+});
+export const invoiceVoidSchema = z.object({ reason });
+export const invoiceFilterSchema = z.enum(['open', 'overdue', 'due_soon', 'paid', 'void']);
+
+/** Email provider per restaurant. Secrets are write-only: the API never returns them. */
+export const emailProviderSchema = z.enum(['brevo', 'sendgrid', 'smtp']);
+export const emailSettingsSchema = z
+  .object({
+    provider: emailProviderSchema,
+    fromEmail: emailSchema,
+    fromName: z.string().trim().min(1).max(120),
+    replyTo: optionalEmail,
+    /** API key (Brevo / SendGrid) or SMTP password. Omit to keep the stored one. */
+    secret: z.string().trim().min(6).max(500).nullish(),
+    smtpHost: z.string().trim().regex(/^[A-Za-z0-9.-]{1,253}$/, 'Enter a host name like smtp.gmail.com').nullish(),
+    smtpPort: z.number().int().min(1).max(65535).nullish(),
+    smtpSecure: z.boolean().default(false),
+    smtpUser: z.string().trim().max(254).nullish(),
+    isEnabled: z.boolean().default(true),
+  })
+  .refine((v) => v.provider !== 'smtp' || (!!v.smtpHost && !!v.smtpPort), {
+    message: 'SMTP needs a host and port',
+    path: ['smtpHost'],
+  });
+export type EmailSettingsInput = z.infer<typeof emailSettingsSchema>;
+export const emailTestSchema = z.object({ to: emailSchema });

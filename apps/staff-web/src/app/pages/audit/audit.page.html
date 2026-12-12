@@ -1,0 +1,48 @@
+<section class="dc-page">
+  <header class="dc-page-head">
+    <div class="head-title">
+      <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="audit" [size]="24" /></span>
+      <div><h1>Audit log</h1><p>Every important change, who made it and when. Entries can never be edited or deleted.</p></div>
+    </div>
+  </header>
+
+  <label class="search"><span class="dc-sr-only">Filter entries</span>
+    <dc-icon name="search" [size]="16" class="s-ico" />
+    <input class="dc-input" type="search" placeholder="Filter by action or person…" [ngModel]="filter()" (ngModelChange)="filter.set($event)" />
+  </label>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }} <button type="button" class="dc-btn dc-btn--sm" (click)="more()">Retry</button></p> }
+
+  <div class="dc-card dc-card--flush">
+    @if (!entries().length && loading()) {
+      <div class="pad">@for (i of [1, 2, 3, 4, 5]; track i) { <div class="dc-skeleton" style="height: 44px; margin-bottom: 10px"></div> }</div>
+    } @else if (!visible().length) {
+      <div class="dc-empty"><span class="icon"><dc-icon name="audit" [size]="40" /></span><strong>No matching entries</strong></div>
+    } @else {
+      <ol class="log">
+        @for (e of visible(); track e.id; let i = $index) {
+          <li [class.sensitive]="sensitive(e.action)" dcReveal [dcRevealIndex]="i < 12 ? i : 12">
+            <span class="dot" aria-hidden="true"><dc-icon [name]="iconFor(e.action)" [size]="16" /></span>
+            <div class="main">
+              <div class="line">
+                <strong>{{ label(e.action) }}</strong>
+                @if (sensitive(e.action)) { <span class="dc-badge dc-badge--warning">Review</span> }
+              </div>
+              <span class="meta">{{ actor(e) }} · {{ e.createdAt | date: 'medium' }}@if (where(e)) { · {{ where(e) }} }@if (e.ip) { · {{ e.ip }} }</span>
+            </div>
+            @if (hasData(e)) {
+              <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" [attr.aria-expanded]="open() === e.id" (click)="open.set(open() === e.id ? null : e.id)">
+                <dc-icon [name]="open() === e.id ? 'chevronUp' : 'chevronDown'" [size]="14" />{{ open() === e.id ? 'Hide' : 'Details' }}
+              </button>
+            }
+            @if (open() === e.id) { <pre class="data">{{ e.data | json }}</pre> }
+          </li>
+        }
+      </ol>
+      <div class="foot">
+        @if (!done()) { <button type="button" class="dc-btn" (click)="more()" [disabled]="loading()"><dc-icon name="history" [size]="16" />{{ loading() ? 'Loading…' : 'Load older entries' }}</button> }
+        @else { <span class="dc-faint">That’s everything.</span> }
+      </div>
+    }
+  </div>
+</section>

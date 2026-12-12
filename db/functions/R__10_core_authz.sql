@@ -1,0 +1,88 @@
+-- =============================================================================
+-- core.* helpers used by `app` functions: permission checks, branch scope,
+-- audit writing. SECURITY INVOKER: they run with the caller's rights
+-- (dinecore_exec), so RLS still applies inside them.
+-- Repeatable. Run as dinecore_owner.
+-- =============================================================================
+\set ON_ERROR_STOP on
+BEGIN;
+
+-- Does the current user hold a permission?
+CREATE OR REPLACE FUNCTION core.has_permission(p_code text) RETURNS boolean
+LANGUAGE sql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM core.users u
+        JOIN core.role_permissions rp ON rp.role_code = u.role_code
+        WHERE u.id = core.ctx_user_id()
+          AND u.tenant_id = core.ctx_tenant_id()
+          AND u.status = 'active'
+          AND u.archived_at IS NULL
+          AND rp.permission_code = p_code
+    )
+$$;
+
+-- Raise DC403 unless the current user holds the permission.
+-- Also verifies that a tenant and user context exists (DC401 otherwise).
+CREATE OR REPLACE FUNCTION core.assert_permission(p_code text) RETURNS void
+LANGUAGE plpgsql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    PERFORM core.require_tenant();
+    PERFORM core.require_user();
+    IF NOT core.has_permission(p_code) THEN
+        RAISE EXCEPTION 'Missing permission %', p_code USING ERRCODE = 'DC403';
+    END IF;
+END $$;
+
+-- Can the current user work in this branch?
+CREATE OR REPLACE FUNCTION core.can_access_branch(p_branch_id uuid) RETURNS boolean
+LANGUAGE sql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT EXISTS (
+        SELECT 1 FROM core.branches b
+        WHERE b.id = p_branch_id
+          AND b.tenant_id = core.ctx_tenant_id()
+          AND b.archived_at IS NULL
+    )
+    AND (
+        core.has_permission('branch.all')
+        OR EXISTS (
+            SELECT 1 FROM core.user_branch_assignments a
+            WHERE a.user_id = core.ctx_user_id() AND a.branch_id = p_branch_id
+        )
+    )
+$$;
+
+-- Raise DC404 (not 403: do not reveal that the branch exists) unless accessible.
+CREATE OR REPLACE FUNCTION core.assert_branch(p_branch_id uuid) RETURNS void
+LANGUAGE plpgsql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    IF p_branch_id IS NULL OR NOT core.can_access_branch(p_branch_id) THEN
+        RAISE EXCEPTION 'Branch not found' USING ERRCODE = 'DC404';
+    END IF;
+END $$;
+
+-- Append an audit record using the current request context.
+CREATE OR REPLACE FUNCTION core.audit(
+    p_action      text,
+    p_entity_type text,
+    p_entity_id   uuid,
+    p_data        jsonb DEFAULT '{}'::jsonb,
+    p_branch_id   uuid  DEFAULT NULL
+) RETURNS void
+LANGUAGE sql VOLATILE
+SET search_path = pg_catalog, pg_temp
+AS $$
+    INSERT INTO core.audit_logs (tenant_id, branch_id, actor_type, actor_id, action, entity_type, entity_id, data, ip, request_id)
+    VALUES (core.ctx_tenant_id(), p_branch_id, 'user', core.ctx_user_id(), p_action, p_entity_type, p_entity_id,
+            coalesce(p_data, '{}'::jsonb), core.ctx_ip(), core.ctx_request_id())
+$$;
+
+COMMIT;

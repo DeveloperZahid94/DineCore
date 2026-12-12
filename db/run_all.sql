@@ -1,0 +1,39 @@
+-- =============================================================================
+-- Manual full run (fresh database), as dinecore_owner, from the repo root:
+--
+--   psql "postgresql://dinecore_owner:<pwd>@localhost:5432/dinecore" -f db/run_all.sql
+--
+-- Bootstrap (db/bootstrap/00_roles.sql) must have been run once as superuser.
+-- Versioned migrations refuse to run twice; functions and seed are repeatable.
+-- Add every new file here in order (the automated runner discovers them itself).
+-- =============================================================================
+\set ON_ERROR_STOP on
+
+\echo '== migrations =='
+\i db/migrations/V001__foundation.sql
+\i db/migrations/V002__tenancy_identity.sql
+\i db/migrations/V003__staff_venue_menu.sql
+\i db/migrations/V004__ordering_billing.sql
+\i db/migrations/V005__platform.sql
+\i db/migrations/V006__outbox_notify.sql
+\i db/migrations/V007__memberships_email.sql
+
+\echo '== functions =='
+\i db/functions/R__10_core_authz.sql
+\i db/functions/R__20_sys_auth.sql
+\i db/functions/R__22_sys_invites.sql
+\i db/functions/R__30_app_tenancy.sql
+\i db/functions/R__31_app_staff.sql
+\i db/functions/R__32_app_venue.sql
+\i db/functions/R__33_app_menu.sql
+\i db/functions/R__40_sys_guest.sql
+\i db/functions/R__41_app_ordering.sql
+\i db/functions/R__50_app_billing.sql
+\i db/functions/R__60_app_reports.sql
+\i db/functions/R__70_platform.sql
+\i db/functions/R__71_platform_memberships.sql
+
+\echo '== seed =='
+\i db/seed/R__reference_data.sql
+
+\echo 'DineCore database is up to date.'

@@ -1,0 +1,109 @@
+<a class="skip" href="#content">Skip to content</a>
+
+<aside class="sidebar" [class.open]="drawerOpen()" aria-label="Main navigation">
+  <div class="glow" aria-hidden="true"></div>
+  <div class="brand">
+    <span class="mark" aria-hidden="true">{{ tenantInitial() }}</span>
+    <div class="brand-text">
+      <strong>{{ auth.user()?.tenantName }}</strong>
+      <span><i aria-hidden="true"></i>DineCore</span>
+    </div>
+  </div>
+
+  <button type="button" class="jump" (click)="paletteOpen.set(true)">
+    <dc-icon name="search" [size]="16" />
+    <span>Jump to…</span>
+    <kbd>{{ isMac ? '⌘' : 'Ctrl' }} K</kbd>
+  </button>
+
+  <nav>
+    @for (g of groups(); track g.name) {
+      <p class="group">{{ g.name }}</p>
+      @for (item of g.items; track item.path) {
+        <a [routerLink]="item.path" routerLinkActive="active" #rla="routerLinkActive" [attr.aria-current]="rla.isActive ? 'page' : null">
+          <span class="ico"><dc-icon [name]="item.icon" [size]="18" /></span>
+          <span class="lbl">{{ item.label }}</span>
+          <dc-icon name="chevronRight" [size]="14" class="chev" />
+        </a>
+      }
+    }
+  </nav>
+
+  <div class="foot">
+    @if (auth.user()?.tenantStatus !== 'active') {
+      <p class="suspended"><dc-icon name="alert" [size]="16" />Restaurant {{ auth.user()?.tenantStatus }} — guests can't order.</p>
+    }
+    <div class="me">
+      <span class="avatar">{{ initials() }}</span>
+      <span class="who"><strong>{{ auth.user()?.fullName }}</strong><small>{{ auth.user()?.role?.replace('_', ' ') }}</small></span>
+      <button type="button" class="dc-btn dc-btn--ghost dc-btn--icon" aria-label="Sign out" title="Sign out" (click)="signOut()">
+        <dc-icon name="logout" [size]="18" />
+      </button>
+    </div>
+  </div>
+</aside>
+<button class="scrim" type="button" aria-label="Close menu" [class.show]="drawerOpen()" (click)="drawerOpen.set(false)"></button>
+
+<div class="main">
+  <header class="topbar">
+    <button class="dc-btn dc-btn--ghost dc-btn--icon menu-btn" type="button" aria-label="Open menu" (click)="drawerOpen.set(true)">
+      <dc-icon name="menu" />
+    </button>
+
+    <div class="crumb">
+      @if (current(); as c) {
+        <span class="crumb-ico"><dc-icon [name]="c.icon" [size]="16" /></span>
+        <strong>{{ c.label }}</strong>
+      }
+    </div>
+
+    <div class="right">
+      @if (branches.branches().length > 1) {
+        <label class="branch">
+          <dc-icon name="store" [size]="16" />
+          <span class="dc-sr-only">Branch</span>
+          <select [value]="branches.currentId()" (change)="selectBranch($event)">
+            @for (b of branches.branches(); track b.id) { <option [value]="b.id">{{ b.name }}</option> }
+          </select>
+          <dc-icon name="chevronDown" [size]="14" />
+        </label>
+      } @else if (branches.current()) {
+        <span class="branch static"><dc-icon name="store" [size]="16" />{{ branches.current()?.name }}</span>
+      }
+
+      <span class="live" [class.on]="realtime.connected()" [attr.title]="realtime.connected() ? 'Live updates on' : 'Reconnecting…'">
+        <dc-icon [name]="realtime.connected() ? 'wifi' : 'wifiOff'" [size]="15" />{{ realtime.connected() ? 'Live' : 'Offline' }}
+      </span>
+
+      <button type="button" class="search-btn" (click)="paletteOpen.set(true)" aria-label="Search pages">
+        <dc-icon name="search" [size]="18" />
+      </button>
+
+      <div class="user">
+        <button type="button" class="avatar" (click)="menuOpen.set(!menuOpen())" [attr.aria-expanded]="menuOpen()" aria-haspopup="menu">
+          {{ initials() }}
+        </button>
+        @if (menuOpen()) {
+          <div class="menu" role="menu">
+            <p class="who"><strong>{{ auth.user()?.fullName }}</strong><span>{{ auth.user()?.email }}</span></p>
+            <span class="dc-badge dc-badge--brand role">{{ auth.user()?.role?.replace('_', ' ') }}</span>
+            <a role="menuitem" class="dc-btn dc-btn--block" routerLink="/change-password"><dc-icon name="lock" [size]="16" />Change password</a>
+            <button type="button" role="menuitem" class="dc-btn dc-btn--block" (click)="signOut()"><dc-icon name="logout" [size]="16" />Sign out</button>
+          </div>
+        }
+      </div>
+    </div>
+  </header>
+
+  <main id="content" tabindex="-1">
+    @if (loading()) {
+      <div class="dc-page"><div class="dc-skeleton" style="height: 44px; width: 40%"></div><div class="dc-skeleton" style="height: 260px"></div></div>
+    } @else if (!branches.current()) {
+      <div class="dc-empty"><span class="icon">🏢</span><strong>No branch assigned</strong><p>Ask your manager to give you access to a branch.</p></div>
+    } @else {
+      <router-outlet />
+    }
+  </main>
+</div>
+
+<dc-command-palette [open]="paletteOpen()" [items]="visible()" (closed)="paletteOpen.set(false)" />

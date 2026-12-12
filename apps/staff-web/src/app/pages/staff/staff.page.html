@@ -1,0 +1,123 @@
+<section class="dc-page">
+  <header class="dc-page-head">
+    <div class="head-title">
+      <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="users" [size]="24" /></span>
+      <div>
+        <h1>Staff</h1>
+        <p>{{ counts().active }} active · {{ counts().invited }} invited</p>
+      </div>
+    </div>
+    @if (canManage()) {
+      <div class="actions"><button type="button" class="dc-btn dc-btn--primary" (click)="open('new')" [disabled]="!assignable().length"><dc-icon name="userPlus" [size]="16" />Invite staff</button></div>
+    }
+  </header>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }} <button type="button" class="dc-btn dc-btn--sm" (click)="load()">Retry</button></p> }
+
+  <label class="search"><span class="dc-sr-only">Search staff</span>
+    <dc-icon name="search" [size]="16" class="s-ico" />
+    <input class="dc-input" type="search" placeholder="Search by name, email or role…" [ngModel]="filter()" (ngModelChange)="filter.set($event)" />
+  </label>
+
+  @if (!staff() && !error()) {
+    <div class="dc-skeleton" style="height: 320px"></div>
+  } @else if (staff()) {
+    <div class="dc-card dc-card--flush">
+      @if (!visible().length) {
+        <div class="dc-empty"><span class="icon"><dc-icon name="users" [size]="40" /></span><strong>No one matches</strong></div>
+      } @else {
+        <ul class="people">
+          @for (s of visible(); track s.id; let i = $index) {
+            <li dcReveal [dcRevealIndex]="i">
+              <span class="avatar" aria-hidden="true">{{ initials(s.fullName) }}</span>
+              <div class="who">
+                <strong>{{ s.fullName }} @if (s.isSelf) { <span class="dc-badge dc-badge--brand">You</span> }</strong>
+                <span class="dc-faint">{{ s.email }}</span>
+              </div>
+              <div class="role">
+                <span class="dc-badge">{{ s.roleName }}</span>
+                <span class="dc-faint branches">
+                  @if (!s.branchIds.length) { All branches } @else {
+                    @for (b of s.branchIds; track b; let last = $last) { {{ branchName().get(b) ?? 'Other branch' }}{{ last ? '' : ', ' }} }
+                  }
+                </span>
+              </div>
+              <div class="status">
+                @switch (s.status) {
+                  @case ('active') { <span class="dc-badge dc-badge--success">Active</span> }
+                  @case ('invited') { <span class="dc-badge dc-badge--warning">Invited</span> }
+                  @default { <span class="dc-badge dc-badge--danger">Disabled</span> }
+                }
+                <span class="dc-faint last">{{ s.status === 'invited' ? 'Not joined yet' : 'Seen ' + relativeTime(s.lastLoginAt).toLowerCase() }}</span>
+              </div>
+              <div class="row-actions">
+                @if (canEdit(s)) {
+                  @if (s.status === 'invited') { <button type="button" class="dc-btn dc-btn--sm" (click)="reinvite(s)"><dc-icon name="send" [size]="14" />Resend invite</button> }
+                  <button type="button" class="dc-btn dc-btn--sm" (click)="open(s)"><dc-icon name="edit" [size]="14" />Edit</button>
+                  @if (!s.isSelf) { <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="removing.set(s)" [attr.aria-label]="'Remove ' + s.fullName" title="Remove"><dc-icon name="trash" [size]="14" /></button> }
+                }
+              </div>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  }
+</section>
+
+<dc-sheet [open]="!!editing()" [label]="editing() === 'new' ? 'Invite staff' : 'Edit staff member'" (closed)="editing.set(null)">
+  @if (editing(); as e) {
+    @if (inviteLink()) {
+      <div class="small-form">
+        <h2><span class="dc-icon-tile dc-icon-tile--success"><dc-icon name="mail" [size]="18" /></span>Invitation ready</h2>
+        <p class="dc-muted">We emailed the invitation. In this development environment you can also share the link directly — it expires in 72 hours.</p>
+        <label class="dc-field"><span>Invitation link</span><input class="dc-input" [value]="inviteLink()" readonly /></label>
+        <div class="actions"><button type="button" class="dc-btn" (click)="copyLink()">Copy link</button>
+          <button type="button" class="dc-btn dc-btn--primary" (click)="editing.set(null)">Done</button></div>
+      </div>
+    } @else {
+      <form class="small-form" (ngSubmit)="save()" novalidate>
+        <h2><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon [name]="e === 'new' ? 'userPlus' : 'user'" [size]="18" /></span>{{ e === 'new' ? 'Invite a team member' : e.isSelf ? 'Your profile' : 'Edit ' + e.fullName }}</h2>
+        <label class="dc-field"><span>Full name</span>
+          <input class="dc-input" name="fullName" [(ngModel)]="draft.fullName" maxlength="120" required [attr.aria-invalid]="!!errors()['fullName']" />
+          @if (errors()['fullName']) { <span class="dc-error">{{ errors()['fullName'] }}</span> }
+        </label>
+        @if (e === 'new') {
+          <label class="dc-field"><span>Email</span>
+            <input class="dc-input" type="email" name="email" [(ngModel)]="draft.email" required [attr.aria-invalid]="!!errors()['email']" />
+            @if (errors()['email']) { <span class="dc-error">{{ errors()['email'] }}</span> }
+          </label>
+        } @else {
+          <label class="dc-field"><span>Phone</span><input class="dc-input" type="tel" name="phone" [(ngModel)]="draft.phone" maxlength="30" /></label>
+        }
+        @if (e === 'new' || !e.isSelf) {
+          <label class="dc-field"><span>Role</span>
+            <select class="dc-select" name="role" [(ngModel)]="draft.role">
+              @for (r of assignable(); track r.code) { <option [value]="r.code">{{ r.name }}</option> }
+            </select>
+            <small>{{ roleDescription(draft.role) }}</small>
+          </label>
+          <fieldset class="branch-pick">
+            <legend>Branches</legend>
+            @for (b of branches.branches(); track b.id) {
+              <label class="dc-check"><input type="checkbox" [checked]="draft.branchIds.includes(b.id)" (change)="toggleBranch(b.id)" /> {{ b.name }}</label>
+            }
+            <small class="dc-faint">Admins and auditors can work without a branch (they see all).</small>
+            @if (errors()['branchIds']) { <span class="dc-error">{{ errors()['branchIds'] }}</span> }
+          </fieldset>
+          @if (e !== 'new' && e.status !== 'invited') {
+            <label class="dc-check"><input type="checkbox" name="status" [ngModel]="draft.status === 'active'" (ngModelChange)="draft.status = $event ? 'active' : 'disabled'" /> Can sign in</label>
+          }
+        } @else {
+          <p class="dc-faint">You can’t change your own role or branches. Ask another owner or admin.</p>
+        }
+        <div class="actions"><button type="button" class="dc-btn" (click)="editing.set(null)">Cancel</button>
+          <button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving()"><dc-icon [name]="e === 'new' ? 'send' : 'save'" [size]="16" />{{ saving() ? 'Saving…' : e === 'new' ? 'Send invitation' : 'Save' }}</button></div>
+      </form>
+    }
+  }
+</dc-sheet>
+
+<dc-confirm [open]="!!removing()" [title]="'Remove ' + (removing()?.fullName ?? '') + '?'" [busy]="saving()" confirmLabel="Remove"
+            message="They lose access immediately. Their past orders and payments stay in your records."
+            (confirmed)="remove()" (cancelled)="removing.set(null)" />

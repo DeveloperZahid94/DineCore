@@ -1,0 +1,24 @@
+import type { IconName } from '@dinecore/ui';
+
+export interface NavItem {
+  path: string;
+  label: string;
+  icon: IconName;
+  perms: string[];
+  group: 'Operations' | 'Setup' | 'Insights';
+  hint: string;
+}
+
+export const NAV: NavItem[] = [
+  { path: '/dashboard', label: 'Dashboard', icon: 'dashboard', perms: ['report.read'], group: 'Operations', hint: 'Today at a glance' },
+  { path: '/orders', label: 'Orders', icon: 'orders', perms: ['order.read'], group: 'Operations', hint: 'Every order, live' },
+  { path: '/kitchen', label: 'Kitchen', icon: 'chef', perms: ['kitchen.operate'], group: 'Operations', hint: 'Kitchen display' },
+  { path: '/waiter', label: 'Floor', icon: 'serve', perms: ['service.operate'], group: 'Operations', hint: 'Tables, serving & requests' },
+  { path: '/cashier', label: 'Cashier', icon: 'wallet', perms: ['payment.record', 'bill.manage'], group: 'Operations', hint: 'Bills & cash' },
+  { path: '/menu', label: 'Menu', icon: 'soup', perms: ['menu.read'], group: 'Setup', hint: 'Dishes, prices, photos & 3D' },
+  { path: '/tables', label: 'Tables & QR', icon: 'qr', perms: ['table.manage'], group: 'Setup', hint: 'Floor plan & QR cards' },
+  { path: '/staff', label: 'Staff', icon: 'users', perms: ['staff.read'], group: 'Setup', hint: 'Team & roles' },
+  { path: '/settings', label: 'Settings', icon: 'settings', perms: ['tenant.manage', 'branch.manage'], group: 'Setup', hint: 'Brand, branches, tax' },
+  { path: '/reports', label: 'Reports', icon: 'chart', perms: ['report.read'], group: 'Insights', hint: 'Sales & performance' },
+  { path: '/audit', label: 'Audit log', icon: 'audit', perms: ['audit.read'], group: 'Insights', hint: 'Who did what' },
+];

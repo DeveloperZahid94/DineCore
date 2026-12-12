@@ -1,0 +1,35 @@
+# Local development infrastructure.  Usage:
+#   cp .env.example .env      (then set real passwords)
+#   docker compose up -d
+#   npm run db:migrate
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dinecore
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set in .env}
+      DINECORE_OWNER_PASSWORD: ${DINECORE_OWNER_PASSWORD:?set in .env}
+      DINECORE_APP_PASSWORD: ${DINECORE_APP_PASSWORD:?set in .env}
+    ports:
+      - '127.0.0.1:${DB_PORT:-5433}:5432' # localhost only; 5433 avoids clashing with a local Postgres
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db/bootstrap:/dinecore/bootstrap:ro
+      - ./db/docker-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d dinecore']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  mail:
+    image: axllent/mailpit:latest # catches password-reset / invite emails: http://localhost:8026
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:${MAIL_SMTP_PORT:-1026}:1025'
+      - '127.0.0.1:${MAIL_UI_PORT:-8026}:8025'
+
+volumes:
+  pgdata:

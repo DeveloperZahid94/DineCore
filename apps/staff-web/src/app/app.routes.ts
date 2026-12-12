@@ -1,0 +1,97 @@
+import { Route } from '@angular/router';
+import { authGuard, guestOnlyGuard, homeRedirectGuard, permissionGuard, signedInGuard } from './core/guards';
+
+export const appRoutes: Route[] = [
+  { path: 'login', title: 'Sign in · DineCore', canActivate: [guestOnlyGuard], loadComponent: () => import('./auth/login.page').then((m) => m.LoginPage) },
+  { path: 'register', title: 'Create your restaurant · DineCore', canActivate: [guestOnlyGuard], loadComponent: () => import('./auth/register.page').then((m) => m.RegisterPage) },
+  { path: 'forgot-password', title: 'Reset password · DineCore', loadComponent: () => import('./auth/forgot.page').then((m) => m.ForgotPage) },
+  { path: 'reset-password', title: 'Choose a new password · DineCore', loadComponent: () => import('./auth/reset.page').then((m) => m.ResetPage) },
+  { path: 'change-password', title: 'Change password · DineCore', canActivate: [signedInGuard], loadComponent: () => import('./auth/change-password.page').then((m) => m.ChangePasswordPage) },
+  { path: 'invite', title: 'Join your team · DineCore', loadComponent: () => import('./auth/invite.page').then((m) => m.InvitePage) },
+  {
+    path: '',
+    canActivate: [authGuard],
+    loadComponent: () => import('./shell/shell.component').then((m) => m.ShellComponent),
+    children: [
+      { path: '', pathMatch: 'full', canActivate: [homeRedirectGuard], children: [] },
+      {
+        path: 'dashboard',
+        title: 'Dashboard · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['report.read'] },
+        loadComponent: () => import('./pages/dashboard/dashboard.page').then((m) => m.DashboardPage),
+      },
+      {
+        path: 'orders',
+        title: 'Orders · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['order.read'] },
+        loadComponent: () => import('./pages/orders/orders.page').then((m) => m.OrdersPage),
+      },
+      {
+        path: 'kitchen',
+        title: 'Kitchen · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['kitchen.operate'] },
+        loadComponent: () => import('./pages/kitchen/kitchen.page').then((m) => m.KitchenPage),
+      },
+      {
+        path: 'waiter',
+        title: 'Floor · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['service.operate'] },
+        loadComponent: () => import('./pages/waiter/waiter.page').then((m) => m.WaiterPage),
+      },
+      {
+        path: 'cashier',
+        title: 'Cashier · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['payment.record', 'bill.manage'] },
+        loadComponent: () => import('./pages/cashier/cashier.page').then((m) => m.CashierPage),
+      },
+      {
+        path: 'menu',
+        title: 'Menu · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['menu.read'] },
+        loadComponent: () => import('./pages/menu/menu.page').then((m) => m.MenuPage),
+      },
+      {
+        path: 'tables',
+        title: 'Tables & QR · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['table.manage'] },
+        loadComponent: () => import('./pages/tables/tables.page').then((m) => m.TablesPage),
+      },
+      {
+        path: 'staff',
+        title: 'Staff · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['staff.read'] },
+        loadComponent: () => import('./pages/staff/staff.page').then((m) => m.StaffPage),
+      },
+      {
+        path: 'settings',
+        title: 'Settings · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['tenant.manage', 'branch.manage'] },
+        loadComponent: () => import('./pages/settings/settings.page').then((m) => m.SettingsPage),
+      },
+      {
+        path: 'reports',
+        title: 'Reports · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['report.read'] },
+        loadComponent: () => import('./pages/reports/reports.page').then((m) => m.ReportsPage),
+      },
+      {
+        path: 'audit',
+        title: 'Audit log · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['audit.read'] },
+        loadComponent: () => import('./pages/audit/audit.page').then((m) => m.AuditPage),
+      },
+    ],
+  },
+  { path: '**', redirectTo: '' },
+];

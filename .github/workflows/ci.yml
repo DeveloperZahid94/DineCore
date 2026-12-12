@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    name: Secrets & dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Scan for committed secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+  build:
+    name: Database, lint, test, build, e2e
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: dinecore
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-superuser
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d dinecore"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      # Throwaway credentials for the CI database only.
+      DATABASE_MIGRATION_URL: postgresql://dinecore_owner:ci-owner@localhost:5432/dinecore
+      DATABASE_URL: postgresql://dinecore_app:ci-app@localhost:5432/dinecore
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          filter: tree:0
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      - name: Bootstrap database roles
+        env:
+          PGPASSWORD: ci-superuser
+        run: >
+          psql -h localhost -U postgres -d dinecore -v ON_ERROR_STOP=1
+          -v owner_password=ci-owner -v app_password=ci-app
+          -f db/bootstrap/00_roles.sql
+
+      - name: Apply migrations, functions and seed
+        run: npm run db:migrate
+
+      - name: Database security tests (run as the API role)
+        run: npm run db:test
+
+      - name: Lint, unit test, typecheck, build
+        run: npx nx run-many -t lint test typecheck build
+
+      - name: Start the API (throwaway keys for this run only)
+        run: |
+          {
+            echo "DATABASE_URL=$DATABASE_URL"
+            echo "CORS_ORIGINS=http://localhost:4200,http://localhost:4201,http://localhost:4202"
+            echo "NODE_ENV=test"
+            echo "LOG_LEVEL=warn"
+            node tools/keys/generate-jwt-keys.mjs
+            echo "PLATFORM_MFA_KEY=$(node -e "console.log(require('crypto').randomBytes(32).toString('base64'))")"
+          } > .env
+          nohup npx tsx --tsconfig tsconfig.base.json apps/api/src/main.ts > api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf localhost:3000/ready && break; sleep 1; done
+
+      - name: API end-to-end (HTTP + WebSockets + security rules)
+        run: npm run test:api
+
+      - name: API log (on failure)
+        if: failure()
+        run: cat api.log
+
+      - name: Install browsers
+        run: npx playwright install --with-deps
+
+      - name: End-to-end (Chrome, Firefox, Safari, mobile)
+        run: npx nx e2e customer-web-e2e
+        env:
+          CI: 'true'
+
+  images:
+    name: Container images
+    runs-on: ubuntu-latest
+    needs: build
+    strategy:
+      matrix:
+        target:
+          - { file: api.Dockerfile, name: api, arg: '' }
+          - { file: web.Dockerfile, name: customer-web, arg: customer-web }
+          - { file: web.Dockerfile, name: staff-web, arg: staff-web }
+          - { file: web.Dockerfile, name: platform-admin, arg: platform-admin }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build ${{ matrix.target.name }}
+        run: docker build -f deploy/docker/${{ matrix.target.file }} --build-arg APP=${{ matrix.target.arg }} -t dinecore/${{ matrix.target.name }}:${{ github.sha }} .

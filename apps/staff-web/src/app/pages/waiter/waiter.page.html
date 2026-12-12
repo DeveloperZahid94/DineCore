@@ -1,0 +1,215 @@
+<section class="dc-page">
+  <header class="dc-page-head">
+    <div class="head-title">
+      <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="serve" [size]="24" /></span>
+      <div>
+        <h1>Floor</h1>
+        <p><span class="live-dot"></span>{{ counts().occupied }} seated · {{ counts().free }} free</p>
+      </div>
+    </div>
+    <div class="dc-tabs" role="tablist" aria-label="Floor views">
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'tables'" (click)="tab.set('tables')"><dc-icon name="grid" [size]="16" />Tables</button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'ready'" (click)="tab.set('ready')">
+        <dc-icon name="serve" [size]="16" />Ready @if (counts().ready) { <span class="pill ready">{{ counts().ready }}</span> }
+      </button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'requests'" (click)="tab.set('requests')">
+        <dc-icon name="concierge" [size]="16" />Requests @if (counts().requests) { <span class="pill req">{{ counts().requests }}</span> }
+      </button>
+    </div>
+  </header>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
+
+  @if (heldOrders().length && tab() !== 'tables') {
+    <p class="dc-alert dc-alert--info">{{ heldOrders().length }} order(s) waiting for confirmation — open the table to confirm.</p>
+  }
+
+  @if (loading()) {
+    <div class="grid">
+      @for (i of [1, 2, 3, 4, 5, 6]; track i) { <div class="dc-skeleton sk"></div> }
+    </div>
+  } @else {
+    @switch (tab()) {
+      @case ('tables') {
+        <div class="legend" aria-hidden="true">
+          @for (s of ['free', 'occupied', 'confirm', 'ready', 'bill']; track s) {
+            <span [attr.data-state]="s"><i></i>{{ stateText(s) }}</span>
+          }
+        </div>
+        @for (a of areas(); track a.id) {
+          <section class="area" [attr.aria-label]="a.name">
+            <h2><dc-icon name="pin" [size]="18" />{{ a.name }} <span class="dc-faint">{{ a.tables.length }}</span></h2>
+            <div class="grid">
+              @for (t of a.tables; track t.id; let i = $index) {
+                <button type="button" dcSpotlight dcReveal [dcRevealIndex]="i" class="table" [attr.data-state]="state(t)" [class.inactive]="!t.isActive" (click)="openSheet(t)"
+                        [attr.aria-label]="'Table ' + t.label + ', ' + stateLabel[state(t)]">
+                  <span class="t-top">
+                    <span class="label">{{ t.label }}</span>
+                    <span class="t-ico"><dc-icon [name]="state(t) === 'free' ? 'chair' : state(t) === 'ready' ? 'serve' : state(t) === 'bill' ? 'receipt' : state(t) === 'confirm' ? 'alert' : 'users'" [size]="18" /></span>
+                  </span>
+                  <span class="st"><i></i>{{ stateLabel[state(t)] }}</span>
+                  @if (t.session; as s) {
+                    <span class="meta"><dc-icon name="clock" [size]="13" />{{ wait(s.openedAt) }} · {{ minor(s.subtotal) | money: fmt.currency() : fmt.locale() }}</span>
+                    <span class="badges">
+                      @if (s.awaitingConfirmation) { <span class="dc-badge dc-badge--warning">{{ s.awaitingConfirmation }} to confirm</span> }
+                      @if (s.readyOrders) { <span class="dc-badge dc-badge--success">{{ s.readyOrders }} ready</span> }
+                      @for (r of s.openRequests; track r) { <span class="dc-badge dc-badge--info dc-badge--plain req-badge" [attr.aria-label]="requestText(r)"><dc-icon [name]="requestIcon(r)" [size]="13" /></span> }
+                    </span>
+                  } @else {
+                    <span class="meta"><dc-icon name="users" [size]="13" />{{ t.seats }} seats</span>
+                  }
+                </button>
+              }
+            </div>
+          </section>
+        } @empty {
+          <div class="dc-empty"><span class="icon"><dc-icon name="grid" [size]="40" /></span><strong>No tables yet</strong><p>Ask a manager to add tables for this branch.</p></div>
+        }
+      }
+
+      @case ('ready') {
+        <ul class="cards" aria-live="polite">
+          @for (o of readyOrders(); track o.id; let i = $index) {
+            <li class="dc-card card ready-card" dcSpotlight dcReveal [dcRevealIndex]="i">
+              <div class="c-head">
+                <span class="big"><span class="dc-icon-tile dc-icon-tile--success"><dc-icon name="serve" [size]="18" /></span>Table {{ o.tableLabel }}</span>
+                <span class="dc-badge dc-badge--success">#{{ o.orderNumber }} ready {{ wait(o.readyAt) }} ago</span>
+              </div>
+              <p class="summary">{{ itemSummary(o) }}</p>
+              <button type="button" class="dc-btn dc-btn--primary dc-btn--lg dc-btn--block" [disabled]="busy().has(o.id)" (click)="serve(o)">
+                <dc-icon name="checkAll" [size]="18" />{{ busy().has(o.id) ? 'Serving…' : 'Mark served' }}
+              </button>
+            </li>
+          } @empty {
+            <li class="dc-empty"><span class="icon"><dc-icon name="cutlery" [size]="40" /></span><strong>Nothing waiting at the pass</strong><p>Ready food appears here instantly.</p></li>
+          }
+        </ul>
+      }
+
+      @case ('requests') {
+        <ul class="cards" aria-live="polite">
+          @for (r of requests(); track r.id; let i = $index) {
+            <li class="dc-card card" dcSpotlight dcReveal [dcRevealIndex]="i" [class.acked]="r.status === 'acknowledged'">
+              <div class="c-head">
+                <span class="big"><span class="dc-icon-tile dc-icon-tile--info"><dc-icon [name]="requestLabel[r.kind].icon" [size]="18" /></span>Table {{ r.tableLabel }}</span>
+                <span class="dc-faint">{{ wait(r.createdAt) }} ago</span>
+              </div>
+              <p class="summary">{{ requestLabel[r.kind].label }}@if (r.note) { — “{{ r.note }}” }</p>
+              @if (r.acknowledgedBy) { <p class="dc-faint small">On it: {{ r.acknowledgedBy }}</p> }
+              <div class="row">
+                @if (r.status === 'open') {
+                  <button type="button" class="dc-btn" [disabled]="busy().has(r.id)" (click)="setRequest(r, 'acknowledged')"><dc-icon name="arrowRight" [size]="16" />On my way</button>
+                }
+                <button type="button" class="dc-btn dc-btn--primary" [disabled]="busy().has(r.id)" (click)="setRequest(r, 'resolved')"><dc-icon name="check" [size]="16" />Done</button>
+              </div>
+            </li>
+          } @empty {
+            <li class="dc-empty"><span class="icon"><dc-icon name="bell" [size]="40" /></span><strong>No requests</strong><p>Guests can call you from their phones.</p></li>
+          }
+        </ul>
+      }
+    }
+  }
+</section>
+
+<dc-sheet [open]="!!selected()" [label]="'Table ' + (selected()?.label ?? '')" (closed)="closeSheet()">
+  @if (selected(); as t) {
+    <div class="sheet">
+      <header class="s-head">
+        <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="chair" [size]="24" /></span>
+        <div>
+          <h2>Table {{ t.label }}</h2>
+          <p class="dc-muted">{{ t.seats }} seats · {{ stateLabel[state(t)] }}</p>
+        </div>
+      </header>
+
+      @if (!picking()) {
+        @if (t.session; as s) {
+          <div class="stats">
+            <div class="dc-stat"><span class="label">Seated</span><span class="value small-v">{{ time(s.openedAt) }}</span></div>
+            <div class="dc-stat"><span class="label">Guests</span><span class="value small-v">{{ s.guests }}</span></div>
+            <div class="dc-stat"><span class="label">Running total</span><span class="value small-v">{{ minor(s.subtotal) | money: fmt.currency() : fmt.locale() }}</span></div>
+          </div>
+
+          @if (s.awaitingConfirmation) {
+            <div class="dc-alert dc-alert--info confirm">
+              <span>{{ s.awaitingConfirmation }} order(s) from guests' phones are waiting for you to confirm they're really at this table.</span>
+              <button type="button" class="dc-btn dc-btn--primary" [disabled]="busy().has(s.id)" (click)="confirmSession(t)"><dc-icon name="send" [size]="16" />Confirm &amp; send</button>
+            </div>
+          }
+
+          <h3 class="sub">Active orders</h3>
+          <ul class="orders">
+            @for (o of selectedOrders(); track o.id) {
+              <li class="order">
+                <div class="o-head">
+                  <strong>#{{ o.orderNumber }}</strong>
+                  <span class="dc-badge {{ orderStatus[o.status].badge }}">{{ orderStatus[o.status].label }}</span>
+                  <span class="dc-faint">{{ time(o.placedAt) }}</span>
+                </div>
+                <ul class="lines">
+                  @for (i of o.items; track i.id) {
+                    <li [class.cancelled]="i.status === 'cancelled'">
+                      {{ i.quantity }}× {{ i.name }}@if (i.variantName) { · {{ i.variantName }} }
+                      @if (i.options.length) { <small>({{ optionNames(i) }})</small> }
+                      @if (i.note) { <em>“{{ i.note }}”</em> }
+                    </li>
+                  }
+                </ul>
+                <div class="row">
+                  @if (o.status === 'awaiting_confirmation' && auth.can('order.manage')) {
+                    <button type="button" class="dc-btn dc-btn--sm" [disabled]="busy().has(o.id)" (click)="confirmOrder(o)">Confirm</button>
+                  }
+                  @if (o.status === 'ready') {
+                    <button type="button" class="dc-btn dc-btn--primary dc-btn--sm" [disabled]="busy().has(o.id)" (click)="serve(o)">Mark served</button>
+                  }
+                </div>
+              </li>
+            } @empty {
+              <li class="dc-faint">No orders in progress.</li>
+            }
+          </ul>
+        } @else {
+          <p class="dc-muted">This table is free.</p>
+          <button type="button" class="dc-btn dc-btn--lg dc-btn--block" [disabled]="busy().has(t.id) || !t.isActive" (click)="openTable(t)"><dc-icon name="users" [size]="18" />Seat guests</button>
+        }
+
+        @if (auth.can('order.manage') && t.isActive) {
+          <button type="button" class="dc-btn dc-btn--primary dc-btn--lg dc-btn--block place" (click)="startPicking()"><dc-icon name="plus" [size]="18" />Take an order</button>
+        }
+      } @else {
+        @if (menu(); as m) {
+          <dc-menu-picker [menu]="m" [branchId]="branches.currentId() ?? ''" [currency]="fmt.currency()" [locale]="fmt.locale()" (added)="addLine($event)" />
+        } @else {
+          <div class="dc-skeleton" style="height: 200px"></div>
+        }
+
+        <div class="cart">
+          <h3 class="sub">Order for table {{ t.label }} <span class="dc-faint">({{ cartCount() }} items)</span></h3>
+          <ul class="lines">
+            @for (l of cart(); track l.key) {
+              <li class="cart-line">
+                <span>{{ l.quantity }}× {{ l.name }}@if (l.variantName) { · {{ l.variantName }} }
+                  @if (l.optionNames.length) { <small>({{ l.optionNames.join(', ') }})</small> }
+                  @if (l.note) { <em>“{{ l.note }}”</em> }
+                </span>
+                <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" [attr.aria-label]="'Remove ' + l.name" (click)="removeLine(l.key)"><dc-icon name="close" [size]="16" /></button>
+              </li>
+            } @empty {
+              <li class="dc-faint">Pick dishes above.</li>
+            }
+          </ul>
+          <label class="dc-field"><span>Order note</span>
+            <input class="dc-input" maxlength="300" [ngModel]="orderNote()" (ngModelChange)="orderNote.set($event)" placeholder="Allergies, timing…" />
+          </label>
+          <div class="row">
+            <button type="button" class="dc-btn" (click)="picking.set(false)">Cancel</button>
+            <button type="button" class="dc-btn dc-btn--primary grow" [disabled]="!cart().length || busy().has('order-' + t.id)" (click)="sendOrder()">
+              <dc-icon name="send" [size]="16" />Send to kitchen · {{ cartTotal() | money: fmt.currency() : fmt.locale() }}
+            </button>
+          </div>
+        </div>
+      }
+    </div>
+  }
+</dc-sheet>

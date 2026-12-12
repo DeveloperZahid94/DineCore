@@ -1,0 +1,94 @@
+<section class="dc-page">
+  <header class="dc-page-head">
+    <div>
+      <p class="eyebrow"><span class="dot"></span>{{ dateLabel() }} · {{ branches.current()?.name }}
+        @if (updatedAt()) { <span class="dc-faint"> · live, updated {{ updatedAt() | date: 'shortTime' }}</span> }
+      </p>
+      <h1>{{ greeting() }}</h1>
+    </div>
+    <div class="actions">
+      <a class="dc-btn" routerLink="/orders"><dc-icon name="orders" [size]="16" />Orders</a>
+      <a class="dc-btn dc-btn--primary" routerLink="/reports"><dc-icon name="chart" [size]="16" />Reports</a>
+    </div>
+  </header>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }} <button class="dc-btn dc-btn--sm" type="button" (click)="load()">Retry</button></p> }
+
+  @if (data(); as d) {
+    <div class="bento">
+      <!-- Sales hero -->
+      <article class="dc-card hero" dcSpotlight>
+        <dc-aurora class="hero-bg" [intensity]="0.75" />
+        <div class="hero-top">
+          <span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="money" /></span>
+          <span class="label">Sales today</span>
+          <span class="dc-badge dc-badge--success dc-badge--live">Live</span>
+        </div>
+        <span class="hero-value" [dcCountUp]="+d.salesToday" [currency]="tenantInfo.currency()" [locale]="tenantInfo.locale()" [decimals]="0"></span>
+        <div class="hero-chips">
+          <span><dc-icon name="cash" [size]="15" />Cash {{ fmt(d.cashToday) }}</span>
+          <span><dc-icon name="bag" [size]="15" />{{ d.ordersToday }} orders</span>
+          <span><dc-icon name="timer" [size]="15" />{{ d.avgPrepMinutes ?? '—' }} min avg prep</span>
+        </div>
+        <div class="hero-spark"><dc-area-spark [values]="sparkValues()" label="Orders per hour today" /></div>
+      </article>
+
+      <!-- Kitchen pulse -->
+      <article class="dc-card pulse" dcSpotlight>
+        <header class="card-head"><span class="dc-icon-tile dc-icon-tile--violet"><dc-icon name="chef" /></span><h2>Kitchen pulse</h2></header>
+        <div class="rings">
+          <dc-ring [value]="pct(d.pendingKitchen)" label="Waiting" from="#7cb8ff" to="#7c5cff" style="--ring-glow: rgb(124 92 255 / 0.5)">
+            <strong [dcCountUp]="d.pendingKitchen"></strong><small>waiting</small>
+          </dc-ring>
+          <dc-ring [value]="pct(d.preparing)" label="Cooking">
+            <strong [dcCountUp]="d.preparing"></strong><small>cooking</small>
+          </dc-ring>
+          <dc-ring [value]="pct(d.readyOrders)" label="Ready" from="#5ad58d" to="#22d3ee" style="--ring-glow: rgb(61 220 151 / 0.5)">
+            <strong [dcCountUp]="d.readyOrders"></strong><small>ready</small>
+          </dc-ring>
+        </div>
+        <a class="dc-btn dc-btn--sm pulse-link" routerLink="/kitchen">Open kitchen display<dc-icon name="arrowRight" [size]="14" /></a>
+      </article>
+
+      <!-- KPI tiles -->
+      @for (k of kpis(); track k.label; let i = $index) {
+        <article class="dc-card kpi dc-card--interactive" dcSpotlight dcReveal [dcRevealIndex]="i" [class.attention]="k.attention">
+          <span class="dc-icon-tile" [class]="'dc-icon-tile dc-icon-tile--' + k.tone"><dc-icon [name]="k.icon" /></span>
+          <span class="label">{{ k.label }}</span>
+          <span class="value"><span [dcCountUp]="k.value" [decimals]="k.decimals ?? 0"></span>@if (k.unit) {<small>{{ k.unit }}</small>}</span>
+          <span class="hint">{{ k.hint }}</span>
+        </article>
+      }
+
+      <!-- Occupancy -->
+      <article class="dc-card occ" dcSpotlight>
+        <header class="card-head"><span class="dc-icon-tile dc-icon-tile--info"><dc-icon name="grid" /></span><h2>Floor</h2>
+          <a class="dc-btn dc-btn--sm" routerLink="/waiter">View<dc-icon name="arrowRight" [size]="14" /></a></header>
+        <div class="occ-body">
+          <dc-ring [value]="occupancy()" label="Tables occupied" from="#22d3ee" to="#7c5cff" style="--ring-size: 118px; --ring-glow: rgb(34 211 238 / 0.45)">
+            <strong class="big"><span [dcCountUp]="occupancy()"></span>%</strong>
+          </dc-ring>
+          <div class="occ-text"><strong>{{ d.occupiedTables }} <small>of {{ d.totalTables }}</small></strong><span>tables occupied right now</span></div>
+        </div>
+      </article>
+    </div>
+
+    <div class="grid2">
+      <article class="dc-card">
+        <header class="card-head"><span class="dc-icon-tile"><dc-icon name="activity" /></span><h2>Orders by hour</h2><span class="dc-faint">Today, {{ branches.current()?.timezone }}</span></header>
+        <dc-column-chart [points]="hourly()" ariaLabel="Orders placed per hour today" labelHeader="Hour" valueHeader="Orders"
+                         emptyText="No orders yet today." [height]="240" />
+      </article>
+      <article class="dc-card">
+        <header class="card-head"><span class="dc-icon-tile dc-icon-tile--warning"><dc-icon name="star" /></span><h2>Best sellers</h2><span class="dc-faint">Today, by quantity</span></header>
+        <dc-bar-list [rows]="best()" ariaLabel="Best-selling dishes today" emptyText="Your first order of the day will show up here." />
+      </article>
+    </div>
+  } @else if (!error()) {
+    <div class="bento">
+      <div class="dc-skeleton hero" style="min-height: 320px"></div>
+      <div class="dc-skeleton pulse" style="min-height: 320px"></div>
+      @for (i of [1, 2, 3, 4]; track i) { <div class="dc-skeleton" style="height: 150px"></div> }
+    </div>
+  }
+</section>

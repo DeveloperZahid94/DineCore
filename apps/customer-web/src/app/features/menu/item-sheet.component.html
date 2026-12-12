@@ -1,0 +1,189 @@
+<dc-sheet
+  [open]="!!item()"
+  [label]="item()?.name ?? 'Dish details'"
+  [wide]="true"
+  (closed)="closed.emit()"
+>
+  @if (item(); as it) {
+    <div class="layout">
+      <!-- Media: photo or interactive 3D -->
+      <section class="stage" [class.stage--3d]="view() === '3d'">
+        @if (view() === '3d' && it.modelUrl) {
+          <dc-model-viewer
+            [src]="it.modelUrl"
+            [alt]="'3D model of ' + it.name"
+            [poster]="it.imageUrl"
+          >
+            <img class="photo" [src]="it.imageUrl" [alt]="it.name" />
+          </dc-model-viewer>
+        } @else if (it.imageUrl) {
+          <img class="photo" [src]="it.imageUrl" [alt]="it.name" />
+        }
+
+        @if (it.modelUrl) {
+          <div class="view-toggle" role="radiogroup" aria-label="View">
+            <button
+              type="button"
+              role="radio"
+              [attr.aria-checked]="view() === 'photo'"
+              (click)="view.set('photo')"
+            >
+              Photo
+            </button>
+            <button
+              type="button"
+              role="radio"
+              [attr.aria-checked]="view() === '3d'"
+              (click)="view.set('3d')"
+            >
+              <dc-icon name="box" [size]="15" /> 3D &amp; AR
+            </button>
+            <span
+              class="thumb"
+              [class.thumb--right]="view() === '3d'"
+              aria-hidden="true"
+            ></span>
+          </div>
+        }
+      </section>
+
+      <!-- Details & configuration -->
+      <section class="details">
+        <div class="tags">
+          @for (t of it.tags; track t) {
+            <span class="tag" [attr.data-tone]="tagMeta[t].tone"
+              ><dc-icon [name]="tagMeta[t].icon" [size]="13" [stroke]="2.2" />
+              {{ tagMeta[t].label }}</span
+            >
+          }
+        </div>
+        <h2 class="title">{{ it.name }}</h2>
+        <p class="desc">{{ it.description }}</p>
+        <ul class="facts" aria-label="Details">
+          @if (it.prepMinutes) {
+            <li><dc-icon name="clock" [size]="15" /> {{ it.prepMinutes }} min</li>
+          }
+          @if (it.calories) {
+            <li><dc-icon name="flame" [size]="15" /> {{ it.calories }} kcal</li>
+          }
+        </ul>
+
+        @if (pairing(); as p) {
+          <button type="button" class="pairing" (click)="openItem.emit(p)">
+            <span class="spark" aria-hidden="true"><dc-icon name="sparkles" [size]="20" /></span>
+            <span
+              ><strong>AI pairing</strong> Goes beautifully with
+              <em>{{ p.name }}</em></span
+            >
+            <span aria-hidden="true">→</span>
+          </button>
+        }
+
+        @if (it.variants.length > 1) {
+          <fieldset class="group">
+            <legend>Choose size <span class="req">Required</span></legend>
+            <div class="variants">
+              @for (v of it.variants; track v.id) {
+                <label class="variant" [class.on]="variantId() === v.id">
+                  <input
+                    type="radio"
+                    name="variant"
+                    [value]="v.id"
+                    [checked]="variantId() === v.id"
+                    (change)="variantId.set(v.id)"
+                  />
+                  <span class="v-name">{{ v.name }}</span>
+                  <span class="v-price">{{
+                    minor(v.price) | money: currency() : locale()
+                  }}</span>
+                </label>
+              }
+            </div>
+          </fieldset>
+        }
+
+        @for (g of it.addOnGroups; track g.id) {
+          <fieldset class="group">
+            <legend>
+              {{ g.name }}
+              @if (g.minSelect > 0) {
+                <span class="req">Required</span>
+              } @else {
+                <span class="opt">Up to {{ g.maxSelect }}</span>
+              }
+            </legend>
+            <div class="chips">
+              @for (o of g.options; track o.id) {
+                <button
+                  type="button"
+                  class="chip"
+                  [class.on]="isSelected(o.id)"
+                  [attr.aria-pressed]="isSelected(o.id)"
+                  (click)="toggleOption(g.id, o.id)"
+                >
+                  <span class="check" aria-hidden="true"><dc-icon [name]="isSelected(o.id) ? 'check' : 'plus'" [size]="15" [stroke]="2.4" /></span>
+                  {{ o.name }}
+                  @if (minor(o.price) > 0) {
+                    <span class="chip-price"
+                      >+{{
+                        minor(o.price) | money: currency() : locale()
+                      }}</span
+                    >
+                  }
+                </button>
+              }
+            </div>
+          </fieldset>
+        }
+
+        <label class="group note">
+          <span class="legend">Special instructions</span>
+          <textarea
+            rows="2"
+            maxlength="200"
+            placeholder="Allergies, less spicy, no onions…"
+            [value]="note()"
+            (input)="onNote($event)"
+          ></textarea>
+        </label>
+      </section>
+
+      <!-- Sticky action bar -->
+      <footer class="actions">
+        <div class="stepper" role="group" aria-label="Quantity">
+          <button
+            type="button"
+            (click)="step(-1)"
+            [disabled]="quantity() <= 1"
+            aria-label="Decrease quantity"
+          ><dc-icon name="minus" [size]="18" /></button>
+          <output aria-live="polite">{{ quantity() }}</output>
+          <button
+            type="button"
+            (click)="step(1)"
+            [disabled]="quantity() >= 20"
+            aria-label="Increase quantity"
+          ><dc-icon name="plus" [size]="18" /></button>
+        </div>
+        <button
+          type="button"
+          class="cta"
+          [class.cta--done]="justAdded()"
+          [disabled]="missingGroups().length > 0"
+          (click)="addToCart()"
+        >
+          @if (justAdded()) {
+            <span><dc-icon name="check" [size]="18" [stroke]="2.4" /> Added</span>
+          } @else if (missingGroups().length) {
+            <span>Choose {{ missingGroups()[0].name.toLowerCase() }}</span>
+          } @else {
+            <span>Add to order</span>
+            <span class="cta-price">{{
+              totalMinor() | money: currency() : locale()
+            }}</span>
+          }
+        </button>
+      </footer>
+    </div>
+  }
+</dc-sheet>

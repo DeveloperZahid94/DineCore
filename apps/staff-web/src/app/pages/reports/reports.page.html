@@ -1,0 +1,101 @@
+<section class="dc-page">
+  <header class="dc-page-head">
+    <div class="head-title">
+      <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="chart" [size]="24" /></span>
+      <div><h1>Reports</h1><p>Paid bills and orders by the branch’s local day.</p></div>
+    </div>
+  </header>
+
+  <form class="dc-card filters" (ngSubmit)="preset.set('custom'); run()" aria-label="Report filters">
+    <div class="dc-tabs presets" role="group" aria-label="Date presets">
+      <button type="button" [class.on]="preset() === 'today'" (click)="applyPreset('today')">Today</button>
+      <button type="button" [class.on]="preset() === '7d'" (click)="applyPreset('7d')">7 days</button>
+      <button type="button" [class.on]="preset() === '30d'" (click)="applyPreset('30d')">30 days</button>
+      <button type="button" [class.on]="preset() === 'month'" (click)="applyPreset('month')">This month</button>
+    </div>
+    <label class="dc-field"><span>From</span><input class="dc-input" type="date" name="from" [(ngModel)]="from" [max]="to" /></label>
+    <label class="dc-field"><span>To</span><input class="dc-input" type="date" name="to" [(ngModel)]="to" [min]="from" /></label>
+    <label class="dc-field"><span>Branch</span>
+      <select class="dc-select" name="branch" [(ngModel)]="branchId" (ngModelChange)="run()">
+        <option value="">All my branches</option>
+        @for (b of branches.branches(); track b.id) { <option [value]="b.id">{{ b.name }}</option> }
+      </select>
+    </label>
+    <button type="submit" class="dc-btn dc-btn--primary" [disabled]="loading()"><dc-icon name="refresh" [size]="16" />{{ loading() ? 'Loading…' : 'Run report' }}</button>
+  </form>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
+
+  @if (sales()) {
+    <div class="kpis" [class.loading]="loading()">
+      <article class="dc-card kpi hero" dcSpotlight>
+        <div class="k-top"><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="money" /></span><span class="label">Net sales</span></div>
+        <span class="hero-value" [dcCountUp]="totals().total / 100" [currency]="tenantInfo.currency()" [locale]="tenantInfo.locale()" [decimals]="totals().total % 100 ? 2 : 0"></span>
+        <span class="hint">{{ totals().bills }} paid bills · avg. {{ m(totals().avg) }}</span></article>
+      <article class="dc-card kpi" dcSpotlight dcReveal [dcRevealIndex]="1"><span class="dc-icon-tile dc-icon-tile--success"><dc-icon name="utensils" [size]="18" /></span><span class="label">Food & drink</span><span class="value" [dcCountUp]="totals().subtotal / 100" [currency]="tenantInfo.currency()" [locale]="tenantInfo.locale()" [decimals]="totals().subtotal % 100 ? 2 : 0"></span></article>
+      <article class="dc-card kpi" dcSpotlight dcReveal [dcRevealIndex]="2"><span class="dc-icon-tile dc-icon-tile--violet"><dc-icon name="serve" [size]="18" /></span><span class="label">Service charge</span><span class="value" [dcCountUp]="totals().service / 100" [currency]="tenantInfo.currency()" [locale]="tenantInfo.locale()" [decimals]="totals().service % 100 ? 2 : 0"></span></article>
+      <article class="dc-card kpi" dcSpotlight dcReveal [dcRevealIndex]="3"><span class="dc-icon-tile dc-icon-tile--info"><dc-icon name="percent" [size]="18" /></span><span class="label">Tax collected</span><span class="value" [dcCountUp]="totals().tax / 100" [currency]="tenantInfo.currency()" [locale]="tenantInfo.locale()" [decimals]="totals().tax % 100 ? 2 : 0"></span></article>
+    </div>
+
+    <article class="dc-card">
+      <header class="card-head"><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="trend" [size]="18" /></span><div><h2>Sales by day</h2><span class="dc-faint">Total of paid bills</span></div>
+        <button type="button" class="dc-btn dc-btn--sm" (click)="exportSales()" [disabled]="!sales()!.days.length"><dc-icon name="download" [size]="14" />CSV</button></header>
+      <dc-column-chart [points]="salesPoints()" ariaLabel="Sales per day" labelHeader="Day" valueHeader="Sales" [format]="fmt"
+                       emptyText="No paid bills in this period." [height]="260" />
+    </article>
+
+    <div class="grid2">
+      <article class="dc-card">
+        <header class="card-head"><span class="dc-icon-tile dc-icon-tile--violet"><dc-icon name="orders" [size]="18" /></span><div><h2>Orders</h2><span class="dc-faint">Placed in this period</span></div>
+          <button type="button" class="dc-btn dc-btn--sm" (click)="exportCancels()" [disabled]="!orders()?.cancelReasons?.length"><dc-icon name="download" [size]="14" />Cancellations</button></header>
+        @if (orders(); as o) {
+          <dl class="facts">
+            <div><dt>Total</dt><dd>{{ o.total }}</dd></div>
+            <div><dt>Served / completed</dt><dd>{{ o.completed }}</dd></div>
+            <div><dt>In progress</dt><dd>{{ o.inProgress }}</dd></div>
+            <div><dt>Cancelled</dt><dd>{{ o.cancelled }} <small class="dc-faint">({{ cancelRate() }}%)</small></dd></div>
+            <div><dt>Avg. time to ready</dt><dd>{{ o.avgPrepMinutes ?? '—' }}@if (o.avgPrepMinutes !== null) { <small class="dc-faint"> min</small> }</dd></div>
+          </dl>
+          @if (o.cancelReasons.length) {
+            <h3 class="sub">Top cancellation reasons</h3>
+            <ul class="reasons">@for (c of o.cancelReasons; track c.reason) { <li><span>{{ c.reason }}</span><span class="dc-mono">{{ c.count }}</span></li> }</ul>
+          }
+        }
+      </article>
+      <article class="dc-card">
+        <header class="card-head"><span class="dc-icon-tile dc-icon-tile--warning"><dc-icon name="star" [size]="18" /></span><div><h2>Best sellers</h2><span class="dc-faint">By quantity sold</span></div>
+          <button type="button" class="dc-btn dc-btn--sm" (click)="exportBest()" [disabled]="!best().length"><dc-icon name="download" [size]="14" />CSV</button></header>
+        <dc-bar-list [rows]="bestRows()" ariaLabel="Best-selling dishes" emptyText="No dishes sold in this period." />
+      </article>
+    </div>
+
+    <div class="grid2">
+      <article class="dc-card">
+        <header class="card-head"><span class="dc-icon-tile dc-icon-tile--info"><dc-icon name="building" [size]="18" /></span><div><h2>Branches</h2><span class="dc-faint">Paid sales per branch</span></div>
+          <button type="button" class="dc-btn dc-btn--sm" (click)="exportBranches()"><dc-icon name="download" [size]="14" />CSV</button></header>
+        <dc-bar-list [rows]="branchRows()" ariaLabel="Sales by branch" emptyText="No branches in scope." />
+      </article>
+      <article class="dc-card dc-card--flush">
+        <header class="card-head pad"><span class="dc-icon-tile dc-icon-tile--success"><dc-icon name="cash" [size]="18" /></span><div><h2>Payments</h2><span class="dc-faint">Cash received per day</span></div>
+          <button type="button" class="dc-btn dc-btn--sm" (click)="exportPayments()" [disabled]="!payments().length"><dc-icon name="download" [size]="14" />CSV</button></header>
+        @if (!payments().length) { <div class="dc-empty"><span class="icon"><dc-icon name="wallet" [size]="36" /></span><strong>No payments</strong><p>Nothing was collected in this period.</p></div> }
+        @else {
+          <div class="dc-table-wrap">
+            <table class="dc-table">
+              <thead><tr><th scope="col">Day</th><th scope="col">Method</th><th scope="col" class="num">Payments</th><th scope="col" class="num">Amount</th><th scope="col" class="num">Reversed</th></tr></thead>
+              <tbody>
+                @for (p of payments(); track p.day + p.method) {
+                  <tr><td>{{ p.day }}</td><td class="cap">{{ p.method }}</td><td class="num">{{ p.count }}</td><td class="num">{{ fmt(p.amount) }}</td>
+                    <td class="num">{{ p.reversedCount ? p.reversedCount + ' · ' + fmt(p.reversedAmount) : '—' }}</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </article>
+    </div>
+  } @else if (!error()) {
+    <div class="kpis">@for (i of [1, 2, 3, 4]; track i) { <div class="dc-skeleton" style="height: 110px"></div> }</div>
+    <div class="dc-skeleton" style="height: 320px"></div>
+  }
+</section>

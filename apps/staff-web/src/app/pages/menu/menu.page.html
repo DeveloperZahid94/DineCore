@@ -1,0 +1,192 @@
+<section class="dc-page">
+  <header class="dc-page-head">
+    <div class="head-title">
+      <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="soup" [size]="24" /></span>
+      <div>
+        <h1>Menu</h1>
+        <p>{{ menu()?.items?.length ?? 0 }} dishes in {{ categories().length }} categories · changes go live instantly</p>
+      </div>
+    </div>
+    @if (canManage()) {
+      <div class="actions">
+        <button type="button" class="dc-btn dc-btn--primary" (click)="editing.set('new')" [disabled]="!categories().length"><dc-icon name="plus" [size]="16" />New dish</button>
+      </div>
+    }
+  </header>
+
+  <div class="dc-tabs" role="tablist" aria-label="Menu sections">
+    <button type="button" role="tab" [attr.aria-selected]="tab() === 'dishes'" (click)="tab.set('dishes')"><dc-icon name="utensils" [size]="15" />Dishes</button>
+    <button type="button" role="tab" [attr.aria-selected]="tab() === 'categories'" (click)="tab.set('categories')"><dc-icon name="layers" [size]="15" />Categories</button>
+    <button type="button" role="tab" [attr.aria-selected]="tab() === 'stations'" (click)="tab.set('stations')"><dc-icon name="chef" [size]="15" />Kitchen stations</button>
+  </div>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }} <button type="button" class="dc-btn dc-btn--sm" (click)="load()">Retry</button></p> }
+
+  @if (!menu() && !error()) {
+    <div class="grid">@for (i of [1, 2, 3, 4, 5, 6]; track i) { <div class="dc-skeleton" style="height: 280px"></div> }</div>
+  } @else if (menu()) {
+    @switch (tab()) {
+      @case ('dishes') {
+        <div class="dishes">
+          <aside class="cats" aria-label="Filter by category">
+            <button type="button" class="cat" [class.on]="!categoryFilter()" (click)="categoryFilter.set(null)">
+              <dc-icon name="grid" [size]="15" />All dishes <span class="n">{{ menu()!.items.length }}</span>
+            </button>
+            @for (c of categories(); track c.id) {
+              <button type="button" class="cat" [class.on]="categoryFilter() === c.id" [class.off]="!c.isActive" (click)="categoryFilter.set(c.id)">
+                <span aria-hidden="true">{{ c.icon }}</span> {{ c.name }} <span class="n">{{ counts().get(c.id) ?? 0 }}</span>
+              </button>
+            }
+          </aside>
+
+          <div class="list">
+            <label class="search">
+              <span class="dc-sr-only">Search dishes</span>
+              <dc-icon name="search" [size]="16" class="s-ico" />
+              <input class="dc-input" type="search" placeholder="Search dishes…" [ngModel]="search()" (ngModelChange)="search.set($event)" />
+            </label>
+
+            @if (!categories().length) {
+              <div class="dc-empty"><span class="icon"><dc-icon name="folder" [size]="40" /></span><strong>Start with a category</strong>
+                <p>Create categories like “Mains” or “Drinks”, then add dishes.</p>
+                @if (canManage()) { <button type="button" class="dc-btn dc-btn--primary" (click)="tab.set('categories'); openCategory('new')">Add a category</button> }
+              </div>
+            } @else if (!items().length) {
+              <div class="dc-empty"><span class="icon"><dc-icon name="cutlery" [size]="40" /></span><strong>No dishes found</strong><p>Try another search or category.</p></div>
+            } @else {
+              <div class="grid">
+                @for (it of items(); track it.id; let i = $index) {
+                  <article class="item" dcTilt [dcTiltMax]="4" dcSpotlight dcReveal [dcRevealIndex]="i" [class.unavailable]="!it.isAvailable || soldOutHere(it)">
+                    <button type="button" class="open" (click)="canManage() && editing.set(it)" [disabled]="!canManage()" [attr.aria-label]="'Edit ' + it.name">
+                      <div class="photo">
+                        @if (it.imageUrl) { <img [src]="mediaUrl(api, it.imageUrl)" alt="" loading="lazy" /> }
+                        @else { <span class="ph" aria-hidden="true">{{ it.name.charAt(0) }}</span> }
+                        @if (it.modelUrl) { <span class="b3d"><dc-icon name="box" [size]="13" />3D</span> }
+                        @if (!it.isAvailable) { <span class="dc-badge dc-badge--danger state">Hidden</span> }
+                        @else if (soldOutHere(it)) { <span class="dc-badge dc-badge--warning state">Sold out here</span> }
+                      </div>
+                      <div class="body">
+                        <div class="title-row"><h3>{{ it.name }}</h3><span class="price">{{ price(it) }}</span></div>
+                        <p class="desc">{{ it.description || 'No description yet' }}</p>
+                        <div class="meta">
+                          @if (it.stationId && stationName().get(it.stationId); as s) {
+                            <span class="station"><i [style.background]="s.color" aria-hidden="true"></i>{{ s.name }}</span>
+                          }
+                          @for (t of it.tags.slice(0, 2); track t) { <span class="dc-badge">{{ tagLabels[t] }}</span> }
+                          @if (it.variants.length) { <span class="dc-faint">{{ it.variants.length }} sizes</span> }
+                        </div>
+                      </div>
+                    </button>
+                    @if (canSoldOut()) {
+                      <div class="toggles">
+                        @if (canManage()) {
+                          <label class="switch"><input type="checkbox" role="switch" [checked]="it.isAvailable" [disabled]="busyId() === it.id"
+                                 (change)="setAvailability(it, null, $any($event.target).checked)" /><span>On menu</span></label>
+                        }
+                        <label class="switch warn"><input type="checkbox" role="switch" [checked]="soldOutHere(it)" [disabled]="busyId() === it.id || !it.isAvailable"
+                               (change)="setAvailability(it, branches.currentId(), !$any($event.target).checked)" /><span>Sold out here</span></label>
+                        @if (canManage()) {
+                          <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm remove" (click)="confirm.set({ kind: 'item', id: it.id, version: it.version, name: it.name })" [attr.aria-label]="'Remove ' + it.name" title="Remove"><dc-icon name="trash" [size]="16" /></button>
+                        }
+                      </div>
+                    }
+                  </article>
+                }
+              </div>
+            }
+          </div>
+        </div>
+      }
+
+      @case ('categories') {
+        <div class="dc-card dc-card--flush">
+          <div class="card-bar">
+            <p class="dc-muted">Order here is the order guests see.</p>
+            @if (canManage()) { <button type="button" class="dc-btn dc-btn--primary dc-btn--sm" (click)="openCategory('new')"><dc-icon name="plus" [size]="15" />Category</button> }
+          </div>
+          @if (!categories().length) {
+            <div class="dc-empty"><span class="icon"><dc-icon name="folder" [size]="40" /></span><strong>No categories yet</strong></div>
+          } @else {
+            <ul class="rows">
+              @for (c of categories(); track c.id; let i = $index; let last = $last) {
+                <li dcReveal [dcRevealIndex]="i">
+                  <span class="icon" aria-hidden="true">@if (c.icon) { {{ c.icon }} } @else { <dc-icon name="tag" [size]="18" /> }</span>
+                  <span class="name">{{ c.name }} @if (!c.isActive) { <span class="dc-badge">Hidden</span> }</span>
+                  <span class="dc-faint">{{ counts().get(c.id) ?? 0 }} dishes</span>
+                  @if (canManage()) {
+                    <span class="row-actions">
+                      <button type="button" class="dc-btn dc-btn--ghost dc-btn--icon dc-btn--sm" [disabled]="i === 0" (click)="move(c, -1)" [attr.aria-label]="'Move ' + c.name + ' up'"><dc-icon name="chevronUp" [size]="16" /></button>
+                      <button type="button" class="dc-btn dc-btn--ghost dc-btn--icon dc-btn--sm" [disabled]="last" (click)="move(c, 1)" [attr.aria-label]="'Move ' + c.name + ' down'"><dc-icon name="chevronDown" [size]="16" /></button>
+                      <button type="button" class="dc-btn dc-btn--sm" (click)="openCategory(c)"><dc-icon name="edit" [size]="14" />Edit</button>
+                      <button type="button" class="dc-btn dc-btn--danger dc-btn--sm" (click)="confirm.set({ kind: 'category', id: c.id, version: c.version, name: c.name })"><dc-icon name="trash" [size]="14" />Remove</button>
+                    </span>
+                  }
+                </li>
+              }
+            </ul>
+          }
+        </div>
+      }
+
+      @case ('stations') {
+        <div class="dc-card dc-card--flush">
+          <div class="card-bar">
+            <p class="dc-muted">Each dish is routed to one station’s screen in the kitchen.</p>
+            @if (auth.can('kitchen.manage')) { <button type="button" class="dc-btn dc-btn--primary dc-btn--sm" (click)="openStation('new')"><dc-icon name="plus" [size]="15" />Station</button> }
+          </div>
+          @if (!stations().length) {
+            <div class="dc-empty"><span class="icon"><dc-icon name="chef" [size]="40" /></span><strong>No stations yet</strong><p>Without stations, every dish goes to one general kitchen ticket.</p></div>
+          } @else {
+            <ul class="rows">
+              @for (s of stations(); track s.id) {
+                <li>
+                  <span class="swatch" [style.background]="s.color" aria-hidden="true"></span>
+                  <span class="name">{{ s.name }}</span>
+                  <span class="dc-faint">{{ stationCounts().get(s.id) ?? 0 }} dishes</span>
+                  @if (auth.can('kitchen.manage')) {
+                    <span class="row-actions">
+                      <button type="button" class="dc-btn dc-btn--sm" (click)="openStation(s)"><dc-icon name="edit" [size]="14" />Edit</button>
+                      <button type="button" class="dc-btn dc-btn--danger dc-btn--sm" (click)="confirm.set({ kind: 'station', id: s.id, version: s.version, name: s.name })"><dc-icon name="trash" [size]="14" />Remove</button>
+                    </span>
+                  }
+                </li>
+              }
+            </ul>
+          }
+        </div>
+      }
+    }
+  }
+</section>
+
+<dc-item-editor [item]="editing()" [categories]="categories()" [stations]="stations()" [defaultCategoryId]="categoryFilter() ?? categories().at(0)?.id ?? null"
+                (closed)="editing.set(null)" (saved)="onSaved()" />
+
+<dc-sheet [open]="!!catEdit()" [label]="catEdit() === 'new' ? 'New category' : 'Edit category'" (closed)="catEdit.set(null)">
+  <form class="small-form" (ngSubmit)="saveCategory()">
+    <h2>{{ catEdit() === 'new' ? 'New category' : 'Edit category' }}</h2>
+    <div class="row2">
+      <label class="dc-field icon-field"><span>Icon</span><input class="dc-input" name="icon" [(ngModel)]="catDraft.icon" maxlength="8" placeholder="🍛" /></label>
+      <label class="dc-field"><span>Name</span><input class="dc-input" name="name" [(ngModel)]="catDraft.name" maxlength="60" required /></label>
+    </div>
+    @if (catEdit() !== 'new') { <label class="dc-check"><input type="checkbox" name="active" [(ngModel)]="catDraft.isActive" /> Visible to guests</label> }
+    <div class="actions"><button type="button" class="dc-btn" (click)="catEdit.set(null)">Cancel</button>
+      <button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving() || !catDraft.name.trim()">Save</button></div>
+  </form>
+</dc-sheet>
+
+<dc-sheet [open]="!!stEdit()" [label]="stEdit() === 'new' ? 'New station' : 'Edit station'" (closed)="stEdit.set(null)">
+  <form class="small-form" (ngSubmit)="saveStation()">
+    <h2>{{ stEdit() === 'new' ? 'New kitchen station' : 'Edit station' }}</h2>
+    <div class="row2">
+      <label class="dc-field icon-field"><span>Colour</span><input class="dc-input color" type="color" name="color" [(ngModel)]="stDraft.color" /></label>
+      <label class="dc-field"><span>Name</span><input class="dc-input" name="name" [(ngModel)]="stDraft.name" maxlength="40" required placeholder="e.g. Grill" /></label>
+    </div>
+    <div class="actions"><button type="button" class="dc-btn" (click)="stEdit.set(null)">Cancel</button>
+      <button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving() || !stDraft.name.trim()">Save</button></div>
+  </form>
+</dc-sheet>
+
+<dc-confirm [open]="!!confirm()" [title]="'Remove ' + (confirm()?.name ?? '') + '?'" [busy]="saving()" confirmLabel="Remove"
+            [message]="confirm()?.kind === 'item' ? 'It disappears from the menu. Past orders keep their details.' : confirm()?.kind === 'category' ? 'Only empty categories can be removed.' : 'Dishes routed here will go to the general kitchen ticket.'"
+            (confirmed)="doArchive()" (cancelled)="confirm.set(null)" />

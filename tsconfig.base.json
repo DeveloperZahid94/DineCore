@@ -1,0 +1,25 @@
+{
+  "compileOnSave": false,
+  "compilerOptions": {
+    "rootDir": ".",
+    "sourceMap": true,
+    "declaration": false,
+    "moduleResolution": "bundler",
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "importHelpers": true,
+    "target": "es2022",
+    "module": "esnext",
+    "lib": ["es2023", "dom"],
+    "skipLibCheck": true,
+    "skipDefaultLibCheck": true,
+    "paths": {
+      "@dinecore/contracts": ["./libs/shared/contracts/src/index.ts"],
+      "@dinecore/domain": ["./libs/shared/domain/src/index.ts"],
+      "@dinecore/ui": ["./libs/web/ui/src/index.ts"],
+      "@dinecore/web-core": ["./libs/web/core/src/index.ts"]
+    },
+    "strict": true
+  },
+  "exclude": ["node_modules", "tmp"]
+}

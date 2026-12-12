@@ -1,0 +1,194 @@
+<section class="dc-page">
+  <header class="dc-page-head">
+    <div class="head-title">
+      <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="wallet" [size]="24" /></span>
+      <div>
+        <h1>Cashier</h1>
+        <p>{{ queue().length }} open table{{ queue().length === 1 ? '' : 's' }}</p>
+      </div>
+    </div>
+  </header>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
+
+  <div class="layout" [class.has-selection]="!!selected()">
+    <!-- Queue -->
+    <aside class="queue" aria-label="Tables to settle">
+      @if (loading()) {
+        @for (i of [1, 2, 3]; track i) { <div class="dc-skeleton sk"></div> }
+      } @else {
+        @for (q of sorted(); track q.sessionId; let i = $index) {
+          <button type="button" dcSpotlight dcReveal [dcRevealIndex]="i" class="q" [class.on]="q.sessionId === selectedId()" [class.requested]="!!q.billRequestedAt" (click)="select(q.sessionId)"
+                  [attr.aria-current]="q.sessionId === selectedId() ? 'true' : null">
+            <span class="q-table">{{ q.tableLabel }}</span>
+            <span class="q-body">
+              <span class="q-total">{{ minor(q.subtotal) | money: fmt.currency() : fmt.locale() }}</span>
+              <span class="q-meta">
+                @if (q.bill?.status === 'paid') {
+                  <span class="dc-badge dc-badge--success">Paid · close table</span>
+                } @else if (q.billRequestedAt) {
+                  <span class="dc-badge dc-badge--brand">Bill requested · {{ wait(q.billRequestedAt) }}</span>
+                } @else if (q.bill) {
+                  <span class="dc-badge dc-badge--info">Bill {{ q.bill.billNumber }}</span>
+                } @else {
+                  <span class="dc-faint">Seated {{ wait(q.openedAt) }}</span>
+                }
+                @if (q.inProgress) { <span class="dc-badge dc-badge--warning">{{ q.inProgress }} in progress</span> }
+              </span>
+            </span>
+          </button>
+        } @empty {
+          <div class="dc-empty"><span class="icon"><dc-icon name="wallet" [size]="40" /></span><strong>No open tables</strong><p>Bill requests appear here in real time.</p></div>
+        }
+      }
+    </aside>
+
+    <!-- Bill -->
+    <section class="bill-pane" aria-live="polite">
+      @if (selected(); as q) {
+        <div class="pane-head">
+          <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm back" (click)="select(null)"><dc-icon name="arrowRight" [size]="14" class="flip" />Tables</button>
+          <h2><span class="dc-icon-tile"><dc-icon name="chair" [size]="18" /></span>Table {{ q.tableLabel }}</h2>
+          <button type="button" class="dc-btn dc-btn--sm" [disabled]="billBusy() || bill()?.status === 'paid'" (click)="generate()">
+            <dc-icon [name]="bill() ? 'refresh' : 'calculator'" [size]="15" />{{ billBusy() ? 'Calculating…' : bill() ? 'Refresh bill' : 'Generate bill' }}
+          </button>
+        </div>
+
+        @if (q.inProgress && !bill()) {
+          <p class="dc-alert dc-alert--info">{{ q.inProgress }} order(s) are still in the kitchen or waiting to be served.</p>
+        }
+
+        @if (bill(); as b) {
+          <article class="bill">
+            <header class="b-head">
+              <div class="b-brand">
+                <span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="receipt" [size]="18" /></span>
+                <div>
+                  <p class="dc-faint small">{{ b.restaurantName }} · {{ b.branchName }}</p>
+                  <strong class="b-no">{{ b.billNumber }}</strong>
+                </div>
+              </div>
+              <span class="dc-badge" [class.dc-badge--success]="b.status === 'paid'" [class.dc-badge--info]="b.status === 'open'">{{ b.status }}</span>
+            </header>
+
+            <div class="dc-table-wrap">
+              <table class="dc-table items">
+                <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>
+                <tbody>
+                  @for (i of b.items; track $index) {
+                    <tr>
+                      <td>{{ i.description }}</td>
+                      <td class="num">{{ i.quantity }}</td>
+                      <td class="num">{{ minor(i.lineTotal) | money: b.currency : b.locale }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+
+            <div class="perf" aria-hidden="true"></div>
+            <dl class="totals">
+              <div><dt>Subtotal</dt><dd>{{ minor(b.subtotal) | money: b.currency : b.locale }}</dd></div>
+              @if (minor(b.serviceCharge) > 0) { <div><dt>Service {{ b.serviceChargeRate }}%</dt><dd>{{ minor(b.serviceCharge) | money: b.currency : b.locale }}</dd></div> }
+              @if (minor(b.tax) > 0) { <div><dt>Tax {{ b.taxRate }}%@if (b.taxInclusive) { (incl.) }</dt><dd>{{ minor(b.tax) | money: b.currency : b.locale }}</dd></div> }
+              <div class="grand"><dt>Total</dt><dd>{{ minor(b.total) | money: b.currency : b.locale }}</dd></div>
+              <div><dt>Paid</dt><dd>{{ minor(b.paid) | money: b.currency : b.locale }}</dd></div>
+              <div class="due"><dt>Balance</dt><dd>{{ minor(b.remaining) | money: b.currency : b.locale }}</dd></div>
+            </dl>
+
+            @if (b.payments.length) {
+              <ul class="payments">
+                @for (p of b.payments; track p.id) {
+                  <li [class.reversed]="p.status === 'reversed'">
+                    <span>Cash {{ minor(p.amount) | money: b.currency : b.locale }} · {{ time(p.recordedAt) }} · {{ p.recordedBy }}</span>
+                    @if (p.status === 'reversed') {
+                      <span class="dc-badge dc-badge--danger" [attr.title]="p.reversalReason">Reversed</span>
+                    } @else if (auth.can('payment.reverse')) {
+                      <button type="button" class="dc-btn dc-btn--danger dc-btn--sm" (click)="askReverse(p)">Reverse</button>
+                    }
+                  </li>
+                }
+              </ul>
+            }
+          </article>
+
+          @if (b.status === 'paid') {
+            <div class="dc-card done">
+              @if (lastChange(); as ch) {
+                <p class="change-label">Change due</p>
+                <p class="change" [dcCountUp]="minor(ch) / 100" [currency]="b.currency" [locale]="b.locale" [decimals]="minor(ch) % 100 ? 2 : 0"></p>
+              } @else {
+                <span class="dc-icon-tile dc-icon-tile--success dc-icon-tile--lg"><dc-icon name="checkCircle" [size]="26" /></span>
+                <p class="change-label">Paid in full</p>
+              }
+              <div class="row">
+                <button type="button" class="dc-btn dc-btn--lg" (click)="printReceipt()"><dc-icon name="print" [size]="18" />Print receipt</button>
+                <button type="button" class="dc-btn dc-btn--primary dc-btn--lg" [disabled]="closing()" (click)="closeTable()">
+                  <dc-icon name="check" [size]="18" />{{ closing() ? 'Closing…' : 'Close table' }}
+                </button>
+              </div>
+            </div>
+          } @else if (b.status === 'open') {
+            <form class="dc-card pay" (ngSubmit)="pay()">
+              <h3><span class="dc-icon-tile dc-icon-tile--success"><dc-icon name="cash" [size]="18" /></span>Cash payment</h3>
+              <div class="dc-form-grid">
+                <label class="dc-field"><span>Amount</span>
+                  <input class="dc-input money" inputmode="decimal" name="amount" [ngModel]="amount()" (ngModelChange)="amount.set($event)" autocomplete="off" />
+                </label>
+                <label class="dc-field"><span>Cash received</span>
+                  <input class="dc-input money" inputmode="decimal" name="tendered" [ngModel]="tendered()" (ngModelChange)="tendered.set($event)" autocomplete="off" placeholder="0" />
+                </label>
+              </div>
+              <div class="quick" role="group" aria-label="Quick cash">
+                @for (v of quick(); track v; let first = $first) {
+                  <button type="button" class="dc-btn dc-btn--sm" (click)="setTendered(v)">{{ first ? 'Exact' : (v | money: b.currency : b.locale) }}</button>
+                }
+                <button type="button" class="dc-btn dc-btn--sm" (click)="addNote(500000)">+ {{ 500000 | money: b.currency : b.locale }}</button>
+              </div>
+              @if (payError()) { <p class="dc-error err">{{ payError() }}</p> }
+              <div class="change-row">
+                <span>Change</span>
+                <strong>{{ changeMinor() !== null ? (changeMinor() | money: b.currency : b.locale) : '—' }}</strong>
+              </div>
+              <button type="submit" class="dc-btn dc-btn--primary dc-btn--lg dc-btn--block" [disabled]="!canPay() || paying()">
+                <dc-icon name="wallet" [size]="18" />{{ paying() ? 'Recording…' : 'Take payment' }}
+              </button>
+              <div class="row secondary">
+                <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="printReceipt()"><dc-icon name="print" [size]="15" />Print bill</button>
+                @if (auth.can('bill.manage') && !hasCompletedPayments()) {
+                  <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm danger" (click)="askVoid()"><dc-icon name="ban" [size]="15" />Void bill</button>
+                }
+              </div>
+            </form>
+          }
+          <dc-receipt [bill]="b" />
+        } @else if (!billBusy()) {
+          <div class="dc-empty">
+            <span class="icon"><dc-icon name="receipt" [size]="40" /></span>
+            <strong>No bill yet</strong>
+            <p>Running total {{ minor(q.subtotal) | money: fmt.currency() : fmt.locale() }}. Generate the bill when the guests are ready.</p>
+          </div>
+        }
+      } @else {
+        <div class="dc-empty placeholder"><span class="icon"><dc-icon name="arrowRight" [size]="40" class="flip" /></span><strong>Choose a table</strong><p>Select a table to bill and take payment.</p></div>
+      }
+    </section>
+  </div>
+</section>
+
+<dc-sheet [open]="!!reasonFor()" [label]="reasonFor()?.kind === 'void' ? 'Void bill' : 'Reverse payment'" (closed)="reasonFor.set(null)">
+  <form class="reason" (ngSubmit)="submitReason()">
+    <h2>{{ reasonFor()?.kind === 'void' ? 'Void this bill?' : 'Reverse this payment?' }}</h2>
+    <p class="dc-muted">This is recorded in the audit log with your name.</p>
+    <label class="dc-field"><span>Reason</span>
+      <textarea class="dc-textarea" name="reason" maxlength="300" required [ngModel]="reason()" (ngModelChange)="reason.set($event)"></textarea>
+      <small>At least 3 characters.</small>
+    </label>
+    <div class="row">
+      <button type="button" class="dc-btn" (click)="reasonFor.set(null)">Keep</button>
+      <button type="submit" class="dc-btn dc-btn--danger" [disabled]="reason().trim().length < 3 || reasonBusy()">
+        {{ reasonFor()?.kind === 'void' ? 'Void bill' : 'Reverse payment' }}
+      </button>
+    </div>
+  </form>
+</dc-sheet>

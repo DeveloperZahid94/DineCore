@@ -1,0 +1,315 @@
+#!/usr/bin/env node
+/**
+ * End-to-end API test against a RUNNING API (default http://localhost:3000).
+ *   node tools/e2e/api-flow.mjs
+ * Exercises the full MVP journey over HTTP + Socket.IO and asserts the
+ * security rules. Creates its own uniquely-named restaurants each run.
+ */
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { io } from 'socket.io-client';
+import { generate } from 'otplib';
+import sharp from 'sharp';
+
+const root = resolve(import.meta.dirname, '..', '..');
+if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
+const BASE = process.env.API_URL ?? 'http://localhost:3000';
+const API = `${BASE}/api/v1`;
+const ORIGIN = 'http://localhost:4201';
+const run = Date.now().toString(36);
+let passed = 0;
+
+function ok(cond, label, extra) {
+  if (!cond) {
+    console.error(`✗ ${label}`, extra ?? '');
+    process.exit(1);
+  }
+  passed++;
+  console.log(`✓ ${label}`);
+}
+
+async function http(method, path, { token, guest, body, headers = {}, raw } = {}) {
+  const res = await fetch(`${API}${path}`, {
+    method,
+    headers: {
+      ...(body && !raw ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(guest ? { 'X-Guest-Token': guest } : {}),
+      ...headers,
+    },
+    body: raw ?? (body ? JSON.stringify(body) : undefined),
+  });
+  const text = await res.text();
+  let json;
+  try { json = text ? JSON.parse(text) : undefined; } catch { json = text; }
+  return { status: res.status, body: json, headers: res.headers };
+}
+
+const waitFor = (socket, topic, ms = 3000) =>
+  new Promise((resolveP, reject) => {
+    const t = setTimeout(() => reject(new Error(`timeout waiting for ${topic}`)), ms);
+    const handler = (e) => {
+      if (e.topic === topic) {
+        clearTimeout(t);
+        socket.off('event', handler);
+        resolveP({ ...e, latency: Date.now() - started });
+      }
+    };
+    const started = Date.now();
+    socket.on('event', handler);
+  });
+
+// ------------------------------------------------------------------ setup
+const reg = await http('POST', '/auth/register', {
+  body: {
+    restaurantName: `E2E Bistro ${run}`, slug: `e2e-${run}`, currency: 'PKR', ownerName: 'Owner',
+    email: `owner-${run}@e2e.test`, password: 'correct-horse-battery', branchName: 'Main', timezone: 'Asia/Karachi',
+  },
+});
+ok(reg.status === 201, 'owner registers a restaurant');
+const owner = reg.body.accessToken;
+const branchId = reg.body.user.branchIds[0];
+
+const me = await http('GET', '/me', { token: owner });
+ok(me.status === 200 && me.body.role_code === 'owner', 'GET /me');
+
+const br = await http('GET', `/branches/${branchId}`, { token: owner });
+ok((await http('PUT', `/branches/${branchId}/settings`, {
+  token: owner, body: { version: br.body.version, taxRate: 16, serviceChargeRate: 5, taxInclusive: false, requireOrderConfirmation: false },
+})).status === 200, 'branch tax & service settings');
+
+const station = await http('POST', '/stations', { token: owner, body: { name: 'Grill', color: '#ff5500' } });
+const cat = await http('POST', '/menu/categories', { token: owner, body: { name: 'Mains', icon: '🍛' } });
+
+// Image upload is re-encoded to WebP; a renamed text file is rejected.
+const png = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#ff8a3d' } }).png().toBuffer();
+const fd = new FormData();
+fd.append('file', new Blob([png], { type: 'image/png' }), 'dish.png');
+const up = await http('POST', '/media', { token: owner, raw: fd });
+ok(up.status === 201 && /\/media\/.+\.webp$/.test(up.body.url), 'image upload re-encoded to WebP');
+const bad = new FormData();
+bad.append('file', new Blob(['<script>alert(1)</script>'], { type: 'image/png' }), 'evil.png');
+ok((await http('POST', '/media', { token: owner, raw: bad })).status === 415, 'non-image upload rejected by magic bytes');
+ok((await fetch(`${BASE}${up.body.url}`)).headers.get('content-security-policy') === "default-src 'none'", 'media served with locked-down CSP');
+
+const item = await http('POST', '/menu/items', {
+  token: owner,
+  body: {
+    categoryId: cat.body.id, stationId: station.body.id, name: 'Karahi', description: 'Classic', basePrice: '1000',
+    imageUrl: up.body.url, tags: ['spicy'],
+    variants: [{ name: 'Half', price: '1000' }, { name: 'Full', price: '1800' }],
+    addOnGroups: [{ name: 'Bread', minSelect: 0, maxSelect: 2, options: [{ name: 'Naan', price: '100' }] }],
+  },
+});
+ok(item.status === 201, 'menu item with variants & add-ons');
+const menu = await http('GET', '/menu', { token: owner });
+const full = menu.body.items[0].variants.find((v) => v.name === 'Full');
+const naan = menu.body.items[0].addOnGroups[0].options[0];
+
+const area = await http('POST', `/branches/${branchId}/areas`, { token: owner, body: { name: 'Hall' } });
+ok((await http('POST', `/branches/${branchId}/tables`, { token: owner, body: { areaId: area.body.id, label: 'T1', seats: 4 } })).status === 201, 'table created');
+const floor = await http('GET', `/branches/${branchId}/floor`, { token: owner });
+const qrToken = floor.body.tables[0].qrToken;
+ok(/^[A-Za-z0-9_-]{43}$/.test(qrToken) && floor.body.tables[0].qrUrl.endsWith(qrToken), 'secure QR token issued');
+const sheet = await http('GET', `/branches/${branchId}/qr-sheet`, { token: owner });
+ok(sheet.body.items[0].image.startsWith('data:image/png;base64,'), 'printable QR sheet generated server-side');
+
+// Staff invitation -> chef signs up -> chef token
+const inv = await http('POST', '/staff', { token: owner, body: { email: `chef-${run}@e2e.test`, fullName: 'Chef', role: 'chef', branchIds: [branchId] } });
+ok(inv.status === 201 && inv.body.inviteUrl, 'staff invited (email + dev link)');
+const inviteToken = new URL(inv.body.inviteUrl).searchParams.get('token');
+ok((await http('GET', `/auth/invites/${inviteToken}`)).body.restaurantName.startsWith('E2E Bistro'), 'invite preview');
+const chefJoin = await http('POST', '/auth/invites/accept', { body: { token: inviteToken, password: 'chef-password-123' } });
+ok(chefJoin.status === 201, 'chef accepts invitation and is signed in');
+const chef = chefJoin.body.accessToken;
+ok((await http('POST', '/menu/categories', { token: chef, body: { name: 'Hack' } })).status === 403, 'chef cannot edit the menu');
+
+// ------------------------------------------------------------------ realtime
+const staffSocket = io(`${BASE}/staff`, { path: '/realtime', auth: { token: chef }, transports: ['websocket'] });
+await new Promise((r) => staffSocket.on('connect', r));
+const joined = await staffSocket.emitWithAck('join', { branchId });
+ok(joined.ok, 'chef socket joins own branch room');
+ok(!(await staffSocket.emitWithAck('join', { branchId: randomUUID() })).ok, 'socket cannot join a foreign branch room');
+
+// ------------------------------------------------------------------ guest ordering
+ok((await http('GET', '/public/qr/thisIsNotARealQrTokenButLongEnough123')).status === 404, 'invalid QR rejected');
+const qr = await http('GET', `/public/qr/${qrToken}`);
+ok(qr.status === 200 && qr.body.tableLabel === 'T1' && !qr.body.unavailableReason, 'QR resolves to the table');
+const joinRes = await http('POST', '/public/sessions', { body: { qrToken } });
+ok(joinRes.status === 201 && joinRes.body.guestToken, 'guest joins the table session');
+const guest = joinRes.body.guestToken;
+const gmenu = await http('GET', '/public/menu', { guest });
+ok(gmenu.body.items.length === 1 && gmenu.body.restaurant.currency === 'PKR', 'guest sees the live menu');
+
+const guestSocket = io(`${BASE}/guest`, { path: '/realtime', auth: { guestToken: guest }, transports: ['websocket'] });
+await new Promise((r) => guestSocket.on('connect', r));
+
+const idem = randomUUID();
+const created = waitFor(staffSocket, 'order.created');
+const order = await http('POST', '/public/orders', {
+  guest, headers: { 'Idempotency-Key': idem },
+  body: { items: [{ menuItemId: item.body.id, variantId: full.id, optionIds: [naan.id], quantity: 2, price: '1' }] },
+});
+ok(order.status === 201 && order.body.subtotal === '3800.00', 'guest order priced by the server (client price ignored)');
+const evt = await created;
+ok(evt.payload.orderNumber === order.body.orderNumber, `kitchen notified in real time (${evt.latency} ms)`);
+const dup = await http('POST', '/public/orders', {
+  guest, headers: { 'Idempotency-Key': idem },
+  body: { items: [{ menuItemId: item.body.id, variantId: full.id, quantity: 9 }] },
+});
+ok(dup.status === 200 && dup.body.orderId === order.body.orderId, 'duplicate submission returns the same order');
+ok((await http('POST', '/public/orders', { guest, body: { items: [{ menuItemId: item.body.id, variantId: full.id, quantity: 1 }] } })).status === 400, 'Idempotency-Key required');
+
+// ------------------------------------------------------------------ kitchen
+const board = await http('GET', `/branches/${branchId}/kitchen?stationId=${station.body.id}`, { token: chef });
+const ticket = board.body.items[0];
+ok(ticket && ticket.tableLabel === 'T1', 'ticket routed to the Grill station');
+ok((await http('POST', `/tickets/${ticket.id}/status`, { token: chef, body: { status: 'served' } })).status === 403, 'chef cannot mark served');
+await http('POST', `/tickets/${ticket.id}/status`, { token: chef, body: { status: 'accepted' } });
+await http('POST', `/tickets/${ticket.id}/status`, { token: chef, body: { status: 'preparing' } });
+const ready = waitFor(guestSocket, 'order.ready');
+await http('POST', `/tickets/${ticket.id}/status`, { token: chef, body: { status: 'ready' } });
+ok((await ready).payload.status === 'ready', 'guest notified the food is ready');
+
+ok((await http('POST', `/orders/${order.body.orderId}/serve`, { token: owner })).body.status === 'served', 'order served');
+
+// ------------------------------------------------------------------ billing
+const reqBill = await http('POST', '/public/requests', { guest, body: { kind: 'bill' } });
+ok(reqBill.status === 201, 'guest requests the bill');
+const queue = await http('GET', `/branches/${branchId}/cashier`, { token: owner });
+const sessionId = queue.body.items[0].sessionId;
+ok(queue.body.items[0].billRequestedAt, 'cashier queue shows the bill request');
+const bill = await http('POST', `/sessions/${sessionId}/bill`, { token: owner });
+ok(bill.body.total === '4628.40' && bill.body.tax === '638.40', 'bill calculated server-side (tax & service)');
+ok((await http('POST', `/sessions/${sessionId}/close`, { token: owner })).status === 422, 'unpaid session cannot close');
+const payKey = randomUUID();
+const pay = await http('POST', `/bills/${bill.body.id}/payments`, { token: owner, headers: { 'Idempotency-Key': payKey }, body: { amount: '4628.40', tendered: '5000' } });
+ok(pay.status === 201 && pay.body.changeDue === '371.60', 'cash payment with change');
+const payDup = await http('POST', `/bills/${bill.body.id}/payments`, { token: owner, headers: { 'Idempotency-Key': payKey }, body: { amount: '4628.40', tendered: '5000' } });
+ok(payDup.status === 200 && payDup.body.paymentId === pay.body.paymentId, 'duplicate payment collapsed');
+const closed = waitFor(guestSocket, 'table.session.closed');
+ok((await http('POST', `/sessions/${sessionId}/close`, { token: owner })).status === 204, 'session closed after payment');
+await closed;
+ok((await http('POST', '/public/orders', { guest, headers: { 'Idempotency-Key': randomUUID() }, body: { items: [{ menuItemId: item.body.id, variantId: full.id, quantity: 1 }] } })).status === 422, 'closed session cannot order');
+
+// ------------------------------------------------------------------ reports
+const today = new Date().toISOString().slice(0, 10);
+const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+const sales = await http('GET', `/reports/sales?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: owner });
+ok(sales.body.days.some((d) => d.total === '4628.40'), 'sales report');
+ok((await http('GET', `/branches/${branchId}/dashboard`, { token: owner })).body.ordersToday === 1, `dashboard (${today})`);
+
+// ------------------------------------------------------------------ isolation
+const other = await http('POST', '/auth/register', {
+  body: { restaurantName: `Other ${run}`, slug: `other-${run}`, currency: 'USD', ownerName: 'B', email: `b-${run}@e2e.test`, password: 'correct-horse-battery', branchName: 'Downtown', timezone: 'UTC' },
+});
+ok(other.status === 201, 'second tenant registers', other.body);
+const b = other.body.accessToken;
+ok((await http('GET', `/bills/${bill.body.id}`, { token: b })).status === 404, 'tenant B cannot read tenant A bill');
+ok((await http('GET', `/branches/${branchId}/kitchen`, { token: b })).status === 404, 'tenant B cannot read tenant A kitchen');
+ok((await http('GET', `/orders/${order.body.orderId}`, { token: b })).status === 404, 'tenant B cannot read tenant A order');
+ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401, 'forged guest token rejected');
+
+// ------------------------------------------------------------------ platform (MFA) & suspension
+if (process.env.PLATFORM_MFA_KEY) {
+  const out = execFileSync(process.execPath, [join(root, 'tools/platform/create-admin.mjs'), '--email', `ops-${run}@e2e.test`, '--name', 'Ops'], { encoding: 'utf8' });
+  const password = /Password \(shown once\):\s+(\S+)/.exec(out)[1];
+  const secret = /TOTP secret:\s+(\S+)/.exec(out)[1];
+  ok((await http('POST', '/platform/auth/login', { body: { email: `ops-${run}@e2e.test`, password, totp: '000000' } })).status === 401, 'platform login rejects a wrong TOTP');
+  const pl = await http('POST', '/platform/auth/login', { body: { email: `ops-${run}@e2e.test`, password, totp: await generate({ secret }) } });
+  ok(pl.status === 200, 'platform admin signs in with password + TOTP');
+  const pt = pl.body.accessToken;
+  ok((await http('GET', '/me', { token: pt })).status === 401, 'platform token is not a staff token');
+  ok((await http('GET', '/platform/overview', { token: owner })).status === 401, 'staff token is not a platform token');
+  const list = await http('GET', `/platform/tenants?search=${encodeURIComponent(`E2E Bistro ${run}`)}`, { token: pt });
+  const tenantId = list.body.items[0].id;
+  ok((await http('POST', `/platform/tenants/${tenantId}/status`, { token: pt, body: { status: 'suspended', reason: 'E2E check' } })).status === 204, 'tenant suspended');
+  const blocked = await http('POST', '/public/sessions', { body: { qrToken } });
+  ok(blocked.status === 422 && blocked.body.error.code === 'restaurant_unavailable', 'suspended tenant cannot take new orders');
+  await http('POST', `/platform/tenants/${tenantId}/status`, { token: pt, body: { status: 'active', reason: 'E2E done' } });
+
+  // ---- onboarding with a temporary password
+  ok((await http('POST', '/platform/tenants', { token: owner, body: {} })).status === 401, 'staff cannot onboard restaurants');
+  const ownerEmail = `new-owner-${run}@e2e.test`;
+  const created = await http('POST', '/platform/tenants', { token: pt, body: {
+    restaurantName: `Onboarded ${run}`, slug: `onboarded-${run}`, currency: 'PKR', timezone: 'Asia/Karachi', branchName: 'Gulberg',
+    ownerName: 'Nadia', ownerEmail, planCode: 'starter', billingCycle: 'monthly', sendEmail: true } });
+  ok(created.status === 201 && /^[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){3}$/.test(created.body.credentials.tempPassword), 'platform onboards a restaurant with a temporary password', created.body);
+  const temp = created.body.credentials.tempPassword;
+  const newTenant = created.body.tenantId;
+  const tl = await http('POST', '/auth/login', { body: { email: ownerEmail, password: temp } });
+  ok(tl.status === 200 && tl.body.user.mustChangePassword === true, 'owner signs in with the temporary password and must change it');
+  const me403 = await http('GET', '/me', { token: tl.body.accessToken });
+  ok(me403.status === 403 && me403.body.error.code === 'password_change_required', 'temporary password unlocks nothing else');
+  const cpHeaders = { Origin: ORIGIN, 'X-Dinecore-Client': '1' };
+  ok((await http('POST', '/auth/change-password', { token: tl.body.accessToken, headers: cpHeaders, body: { currentPassword: 'wrong-one', newPassword: 'nadia-new-password-1' } })).status === 400, 'change password checks the current one');
+  ok((await http('POST', '/auth/change-password', { token: tl.body.accessToken, headers: cpHeaders, body: { currentPassword: temp, newPassword: temp } })).body.error.code === 'same_password', 'new password must differ');
+  const cp = await http('POST', '/auth/change-password', { token: tl.body.accessToken, headers: cpHeaders, body: { currentPassword: temp, newPassword: 'nadia-new-password-1' } });
+  ok(cp.status === 200 && cp.body.user.mustChangePassword === false, 'owner chooses their own password');
+  ok((await http('GET', '/me', { token: cp.body.accessToken })).status === 200, 'new session works');
+  ok((await http('POST', '/auth/login', { body: { email: ownerEmail, password: temp } })).status === 401, 'temporary password no longer works');
+
+  // ---- membership plans
+  const planCode = `e2e-${run}`.slice(0, 30);
+  const plan = await http('PUT', `/platform/plans/${planCode}`, { token: pt, body: {
+    name: 'E2E Pro', description: 'Test plan', priceMonthly: '49.50', priceYearly: '495', currency: 'USD', trialDays: 0,
+    maxBranches: 2, maxTables: 40, maxStaff: 30, features: ['QR ordering', 'Reports'], sortOrder: 9, isActive: true } });
+  ok(plan.status === 200 && plan.body.priceMonthly === '49.50', 'platform defines a membership plan');
+  ok((await http('POST', `/platform/tenants/${newTenant}/subscription`, { token: pt, body: { planCode, billingCycle: 'monthly', billingEmail: `billing-${run}@e2e.test` } })).status === 204, 'restaurant moved to the new plan');
+
+  // ---- invoices, reminders, payment
+  const inv = await http('POST', `/platform/tenants/${newTenant}/invoices`, { token: pt, body: { dueDays: 0, sendEmail: true } });
+  ok(inv.status === 201 && inv.body.invoice.amount === '49.50' && inv.body.invoice.status === 'open', 'invoice issued with a due date', inv.body);
+  ok((await http('POST', `/platform/tenants/${newTenant}/invoices`, { token: pt, body: {} })).body.error?.code === 'open_invoice_exists', 'no second invoice while one is unpaid');
+  const due = await http('GET', `/platform/invoices?filter=open&tenantId=${newTenant}`, { token: pt });
+  ok(due.body.total === 1 && due.body.items[0].billingEmail === `billing-${run}@e2e.test`, 'billing list shows what is due and who pays');
+  const rem = await http('POST', `/platform/invoices/${inv.body.invoice.id}/remind`, { token: pt });
+  ok(rem.status === 200 && rem.body.sent === 1, 'payment reminder sent');
+  const ov = await http('GET', '/platform/overview', { token: pt });
+  ok(Array.isArray(ov.body.billing.outstanding) && ov.body.billing.openInvoices >= 1, 'overview shows outstanding payments');
+  const paid = await http('POST', `/platform/invoices/${inv.body.invoice.id}/payment`, { token: pt, body: { method: 'bank_transfer', reference: `TX-${run}` } });
+  ok(paid.status === 200 && paid.body.status === 'paid', 'payment recorded');
+  let detail = (await http('GET', `/platform/tenants/${newTenant}`, { token: pt })).body;
+  ok(detail.subscription.status === 'active' && detail.subscription.paidThrough && detail.openBalance === '0', 'payment extends the membership');
+
+  // ---- restaurant email provider (SMTP to the local Mailpit; secrets are write-only)
+  const smtpSecret = `smtp-secret-${run}`;
+  ok((await http('PUT', `/platform/tenants/${newTenant}/email`, { token: pt, body: {
+    provider: 'smtp', fromEmail: `hello@onboarded-${run}.test`, fromName: `Onboarded ${run}`, secret: smtpSecret,
+    smtpHost: 'localhost', smtpPort: Number((process.env.SMTP_URL ?? 'smtp://localhost:1026').split(':').pop()), smtpSecure: false } })).status === 204, 'email provider saved');
+  detail = (await http('GET', `/platform/tenants/${newTenant}`, { token: pt })).body;
+  ok(detail.email.provider === 'smtp' && detail.email.secretHint === smtpSecret.slice(-4) && !JSON.stringify(detail).includes(smtpSecret), 'provider secret is never returned');
+  const test = await http('POST', `/platform/tenants/${newTenant}/email/test`, { token: pt, body: { to: ownerEmail } });
+  ok(test.status === 200 && test.body.ok === true, 'test email sent through the restaurant provider', test.body);
+  ok((await http('PUT', `/platform/tenants/${newTenant}/email`, { token: pt, body: { provider: 'brevo', fromEmail: 'x@y.test', fromName: 'X' } })).body.error?.code === 'secret', 'switching provider requires its API key');
+  await http('PUT', `/platform/tenants/${newTenant}/email`, { token: pt, body: { provider: 'brevo', fromEmail: 'x@y.test', fromName: 'X', secret: 'xkeysib-invalid-e2e' } });
+  const bad = await http('POST', `/platform/tenants/${newTenant}/email/test`, { token: pt, body: { to: ownerEmail } });
+  ok(bad.status === 200 && bad.body.ok === false && typeof bad.body.error === 'string', `bad provider key is reported (${bad.body.error})`);
+
+  // ---- support password reset, cancellation, resume
+  const reset = await http('POST', `/platform/users/${created.body.userId}/reset-password`, { token: pt, body: { sendEmail: false } });
+  ok(reset.status === 200 && reset.body.credentials.tempPassword !== temp, 'platform issues a new temporary password');
+  ok((await http('POST', '/auth/refresh', { headers: { ...cpHeaders, Cookie: `dc_rt=${/dc_rt=([^;]+)/.exec(cp.headers.get('set-cookie') ?? '')?.[1]}` } })).status === 401, 'reset signs the user out everywhere');
+  const rl = await http('POST', '/auth/login', { body: { email: ownerEmail, password: reset.body.credentials.tempPassword } });
+  ok(rl.status === 200 && rl.body.user.mustChangePassword, 'reset password must be changed at sign-in');
+  const cancel = await http('POST', `/platform/tenants/${newTenant}/cancel`, { token: pt, body: { mode: 'period_end', reason: 'E2E cancel' } });
+  ok(cancel.status === 200 && cancel.body.mode === 'period_end', 'membership set to end with the paid period');
+  ok((await http('POST', `/platform/tenants/${newTenant}/resume`, { token: pt, body: { reason: 'E2E resume' } })).status === 204, 'cancellation withdrawn');
+  ok((await http('POST', `/platform/tenants/${newTenant}/cancel`, { token: pt, body: { mode: 'immediate', reason: 'E2E close' } })).body.mode === 'immediate', 'membership cancelled now');
+  const closed = await http('POST', '/auth/login', { body: { email: ownerEmail, password: reset.body.credentials.tempPassword } });
+  ok(closed.status === 403 && closed.body.error.code === 'membership_ended', 'cancelled restaurant cannot sign in');
+  ok((await http('POST', `/platform/tenants/${newTenant}/resume`, { token: pt, body: { reason: 'E2E reopen' } })).status === 204, 'membership resumed');
+  ok((await http('POST', '/auth/login', { body: { email: ownerEmail, password: reset.body.credentials.tempPassword } })).status === 200, 'resumed restaurant can sign in again');
+}
+
+// ------------------------------------------------------------------ AI (disabled unless configured)
+const ai = await http('POST', '/public/ai/concierge', { guest: (await http('POST', '/public/sessions', { body: { qrToken } })).body.guestToken, body: { question: 'something spicy' } });
+ok([200, 503].includes(ai.status), `AI concierge endpoint (${ai.status === 200 ? 'answered' : 'not configured'})`);
+
+staffSocket.close();
+guestSocket.close();
+console.log(`\nALL ${passed} API CHECKS PASSED`);
+process.exit(0);

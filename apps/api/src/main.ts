@@ -1,0 +1,79 @@
+import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pino } from 'pino';
+import { loadEnv } from './config/env';
+import { Database } from './infrastructure/database/db';
+import { TokenService } from './common/security/tokens';
+import { Mailer } from './infrastructure/mail/mailer';
+import { deriveKey } from './common/security/secrets';
+import { MediaStore } from './infrastructure/storage/media-store';
+import { AiService } from './infrastructure/ai/ai.service';
+import { Realtime } from './infrastructure/realtime/realtime';
+import { OutboxDispatcher } from './infrastructure/realtime/outbox-dispatcher';
+import { createApp } from './app';
+
+async function main() {
+  const envFile = resolve(process.cwd(), '.env');
+  if (existsSync(envFile)) process.loadEnvFile(envFile);
+
+  const env = loadEnv();
+  const logger = pino({
+    level: env.LOG_LEVEL,
+    ...(env.NODE_ENV === 'development' ? { transport: { target: 'pino-pretty' } } : {}),
+  });
+
+  const db = new Database(env.DATABASE_URL);
+  const tokens = await TokenService.create(env.JWT_PRIVATE_KEY, env.JWT_PUBLIC_KEY);
+  // Restaurant email-provider secrets are encrypted with a key derived from the platform master key.
+  const mailer = new Mailer(
+    env.SMTP_URL,
+    env.MAIL_FROM,
+    logger,
+    env.PLATFORM_MFA_KEY ? { db, secretsKey: deriveKey(env.PLATFORM_MFA_KEY, 'email-secrets') } : undefined,
+  );
+  const media = new MediaStore(env.MEDIA_DIR);
+  const ai = env.aiEnabled ? new AiService(env.AI_MODEL, logger) : undefined;
+
+  const app = createApp({ env, db, tokens, logger, mailer, media, ai });
+  const server = createServer(app);
+  const realtime = new Realtime(server, env.CORS_ORIGINS, tokens, db, logger);
+  const dispatcher = new OutboxDispatcher(env.DATABASE_URL, db, realtime, logger);
+
+  server.listen(env.API_PORT, () => {
+    logger.info(`DineCore API listening on :${env.API_PORT} (AI ${ai ? 'on' : 'off'}, platform ${env.PLATFORM_MFA_KEY ? 'on' : 'off'})`);
+  });
+  await dispatcher.start();
+
+  // Membership housekeeping: end "cancel at period end" memberships, flag overdue members.
+  const housekeeping = setInterval(() => {
+    db.system({ requestId: 'housekeeping' }, (q) => q('SELECT sys.platform_subscriptions_refresh() AS r'))
+      .then(([row]) => {
+        const r = (row as { r: { closed: number; pastDue: number; recovered: number } }).r;
+        if (r.closed || r.pastDue || r.recovered) logger.info(r, 'Membership housekeeping');
+      })
+      .catch((err: Error) => logger.error({ err: err.message }, 'Membership housekeeping failed'));
+  }, 10 * 60 * 1000);
+  housekeeping.unref();
+
+  const shutdown = (signal: string) => {
+    logger.info(`${signal} received, shutting down`);
+    setTimeout(() => process.exit(1), 10_000).unref();
+    void (async () => {
+      clearInterval(housekeeping);
+      await dispatcher.stop();
+      await realtime.close();
+      server.close(async () => {
+        await db.close();
+        process.exit(0);
+      });
+    })();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});

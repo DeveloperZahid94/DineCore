@@ -1,0 +1,320 @@
+-- =============================================================================
+-- app.* staff management: roles, list, invite, update, archive.
+-- Rules:
+--   * You may only assign/manage roles ranked strictly BELOW your own
+--     (owner > admin > branch_manager > ...). Nobody can create an owner.
+--   * Branch-limited managers may only grant branches they can access, and
+--     only manage staff inside their branches.
+--   * You cannot change your own role or status.
+-- Repeatable. Runs as dinecore_exec.
+-- =============================================================================
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL ROLE dinecore_exec;
+
+-- Rank of the current user's role (lower = more powerful).
+CREATE OR REPLACE FUNCTION app._actor_rank() RETURNS int
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT r.rank FROM core.users u JOIN core.roles r ON r.code = u.role_code
+    WHERE u.id = core.ctx_user_id() AND u.tenant_id = core.ctx_tenant_id()
+$$;
+REVOKE EXECUTE ON FUNCTION app._actor_rank() FROM dinecore_app;
+
+-- Branches the actor can access (NULL = all branches).
+CREATE OR REPLACE FUNCTION app._actor_branches() RETURNS uuid[]
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT CASE WHEN core.has_permission('branch.all') THEN NULL
+                ELSE coalesce((SELECT array_agg(branch_id) FROM core.user_branch_assignments
+                               WHERE user_id = core.ctx_user_id()), '{}') END
+$$;
+REVOKE EXECUTE ON FUNCTION app._actor_branches() FROM dinecore_app;
+
+-- Can the actor manage this (existing) user?
+CREATE OR REPLACE FUNCTION app._assert_can_manage_user(p_user_id uuid) RETURNS core.users
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_user  core.users%ROWTYPE;
+    v_rank  int;
+    v_scope uuid[] := app._actor_branches();
+BEGIN
+    SELECT * INTO v_user FROM core.users WHERE id = p_user_id AND archived_at IS NULL;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Staff member not found' USING ERRCODE = 'DC404';
+    END IF;
+    SELECT rank INTO v_rank FROM core.roles WHERE code = v_user.role_code;
+    IF v_rank <= app._actor_rank() THEN
+        RAISE EXCEPTION 'You cannot manage someone with an equal or higher role' USING ERRCODE = 'DC403', HINT = 'rank';
+    END IF;
+    IF v_scope IS NOT NULL AND EXISTS (
+        SELECT 1 FROM core.user_branch_assignments a WHERE a.user_id = p_user_id AND NOT (a.branch_id = ANY (v_scope))
+    ) THEN
+        RAISE EXCEPTION 'Staff member not found' USING ERRCODE = 'DC404';
+    END IF;
+    RETURN v_user;
+END $$;
+REVOKE EXECUTE ON FUNCTION app._assert_can_manage_user(uuid) FROM dinecore_app;
+
+-- Validate a role is assignable and branches are grantable by the actor.
+CREATE OR REPLACE FUNCTION app._assert_assignable(p_role text, p_branch_ids uuid[]) RETURNS void
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_rank int;
+    v_b    uuid;
+BEGIN
+    SELECT rank INTO v_rank FROM core.roles WHERE code = p_role;
+    IF v_rank IS NULL THEN
+        RAISE EXCEPTION 'Unknown role %', p_role USING ERRCODE = 'DC400', HINT = 'role';
+    END IF;
+    IF v_rank <= app._actor_rank() THEN
+        RAISE EXCEPTION 'You can only assign roles below your own' USING ERRCODE = 'DC403', HINT = 'rank';
+    END IF;
+    FOREACH v_b IN ARRAY coalesce(p_branch_ids, '{}') LOOP
+        IF NOT core.can_access_branch(v_b) THEN
+            RAISE EXCEPTION 'Branch not found' USING ERRCODE = 'DC404';
+        END IF;
+    END LOOP;
+END $$;
+REVOKE EXECUTE ON FUNCTION app._assert_assignable(text, uuid[]) FROM dinecore_app;
+
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION app.roles_list()
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE v_rank int;
+BEGIN
+    PERFORM core.assert_permission('staff.read');
+    v_rank := app._actor_rank();
+    RETURN coalesce((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'code', r.code, 'name', r.name, 'description', r.description, 'rank', r.rank,
+                   'assignable', r.rank > v_rank,
+                   'permissions', (SELECT coalesce(jsonb_agg(rp.permission_code ORDER BY rp.permission_code), '[]')
+                                   FROM core.role_permissions rp WHERE rp.role_code = r.code))
+               ORDER BY r.rank, r.name)
+        FROM core.roles r), '[]');
+END $$;
+
+CREATE OR REPLACE FUNCTION app.staff_list()
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE v_scope uuid[];
+BEGIN
+    PERFORM core.assert_permission('staff.read');
+    v_scope := app._actor_branches();
+    RETURN coalesce((
+        SELECT jsonb_agg(jsonb_build_object(
+                   'id', u.id, 'email', u.email, 'fullName', u.full_name, 'phone', u.phone,
+                   'role', u.role_code, 'roleName', r.name, 'rank', r.rank, 'status', u.status,
+                   'branchIds', coalesce((SELECT jsonb_agg(a.branch_id) FROM core.user_branch_assignments a WHERE a.user_id = u.id), '[]'),
+                   'lastLoginAt', u.last_login_at, 'createdAt', u.created_at, 'version', u.version,
+                   'isSelf', u.id = core.ctx_user_id())
+               ORDER BY r.rank, u.full_name)
+        FROM core.users u JOIN core.roles r ON r.code = u.role_code
+        WHERE u.archived_at IS NULL
+          AND (v_scope IS NULL OR u.id = core.ctx_user_id() OR EXISTS (
+                SELECT 1 FROM core.user_branch_assignments a WHERE a.user_id = u.id AND a.branch_id = ANY (v_scope)))
+    ), '[]');
+END $$;
+
+-- Creates an invited user and an invitation token (hash). Returns details for the email.
+CREATE OR REPLACE FUNCTION app.staff_invite(
+    p_email       text,
+    p_full_name   text,
+    p_role        text,
+    p_branch_ids  uuid[],
+    p_token_hash  bytea,
+    p_expires_at  timestamptz
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_user  uuid;
+    v_limit int;
+    v_count int;
+    v_b     uuid;
+BEGIN
+    PERFORM core.assert_permission('staff.manage');
+    PERFORM app._assert_assignable(p_role, p_branch_ids);
+    IF coalesce(array_length(p_branch_ids, 1), 0) = 0 AND p_role NOT IN ('admin', 'auditor') THEN
+        RAISE EXCEPTION 'Assign at least one branch' USING ERRCODE = 'DC400', HINT = 'branches';
+    END IF;
+
+    SELECT p.max_staff INTO v_limit FROM core.tenants t JOIN core.subscription_plans p ON p.id = t.plan_id
+     WHERE t.id = core.ctx_tenant_id() FOR UPDATE OF t;
+    SELECT count(*) INTO v_count FROM core.users WHERE archived_at IS NULL;
+    IF v_count >= v_limit THEN
+        RAISE EXCEPTION 'Your plan allows % staff accounts. Upgrade to add more.', v_limit USING ERRCODE = 'DC422', HINT = 'plan_limit';
+    END IF;
+
+    BEGIN
+        INSERT INTO core.users (tenant_id, email, full_name, role_code, status)
+        VALUES (core.ctx_tenant_id(), lower(trim(p_email)), trim(p_full_name), p_role, 'invited')
+        RETURNING id INTO v_user;
+    EXCEPTION WHEN unique_violation THEN
+        RAISE EXCEPTION 'This email is already registered' USING ERRCODE = 'DC409', HINT = 'email_taken';
+    END;
+
+    FOREACH v_b IN ARRAY coalesce(p_branch_ids, '{}') LOOP
+        INSERT INTO core.user_branch_assignments (tenant_id, user_id, branch_id) VALUES (core.ctx_tenant_id(), v_user, v_b);
+    END LOOP;
+
+    INSERT INTO core.user_invitations (tenant_id, user_id, token_hash, expires_at, created_by)
+    VALUES (core.ctx_tenant_id(), v_user, p_token_hash, p_expires_at, core.ctx_user_id());
+
+    PERFORM core.audit('staff.invited', 'user', v_user, jsonb_build_object('email', lower(p_email), 'role', p_role));
+
+    RETURN jsonb_build_object(
+        'userId', v_user,
+        'tenantName', (SELECT name FROM core.tenants WHERE id = core.ctx_tenant_id()),
+        'inviterName', (SELECT full_name FROM core.users WHERE id = core.ctx_user_id()),
+        'roleName', (SELECT name FROM core.roles WHERE code = p_role));
+END $$;
+
+-- New invitation link for someone who has not accepted yet.
+CREATE OR REPLACE FUNCTION app.staff_reinvite(p_user_id uuid, p_token_hash bytea, p_expires_at timestamptz)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE v_user core.users;
+BEGIN
+    PERFORM core.assert_permission('staff.manage');
+    v_user := app._assert_can_manage_user(p_user_id);
+    IF v_user.status <> 'invited' THEN
+        RAISE EXCEPTION 'This person has already joined' USING ERRCODE = 'DC422', HINT = 'already_active';
+    END IF;
+    UPDATE core.user_invitations SET revoked_at = now()
+     WHERE user_id = p_user_id AND accepted_at IS NULL AND revoked_at IS NULL;
+    INSERT INTO core.user_invitations (tenant_id, user_id, token_hash, expires_at, created_by)
+    VALUES (core.ctx_tenant_id(), p_user_id, p_token_hash, p_expires_at, core.ctx_user_id());
+    PERFORM core.audit('staff.reinvited', 'user', p_user_id);
+    RETURN jsonb_build_object(
+        'email', v_user.email, 'fullName', v_user.full_name,
+        'tenantName', (SELECT name FROM core.tenants WHERE id = core.ctx_tenant_id()),
+        'inviterName', (SELECT full_name FROM core.users WHERE id = core.ctx_user_id()),
+        'roleName', (SELECT name FROM core.roles WHERE code = v_user.role_code));
+END $$;
+
+CREATE OR REPLACE FUNCTION app.staff_update(
+    p_user_id    uuid,
+    p_version    int,
+    p_full_name  text,
+    p_phone      text,
+    p_role       text,
+    p_branch_ids uuid[],
+    p_status     text
+)
+RETURNS int
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_user    core.users;
+    v_version int;
+    v_scope   uuid[];
+    v_b       uuid;
+BEGIN
+    PERFORM core.assert_permission('staff.manage');
+
+    IF p_user_id = core.ctx_user_id() THEN
+        -- Self-service: profile fields only.
+        UPDATE core.users SET full_name = trim(p_full_name), phone = p_phone
+         WHERE id = p_user_id AND version = p_version RETURNING version INTO v_version;
+    ELSE
+        v_user := app._assert_can_manage_user(p_user_id);
+        PERFORM app._assert_assignable(p_role, p_branch_ids);
+        IF p_status NOT IN ('active', 'disabled') THEN
+            RAISE EXCEPTION 'Invalid status' USING ERRCODE = 'DC400', HINT = 'status';
+        END IF;
+
+        UPDATE core.users
+           SET full_name = trim(p_full_name), phone = p_phone, role_code = p_role,
+               status = CASE WHEN status = 'invited' THEN 'invited' ELSE p_status END
+         WHERE id = p_user_id AND version = p_version
+        RETURNING version INTO v_version;
+
+        IF v_version IS NOT NULL THEN
+            -- Sync branch assignments within the actor's own scope.
+            v_scope := app._actor_branches();
+            DELETE FROM core.user_branch_assignments a
+             WHERE a.user_id = p_user_id
+               AND NOT (a.branch_id = ANY (coalesce(p_branch_ids, '{}')))
+               AND (v_scope IS NULL OR a.branch_id = ANY (v_scope));
+            FOREACH v_b IN ARRAY coalesce(p_branch_ids, '{}') LOOP
+                INSERT INTO core.user_branch_assignments (tenant_id, user_id, branch_id)
+                VALUES (core.ctx_tenant_id(), p_user_id, v_b) ON CONFLICT DO NOTHING;
+            END LOOP;
+        END IF;
+    END IF;
+
+    IF v_version IS NULL THEN
+        RAISE EXCEPTION 'This staff member was changed by someone else. Reload and try again.'
+              USING ERRCODE = 'DC409', HINT = 'version_conflict';
+    END IF;
+    PERFORM core.audit('staff.updated', 'user', p_user_id,
+                       jsonb_build_object('role', p_role, 'status', p_status, 'branches', p_branch_ids));
+    RETURN v_version;
+END $$;
+
+CREATE OR REPLACE FUNCTION app.staff_archive(p_user_id uuid, p_version int)
+RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+BEGIN
+    PERFORM core.assert_permission('staff.manage');
+    IF p_user_id = core.ctx_user_id() THEN
+        RAISE EXCEPTION 'You cannot remove yourself' USING ERRCODE = 'DC422', HINT = 'self';
+    END IF;
+    PERFORM app._assert_can_manage_user(p_user_id);
+    UPDATE core.users SET archived_at = now(), status = 'disabled'
+     WHERE id = p_user_id AND version = p_version;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'This staff member was changed by someone else. Reload and try again.'
+              USING ERRCODE = 'DC409', HINT = 'version_conflict';
+    END IF;
+    UPDATE core.user_invitations SET revoked_at = now() WHERE user_id = p_user_id AND accepted_at IS NULL AND revoked_at IS NULL;
+    PERFORM core.audit('staff.removed', 'user', p_user_id);
+END $$;
+
+-- Recent audit trail.
+CREATE OR REPLACE FUNCTION app.audit_list(p_limit int DEFAULT 100, p_before timestamptz DEFAULT NULL)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    PERFORM core.assert_permission('audit.read');
+    RETURN coalesce((
+        SELECT jsonb_agg(x ORDER BY (x->>'createdAt') DESC) FROM (
+            SELECT jsonb_build_object(
+                'id', a.id, 'action', a.action, 'entityType', a.entity_type, 'entityId', a.entity_id,
+                'actorType', a.actor_type, 'actorName', u.full_name, 'branchId', a.branch_id,
+                'data', a.data, 'ip', host(a.ip), 'createdAt', a.created_at) AS x
+            FROM core.audit_logs a LEFT JOIN core.users u ON u.id = a.actor_id
+            WHERE p_before IS NULL OR a.created_at < p_before
+            ORDER BY a.created_at DESC
+            LIMIT least(greatest(p_limit, 1), 500)) s), '[]');
+END $$;
+
+COMMIT;

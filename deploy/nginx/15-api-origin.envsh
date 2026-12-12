@@ -1,0 +1,12 @@
+#!/bin/sh
+# Sourced by the nginx entrypoint BEFORE templates are rendered (.envsh = sourced).
+# Point the SPA at this environment's API (validated: must be an http(s) origin).
+
+case "$API_ORIGIN" in
+  http://*|https://*) ;;
+  *) echo "API_ORIGIN must start with http:// or https://" >&2; return 1 ;;
+esac
+ESCAPED=$(printf '%s' "$API_ORIGIN" | sed 's/[&/\]/\\&/g')
+sed -i "s/<meta name=\"dc-api\" content=\"[^\"]*\"/<meta name=\"dc-api\" content=\"$ESCAPED\"/" /usr/share/nginx/html/index.html
+# Derive the websocket origin for the CSP template.
+export API_WS_ORIGIN="$(printf '%s' "$API_ORIGIN" | sed 's|^http|ws|')"

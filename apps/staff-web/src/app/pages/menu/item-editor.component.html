@@ -1,0 +1,172 @@
+<dc-sheet [open]="!!item()" [label]="isNew() ? 'New dish' : 'Edit dish'" [wide]="true" (closed)="closed.emit()">
+  @if (item()) {
+    <form class="editor" (ngSubmit)="save()" novalidate>
+      <header class="head">
+        <h2><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon [name]="isNew() ? 'plus' : 'edit'" [size]="18" /></span>{{ isNew() ? 'New dish' : draft.name || 'Edit dish' }}</h2>
+        <p class="dc-muted">Prices are what guests pay before tax and service charge.</p>
+      </header>
+
+      <div class="cols">
+        <!-- Media column -->
+        <section class="media" aria-label="Photo and 3D model">
+          <div class="stage" [class.drag]="dragOver()" (dragover)="$event.preventDefault(); dragOver.set(true)"
+               (dragleave)="dragOver.set(false)" (drop)="onDrop($event)">
+            @if (preview() === '3d' && draft.modelUrl) {
+              <dc-model-viewer [src]="mediaUrl(api, draft.modelUrl)!" [alt]="'3D model of ' + draft.name" [poster]="mediaUrl(api, draft.imageUrl)" />
+            } @else if (draft.imageUrl) {
+              <img [src]="mediaUrl(api, draft.imageUrl)" [alt]="draft.name || 'Dish photo'" />
+            } @else {
+              <div class="drop">
+                <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg big" aria-hidden="true"><dc-icon name="upload" [size]="24" /></span>
+                <strong>Drop a photo or .glb model here</strong>
+                <span class="dc-faint">JPEG, PNG or WebP up to 8 MB · GLB up to 15 MB</span>
+              </div>
+            }
+            @if (uploading()) { <div class="busy" role="status">Uploading {{ uploading() === 'model' ? '3D model' : 'photo' }}…</div> }
+          </div>
+          @if (draft.modelUrl && draft.imageUrl) {
+            <div class="dc-tabs" role="tablist" aria-label="Preview">
+              <button type="button" role="tab" [attr.aria-selected]="preview() === 'photo'" (click)="preview.set('photo')"><dc-icon name="image" [size]="15" />Photo</button>
+              <button type="button" role="tab" [attr.aria-selected]="preview() === '3d'" (click)="preview.set('3d')"><dc-icon name="box" [size]="15" />3D</button>
+            </div>
+          }
+          <div class="upload-row">
+            <label class="dc-btn dc-btn--sm">
+              <input type="file" accept="image/jpeg,image/png,image/webp" class="dc-sr-only" (change)="onPick($event, 'image')" />
+              <dc-icon name="imagePlus" [size]="15" />{{ draft.imageUrl ? 'Replace photo' : 'Upload photo' }}
+            </label>
+            <label class="dc-btn dc-btn--sm">
+              <input type="file" accept=".glb,model/gltf-binary" class="dc-sr-only" (change)="onPick($event, 'model')" />
+              <dc-icon name="box" [size]="15" />{{ draft.modelUrl ? 'Replace 3D model' : 'Upload 3D model' }}
+            </label>
+          </div>
+          <label class="dc-field"><span>Photo URL</span>
+            <input class="dc-input" name="imageUrl" [(ngModel)]="draft.imageUrl" placeholder="https://… or uploaded file" [attr.aria-invalid]="!!err('imageUrl')" />
+            @if (err('imageUrl')) { <span class="dc-error">{{ err('imageUrl') }}</span> }
+          </label>
+          <label class="dc-field"><span>3D model URL (.glb)</span>
+            <input class="dc-input" name="modelUrl" [(ngModel)]="draft.modelUrl" placeholder="Optional" [attr.aria-invalid]="!!err('modelUrl')" />
+            @if (err('modelUrl')) { <span class="dc-error">{{ err('modelUrl') }}</span> }
+            <small>Guests can rotate it and place it on their table with AR.</small>
+          </label>
+        </section>
+
+        <!-- Details column -->
+        <section class="details">
+          <label class="dc-field"><span>Name</span>
+            <input class="dc-input" name="name" [(ngModel)]="draft.name" maxlength="100" required [attr.aria-invalid]="!!err('name')" />
+            @if (err('name')) { <span class="dc-error">{{ err('name') }}</span> }
+          </label>
+
+          <div class="dc-form-grid">
+            <label class="dc-field"><span>Category</span>
+              <select class="dc-select" name="categoryId" [(ngModel)]="draft.categoryId" [attr.aria-invalid]="!!err('categoryId')">
+                <option value="" disabled>Choose…</option>
+                @for (c of categories(); track c.id) { <option [value]="c.id">{{ c.icon }} {{ c.name }}</option> }
+              </select>
+              @if (err('categoryId')) { <span class="dc-error">Choose a category</span> }
+            </label>
+            <label class="dc-field"><span>Kitchen station</span>
+              <select class="dc-select" name="stationId" [(ngModel)]="draft.stationId">
+                <option [ngValue]="null">General (no station)</option>
+                @for (s of stations(); track s.id) { <option [ngValue]="s.id">{{ s.name }}</option> }
+              </select>
+            </label>
+          </div>
+
+          <div class="dc-field">
+            <div class="label-row">
+              <label for="desc">Description</label>
+              <button type="button" class="dc-btn dc-btn--ai dc-btn--sm" (click)="writeWithAi()" [disabled]="writing()">
+                <dc-icon name="sparkles" [size]="15" />{{ writing() ? 'Writing…' : 'Write with AI' }}
+              </button>
+            </div>
+            <textarea id="desc" class="dc-textarea" name="description" [(ngModel)]="draft.description" maxlength="600" rows="3"
+                      placeholder="Key ingredients and how it's cooked. Notes here guide the AI."></textarea>
+            <small>{{ draft.description.length }}/600</small>
+          </div>
+
+          <div class="dc-form-grid">
+            <label class="dc-field"><span>Base price</span>
+              <input class="dc-input" name="basePrice" [(ngModel)]="draft.basePrice" inputmode="decimal" placeholder="1250" [attr.aria-invalid]="!!err('basePrice')" />
+              @if (err('basePrice')) { <span class="dc-error">{{ err('basePrice') }}</span> }
+            </label>
+            <label class="dc-field"><span>Prep time (min)</span>
+              <input class="dc-input" type="number" min="0" max="240" name="prepMinutes" [(ngModel)]="draft.prepMinutes" />
+            </label>
+            <label class="dc-field"><span>Calories</span>
+              <input class="dc-input" type="number" min="0" max="10000" name="calories" [(ngModel)]="draft.calories" />
+            </label>
+          </div>
+
+          <fieldset class="tags">
+            <legend>Tags</legend>
+            @for (t of tags; track t) {
+              <button type="button" class="chip" [class.on]="draft.tags.includes(t)" [attr.aria-pressed]="draft.tags.includes(t)" (click)="toggleTag(t)">
+                {{ tagLabels[t] }}
+              </button>
+            }
+          </fieldset>
+
+          <label class="dc-check"><input type="checkbox" name="isAvailable" [(ngModel)]="draft.isAvailable" /> Available on the menu</label>
+
+          <!-- Variants -->
+          <section class="block">
+            <header class="block-head">
+              <div><h3>Sizes &amp; variants</h3><p class="dc-faint">If set, guests must pick one; its price replaces the base price.</p></div>
+              <button type="button" class="dc-btn dc-btn--sm" (click)="addVariant()" [disabled]="draft.variants.length >= 12"><dc-icon name="plus" [size]="14" />Variant</button>
+            </header>
+            @for (v of draft.variants; track $index; let i = $index) {
+              <div class="row">
+                <input class="dc-input" [name]="'vn' + i" [(ngModel)]="v.name" placeholder="e.g. Large" aria-label="Variant name" [attr.aria-invalid]="!!err('variants.' + i + '.name')" />
+                <input class="dc-input price" [name]="'vp' + i" [(ngModel)]="v.price" inputmode="decimal" placeholder="Price" aria-label="Variant price" [attr.aria-invalid]="!!err('variants.' + i + '.price')" />
+                <button type="button" class="dc-btn dc-btn--ghost dc-btn--icon" (click)="removeVariant(i)" [attr.aria-label]="'Remove variant ' + (v.name || i + 1)"><dc-icon name="close" [size]="16" /></button>
+              </div>
+            }
+          </section>
+
+          <!-- Add-on groups -->
+          <section class="block">
+            <header class="block-head">
+              <div><h3>Add-ons &amp; choices</h3><p class="dc-faint">Set minimum 1 to make a choice required (e.g. "How would you like it?").</p></div>
+              <button type="button" class="dc-btn dc-btn--sm" (click)="addGroup()" [disabled]="draft.addOnGroups.length >= 10"><dc-icon name="plus" [size]="14" />Group</button>
+            </header>
+            @for (g of draft.addOnGroups; track $index; let gi = $index) {
+              <div class="group">
+                <div class="row">
+                  <input class="dc-input" [name]="'gn' + gi" [(ngModel)]="g.name" placeholder="Group name, e.g. Extras" aria-label="Group name" [attr.aria-invalid]="!!err('addOnGroups.' + gi + '.name')" />
+                  <label class="mini">Min <input class="dc-input" type="number" min="0" max="20" [name]="'gmin' + gi" [(ngModel)]="g.minSelect" /></label>
+                  <label class="mini">Max <input class="dc-input" type="number" min="1" max="20" [name]="'gmax' + gi" [(ngModel)]="g.maxSelect" /></label>
+                  <button type="button" class="dc-btn dc-btn--ghost dc-btn--icon" (click)="removeGroup(gi)" [attr.aria-label]="'Remove group ' + (g.name || gi + 1)"><dc-icon name="trash" [size]="16" /></button>
+                </div>
+                @if (err('addOnGroups.' + gi + '.minSelect') || err('addOnGroups.' + gi + '.maxSelect')) {
+                  <span class="dc-error">{{ err('addOnGroups.' + gi + '.minSelect') || err('addOnGroups.' + gi + '.maxSelect') }}</span>
+                }
+                @for (o of g.options; track $index; let oi = $index) {
+                  <div class="row option">
+                    <input class="dc-input" [name]="'on' + gi + '-' + oi" [(ngModel)]="o.name" placeholder="Option" aria-label="Option name" [attr.aria-invalid]="!!err('addOnGroups.' + gi + '.options.' + oi + '.name')" />
+                    <input class="dc-input price" [name]="'op' + gi + '-' + oi" [(ngModel)]="o.price" inputmode="decimal" placeholder="+0" aria-label="Option price" />
+                    <label class="dc-check small"><input type="checkbox" [name]="'oa' + gi + '-' + oi" [(ngModel)]="o.isAvailable" /> In stock</label>
+                    <button type="button" class="dc-btn dc-btn--ghost dc-btn--icon" (click)="removeOption(gi, oi)" [attr.aria-label]="'Remove option ' + (o.name || oi + 1)"><dc-icon name="close" [size]="16" /></button>
+                  </div>
+                }
+                <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm add-opt" (click)="addOption(gi)" [disabled]="g.options.length >= 30"><dc-icon name="plus" [size]="14" />Option</button>
+              </div>
+            }
+          </section>
+        </section>
+      </div>
+
+      @if (summary().length) {
+        <div class="dc-alert summary" role="alert">
+          <strong>Please fix:</strong>
+          <ul>@for (m of summary(); track m) { <li>{{ m }}</li> }</ul>
+        </div>
+      }
+      <footer class="actions">
+        <button type="button" class="dc-btn" (click)="closed.emit()">Cancel</button>
+        <button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving() || !!uploading()"><dc-icon name="save" [size]="16" />{{ saving() ? 'Saving…' : 'Save dish' }}</button>
+      </footer>
+    </form>
+  }
+</dc-sheet>

@@ -1,0 +1,226 @@
+@if (detail(); as t) {
+  <div class="pa-sheet">
+    <header>
+      <div class="d-title">
+        <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="store" [size]="22" /></span>
+        <div>
+          <h2>{{ t.name }}</h2>
+          <p class="dc-muted">{{ t.slug }} · {{ t.currency }} · since {{ t.createdAt | date: 'mediumDate' }}</p>
+        </div>
+      </div>
+      <div class="pa-row">
+        <span class="dc-badge" [class.dc-badge--success]="t.status === 'active'" [class.dc-badge--danger]="t.status !== 'active'">{{ t.status }}</span>
+        <span class="dc-badge" [class]="'dc-badge ' + subBadge[t.subscriptionStatus]">{{ subLabel[t.subscriptionStatus] }} · {{ t.planName }}</span>
+        @if (t.cancelAtPeriodEnd) { <span class="dc-badge dc-badge--warning">Ends {{ t.subscription.paidThrough | date: 'mediumDate' }}</span> }
+        @if (t.overdue) { <span class="dc-badge dc-badge--danger">Payment overdue</span> }
+      </div>
+    </header>
+
+    <div class="dc-tabs sections" role="tablist" aria-label="Restaurant sections">
+      @for (s of sections; track s.id) {
+        <button type="button" role="tab" [attr.aria-selected]="section() === s.id" (click)="section.set(s.id)">
+          <dc-icon [name]="s.icon" [size]="15" />{{ s.label }}
+          @if (s.id === 'invoices' && t.overdue) { <span class="dot" aria-label="overdue"></span> }
+        </button>
+      }
+    </div>
+
+    @switch (section()) {
+      @case ('overview') {
+        <section class="pa-section">
+          <h3><dc-icon name="gauge" [size]="16" />Usage vs {{ t.planName }} limits</h3>
+          @for (u of [
+            { label: 'Branches', used: t.usage.branches, limit: t.limits.branches },
+            { label: 'Tables', used: t.usage.tables, limit: t.limits.tables },
+            { label: 'Staff', used: t.usage.staff, limit: t.limits.staff }
+          ]; track u.label) {
+            <div class="meter">
+              <span>{{ u.label }}</span><span class="dc-mono">{{ u.used }} / {{ u.limit }}</span>
+              <div class="bar"><span [style.width.%]="usagePct(u.used, u.limit)" [class.hot]="usagePct(u.used, u.limit) >= 90"></span></div>
+            </div>
+          }
+          <p class="pa-small">{{ t.usage.menuItems }} dishes · {{ t.usage.orders30d | number }} orders and {{ money(t.usage.gmv30d, t.currency) }} paid in the last 30 days</p>
+        </section>
+        <section class="pa-section">
+          <h3><dc-icon name="user" [size]="16" />Owner & billing</h3>
+          <dl class="pa-kv">
+            <dt>Owner</dt><dd>{{ t.owner?.name ?? '—' }} @if (t.owner) { · <a [href]="'mailto:' + t.owner.email">{{ t.owner.email }}</a> }</dd>
+            <dt>Billing email</dt><dd>{{ t.subscription.billingEmail ?? '—' }}</dd>
+            <dt>Price</dt><dd>{{ money(t.subscription.price, t.subscription.priceCurrency) }} / {{ t.subscription.billingCycle === 'yearly' ? 'year' : 'month' }}</dd>
+            <dt>Paid through</dt><dd>{{ t.subscription.paidThrough ? (t.subscription.paidThrough | date: 'mediumDate') : '—' }}</dd>
+            <dt>Balance</dt><dd [class.pa-danger-text]="t.overdue">{{ money(t.openBalance, t.balanceCurrency) }}@if (t.nextDueDate) { · due {{ t.nextDueDate | date: 'mediumDate' }} }</dd>
+            <dt>Branches</dt><dd>{{ t.branchesList.length ? '' : '—' }}@for (b of t.branchesList; track b.id; let last = $last) { {{ b.name }}@if (b.city) { ({{ b.city }}) }@if (!last) {, } }</dd>
+          </dl>
+        </section>
+        @if (t.history.length) {
+          <section class="pa-section">
+            <h3><dc-icon name="history" [size]="16" />Platform history</h3>
+            <ul class="history">
+              @for (h of t.history; track $index) { <li><span>{{ actionLabel(h.action) }}</span><span class="dc-faint">{{ h.at | date: 'medium' }}</span></li> }
+            </ul>
+          </section>
+        }
+      }
+
+      @case ('membership') {
+        @if (t.subscriptionStatus === 'cancelled' || t.cancelAtPeriodEnd) {
+          <section class="pa-section pa-section--danger">
+            <h3><dc-icon name="warning" [size]="16" />{{ t.subscriptionStatus === 'cancelled' ? 'Membership cancelled' : 'Membership ends ' + (t.subscription.paidThrough | date: 'mediumDate') }}</h3>
+            <p class="pa-small">
+              Cancelled {{ t.subscription.cancelledAt | date: 'medium' }}@if (t.subscription.cancelReason) { · "{{ t.subscription.cancelReason }}" }.
+              {{ t.subscriptionStatus === 'cancelled' ? 'Staff cannot sign in and guests cannot order.' : 'Everything keeps working until then; no new invoices are created.' }}
+            </p>
+            <label class="dc-field"><span>Reason for resuming</span>
+              <input class="dc-input" [(ngModel)]="resumeReason" maxlength="300" placeholder="e.g. Client renewed" />
+            </label>
+            <div class="pa-row">
+              <button class="dc-btn dc-btn--primary" type="button" [disabled]="busy() || resumeReason.trim().length < 3" (click)="resume()">
+                <dc-icon name="undo" [size]="16" />Resume membership</button>
+            </div>
+          </section>
+        }
+
+        @if (t.subscriptionStatus !== 'cancelled') {
+          <form class="pa-section" (ngSubmit)="saveSubscription()">
+            <h3><dc-icon name="layers" [size]="16" />Plan & billing</h3>
+            <div class="dc-form-grid">
+              <label class="dc-field"><span>Plan</span>
+                <select class="dc-select" name="planCode" [(ngModel)]="sub.planCode">
+                  @for (p of selectablePlans(); track p.code) { <option [value]="p.code">{{ p.name }} · {{ planPrice(p) }}@if (!p.isActive) { (retired) }</option> }
+                </select>
+              </label>
+              <label class="dc-field"><span>Billing cycle</span>
+                <select class="dc-select" name="billingCycle" [(ngModel)]="sub.billingCycle">
+                  <option value="monthly">Monthly</option><option value="yearly">Yearly</option>
+                </select>
+              </label>
+              <label class="dc-field"><span>Billing email</span>
+                <input class="dc-input" type="email" name="billingEmail" [(ngModel)]="sub.billingEmail" placeholder="Defaults to the owner" />
+              </label>
+              <label class="dc-field"><span>Paid through</span>
+                <input class="dc-input" type="date" name="paidThrough" [(ngModel)]="sub.paidThrough" />
+                <small>Set automatically when an invoice is paid. Leave empty to keep it.</small>
+              </label>
+            </div>
+            <div class="pa-row"><button class="dc-btn dc-btn--primary" type="submit" [disabled]="busy()"><dc-icon name="save" [size]="16" />Save membership</button></div>
+          </form>
+        }
+
+        <section class="pa-section">
+          <h3><dc-icon name="shield" [size]="16" />Access</h3>
+          <label class="dc-field"><span>Reason (required, recorded in the audit log)</span>
+            <input class="dc-input" [(ngModel)]="statusReason" maxlength="300" placeholder="e.g. Payment overdue" />
+          </label>
+          <div class="pa-row">
+            @if (t.status === 'suspended') {
+              <button class="dc-btn dc-btn--primary" type="button" [disabled]="busy() || statusReason.trim().length < 3" (click)="setStatus('active')"><dc-icon name="check" [size]="16" />Reactivate ordering</button>
+            }
+            @if (t.status === 'active') {
+              <button class="dc-btn dc-btn--danger" type="button" [disabled]="busy() || statusReason.trim().length < 3" (click)="setStatus('suspended')"><dc-icon name="ban" [size]="16" />Suspend ordering</button>
+            }
+          </div>
+          <p class="pa-small">Suspended restaurants keep their data and staff can still sign in, but guests cannot start new orders.</p>
+        </section>
+
+        @if (t.subscriptionStatus !== 'cancelled' && !t.cancelAtPeriodEnd) {
+          <section class="pa-section pa-section--danger">
+            <h3><dc-icon name="archive" [size]="16" />Cancel membership</h3>
+            <div class="pa-segment" role="radiogroup" aria-label="When">
+              <label><input type="radio" name="cancelMode" value="period_end" [(ngModel)]="cancelMode" />
+                <strong>At the end of the paid period</strong>
+                <span>Keeps working until {{ t.subscription.paidThrough ? (t.subscription.paidThrough | date: 'mediumDate') : 'today (nothing is paid ahead)' }}, then closes. Future invoices are voided.</span></label>
+              <label><input type="radio" name="cancelMode" value="immediate" [(ngModel)]="cancelMode" />
+                <strong>Immediately</strong>
+                <span>Closes now: staff are signed out, guests cannot order, unpaid invoices are voided.</span></label>
+            </div>
+            <label class="dc-field"><span>Reason (required)</span>
+              <input class="dc-input" [(ngModel)]="cancelReason" maxlength="300" placeholder="e.g. Client asked to cancel" />
+            </label>
+            @if (!confirmCancel()) {
+              <div class="pa-row"><button class="dc-btn dc-btn--danger" type="button" [disabled]="busy() || cancelReason.trim().length < 3" (click)="confirmCancel.set(true)">
+                <dc-icon name="archive" [size]="16" />Cancel membership…</button></div>
+            } @else {
+              <div class="pa-confirm pa-confirm--danger" role="alert">
+                <strong>{{ cancelMode === 'immediate' ? 'Close ' + t.name + ' now? Everyone is signed out straight away.' : 'End ' + t.name + "'s membership at the end of the paid period?" }}</strong>
+                <span>You can resume it later from this tab.</span>
+                <div class="pa-row">
+                  <button class="dc-btn dc-btn--danger" type="button" [disabled]="busy()" (click)="cancel()">Yes, cancel membership</button>
+                  <button class="dc-btn dc-btn--ghost" type="button" (click)="confirmCancel.set(false)">Keep membership</button>
+                </div>
+              </div>
+            }
+          </section>
+        }
+      }
+
+      @case ('invoices') {
+        @if (t.subscriptionStatus !== 'cancelled') {
+          <form class="pa-section" (ngSubmit)="generateInvoice()">
+            <h3><dc-icon name="filePlus" [size]="16" />New invoice</h3>
+            <p class="pa-small">Bills the next {{ t.subscription.billingCycle === 'yearly' ? 'year' : 'month' }} of {{ t.planName }} at {{ money(t.subscription.price, t.subscription.priceCurrency) }}. Only one unpaid invoice is allowed at a time.</p>
+            <div class="dc-form-grid">
+              <label class="dc-field"><span>Due in (days)</span><input class="dc-input" type="number" min="0" max="90" name="dueDays" [(ngModel)]="inv.dueDays" /></label>
+              <label class="dc-field"><span>Note (optional)</span><input class="dc-input" name="notes" maxlength="500" [(ngModel)]="inv.notes" /></label>
+            </div>
+            <div class="pa-row">
+              <label class="dc-check"><input type="checkbox" name="sendEmail" [(ngModel)]="inv.sendEmail" />Email the invoice to {{ t.subscription.billingEmail ?? 'the owner' }}</label>
+              <span class="pa-spacer"></span>
+              <button class="dc-btn dc-btn--primary" type="submit" [disabled]="busy()"><dc-icon name="receipt" [size]="16" />Create invoice</button>
+            </div>
+          </form>
+        }
+        <dc-invoice-list [invoices]="t.invoices" emptyText="No invoices for this restaurant yet" (changed)="load(); changed.emit()" />
+      }
+
+      @case ('users') {
+        @if (issued(); as i) {
+          <dc-credentials-card [credentials]="i.credentials" [restaurant]="t.name" [emailed]="i.emailed" [title]="'New temporary password for ' + i.name" />
+        }
+        <section class="pa-section">
+          <h3><dc-icon name="users" [size]="16" />Users</h3>
+          <p class="pa-small">Resetting a password signs the user out everywhere and gives them a temporary password they must change at sign-in.</p>
+          <ul class="users">
+            @for (u of t.users; track u.id) {
+              <li>
+                <div class="who">
+                  <span class="avatar" aria-hidden="true">{{ u.fullName.charAt(0) }}</span>
+                  <div>
+                    <strong>{{ u.fullName }}</strong>
+                    <span class="dc-faint">{{ u.email }}</span>
+                    <div class="pa-row badges">
+                      <span class="dc-badge dc-badge--brand">{{ u.role }}</span>
+                      <span class="dc-badge" [class.dc-badge--success]="u.status === 'active'" [class.dc-badge--warning]="u.status === 'invited'" [class.dc-badge--danger]="u.status === 'disabled'">{{ u.status }}</span>
+                      @if (u.mustChangePassword) { <span class="dc-badge dc-badge--warning">Must change password</span> }
+                      @if (u.locked) { <span class="dc-badge dc-badge--danger">Locked</span> }
+                    </div>
+                    <span class="pa-small">Last sign-in {{ u.lastLoginAt ? (u.lastLoginAt | date: 'medium') : 'never' }}
+                      @if (u.mustChangePassword && u.passwordExpiresAt) { · temporary password valid until {{ u.passwordExpiresAt | date: 'medium' }} }</span>
+                  </div>
+                </div>
+                @if (u.status !== 'disabled') {
+                  <button class="dc-btn dc-btn--sm" type="button" [disabled]="busy()" (click)="startReset(u)"><dc-icon name="key" [size]="14" />Reset password</button>
+                }
+                @if (resetFor()?.id === u.id) {
+                  <div class="pa-confirm full" role="alert">
+                    <strong>Issue a new temporary password for {{ u.fullName }}? Their current password stops working and they are signed out now.</strong>
+                    <label class="dc-check"><input type="checkbox" [(ngModel)]="resetSendEmail" />Email it to {{ u.email }}</label>
+                    <div class="pa-row">
+                      <button class="dc-btn dc-btn--primary" type="button" [disabled]="busy()" (click)="resetPassword(u)"><dc-icon name="key" [size]="16" />Reset password</button>
+                      <button class="dc-btn dc-btn--ghost" type="button" (click)="resetFor.set(null)">Cancel</button>
+                    </div>
+                  </div>
+                }
+              </li>
+            }
+          </ul>
+        </section>
+      }
+
+      @case ('email') {
+        <dc-email-settings [tenantId]="t.id" [tenantName]="t.name" [settings]="t.email" [defaultTestTo]="t.owner?.email ?? ''" (changed)="load()" />
+      }
+    }
+  </div>
+} @else {
+  <div class="pa-sheet"><div class="dc-skeleton" style="height: 48px"></div><div class="dc-skeleton" style="height: 220px"></div></div>
+}

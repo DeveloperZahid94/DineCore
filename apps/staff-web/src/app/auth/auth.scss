@@ -1,0 +1,59 @@
+.form { display: flex; flex-direction: column; gap: 16px; }
+.row { display: grid; grid-template-columns: 1fr 120px; gap: 12px; }
+.link { color: var(--dc-brand-2); font-weight: 700; text-decoration: none; &:hover { text-decoration: underline; } }
+.right { align-self: flex-end; font-size: var(--dc-text-sm); margin-top: -6px; }
+.alt { text-align: center; color: var(--dc-text-muted); font-size: var(--dc-text-sm); }
+.meter {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 2px;
+  span { height: 4px; border-radius: 2px; background: var(--dc-surface-3); transition: background var(--dc-dur); }
+  &[data-score='1'] span:nth-child(-n + 1),
+  &[data-score='2'] span:nth-child(-n + 2) { background: var(--dc-warning); }
+  &[data-score='3'] span:nth-child(-n + 3),
+  &[data-score='4'] span { background: var(--dc-success); }
+}
+
+// ---- Dev-only demo accounts -------------------------------------------------
+.demo {
+  margin-top: 8px;
+  padding: 14px;
+  border-radius: var(--dc-radius-md);
+  border: 1px dashed color-mix(in oklab, var(--dc-warning) 55%, transparent);
+  background: color-mix(in oklab, var(--dc-warning) 6%, transparent);
+}
+.demo-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-size: var(--dc-text-sm);
+  font-weight: 800;
+  span {
+    padding: 2px 8px;
+    border-radius: var(--dc-radius-pill);
+    font-size: 0.66rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--dc-warning);
+    background: color-mix(in oklab, var(--dc-warning) 14%, transparent);
+  }
+}
+.demo-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.demo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: var(--dc-radius-pill);
+  border: 1px solid var(--dc-border-strong);
+  background: var(--dc-surface-2);
+  font-size: var(--dc-text-sm);
+  font-weight: 700;
+  &:hover { border-color: var(--dc-brand); }
+}
+.demo-hint {
+  margin-top: 10px;
+  font-size: var(--dc-text-xs);
+  color: var(--dc-text-faint);
+  code { color: var(--dc-text-muted); }
+}

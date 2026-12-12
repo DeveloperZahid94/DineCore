@@ -1,0 +1,22 @@
+
+.head-title { display: flex; align-items: center; gap: 14px; }
+.search { position: relative; max-width: 440px; .dc-input { padding-left: 40px; border-radius: var(--dc-radius-pill); }
+  .s-ico { position: absolute; left: 15px; top: 50%; transform: translateY(-50%); color: var(--dc-text-faint); pointer-events: none; } }
+.pad { padding: var(--dc-space-5); }
+.log { position: relative; list-style: none; margin: 0; padding: var(--dc-space-2) 0;
+  &::before { content: ''; position: absolute; left: calc(var(--dc-space-5) + 17px); top: 0; bottom: 0; width: 1px;
+    background: linear-gradient(180deg, transparent, var(--dc-border-strong) 6%, var(--dc-border-strong) 94%, transparent); }
+  li { position: relative; display: grid; grid-template-columns: 36px 1fr auto; gap: 4px 14px; align-items: start; padding: 14px var(--dc-space-5);
+    transition: background var(--dc-dur-fast);
+    &:hover { background: linear-gradient(90deg, color-mix(in oklab, var(--dc-brand) 6%, transparent), transparent 70%); } }
+  .dot { position: relative; z-index: 1; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px;
+    color: var(--dc-text-muted); background: var(--dc-bg-elevated); border: 1px solid var(--dc-border-strong); box-shadow: var(--dc-highlight); }
+  li.sensitive .dot { color: var(--dc-warning); border-color: color-mix(in oklab, var(--dc-warning) 45%, transparent); box-shadow: 0 0 16px -4px var(--dc-warning); }
+}
+.main { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding-top: 6px; }
+.line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.meta { font-size: var(--dc-text-xs); color: var(--dc-text-faint); overflow-wrap: anywhere; }
+.data { grid-column: 2 / -1; margin: 6px 0 0; padding: 14px; border-radius: var(--dc-radius-sm); background: rgb(0 0 0 / 0.35); border: 1px solid var(--dc-border);
+  font: 500 var(--dc-text-xs) / 1.6 ui-monospace, 'Cascadia Code', monospace; color: var(--dc-text-muted); overflow-x: auto; white-space: pre-wrap; word-break: break-word;
+  animation: dc-rise var(--dc-dur) var(--dc-ease-out); }
+.foot { display: flex; justify-content: center; padding: var(--dc-space-4); }

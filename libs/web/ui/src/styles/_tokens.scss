@@ -1,0 +1,106 @@
+// =============================================================================
+// DineCore design tokens — "Luminous Depth".
+// Deep warm-black canvas, layered glass, ember + violet light. A restaurant's
+// brand colour (--dc-brand) re-themes everything at runtime.
+// =============================================================================
+@property --dc-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+:root {
+  color-scheme: dark;
+
+  // Brand light
+  --dc-brand: #ff7a2f;
+  --dc-brand-2: #ffb547;
+  --dc-brand-ink: #1a0d04;
+  --dc-violet: #7c5cff;
+  --dc-cyan: #22d3ee;
+  --dc-gradient: linear-gradient(135deg, var(--dc-brand) 0%, var(--dc-brand-2) 100%);
+  --dc-gradient-hot: linear-gradient(120deg, #ff5f3d 0%, var(--dc-brand) 40%, var(--dc-brand-2) 100%);
+  --dc-ai: linear-gradient(135deg, #a78bfa 0%, #60a5fa 50%, #34d399 100%);
+  --dc-aurora: conic-gradient(from var(--dc-angle), var(--dc-brand), var(--dc-violet), var(--dc-cyan), var(--dc-brand-2), var(--dc-brand));
+
+  // Canvas & surfaces (glass layers)
+  --dc-bg: #08070a;
+  --dc-bg-raised: #121015;
+  --dc-bg-elevated: #18151c;
+  --dc-surface: rgb(255 255 255 / 0.035);
+  --dc-surface-2: rgb(255 255 255 / 0.065);
+  --dc-surface-3: rgb(255 255 255 / 0.1);
+  --dc-glass: linear-gradient(180deg, rgb(255 255 255 / 0.075) 0%, rgb(255 255 255 / 0.025) 100%);
+  --dc-glass-strong: linear-gradient(180deg, rgb(32 28 36 / 0.85) 0%, rgb(20 18 24 / 0.78) 100%);
+  --dc-border: rgb(255 255 255 / 0.075);
+  --dc-border-strong: rgb(255 255 255 / 0.14);
+  --dc-highlight: inset 0 1px 0 rgb(255 255 255 / 0.08);
+
+  // Text
+  --dc-text: #f6f1ea;
+  --dc-text-muted: #b8ad9f;           // 8.6:1 on --dc-bg
+  --dc-text-faint: #857c71;           // 4.9:1
+
+  // Semantic
+  --dc-veg: #5ad58d;
+  --dc-spicy: #ff6b5e;
+  --dc-info: #7cb8ff;
+  --dc-success: #3ddc97;
+  --dc-warning: #ffc861;
+  --dc-danger: #ff6474;
+
+  // Typography
+  --dc-font-display: 'Fraunces Variable', ui-serif, Georgia, serif;
+  --dc-font-sans: 'Manrope Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --dc-text-xs: 0.75rem;
+  --dc-text-sm: 0.875rem;
+  --dc-text-md: 1rem;
+  --dc-text-lg: 1.125rem;
+  --dc-text-xl: clamp(1.25rem, 1.1rem + 0.6vw, 1.5rem);
+  --dc-text-2xl: clamp(1.65rem, 1.3rem + 1.4vw, 2.4rem);
+  --dc-text-hero: clamp(2.4rem, 1.6rem + 3.6vw, 4.6rem);
+
+  // Space (4px grid)
+  --dc-space-1: 0.25rem;
+  --dc-space-2: 0.5rem;
+  --dc-space-3: 0.75rem;
+  --dc-space-4: 1rem;
+  --dc-space-5: 1.5rem;
+  --dc-space-6: 2rem;
+  --dc-space-7: 3rem;
+  --dc-gutter: clamp(1rem, 0.6rem + 2vw, 2.25rem);
+
+  // Shape & depth
+  --dc-radius-sm: 12px;
+  --dc-radius-md: 18px;
+  --dc-radius-lg: 24px;
+  --dc-radius-xl: 32px;
+  --dc-radius-pill: 999px;
+  --dc-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.5);
+  --dc-shadow-md: 0 18px 40px -22px rgb(0 0 0 / 0.85);
+  --dc-shadow-lg: 0 40px 90px -30px rgb(0 0 0 / 0.9);
+  --dc-glow: 0 12px 40px -10px color-mix(in oklab, var(--dc-brand) 70%, transparent);
+  --dc-glow-violet: 0 12px 40px -10px rgb(124 92 255 / 0.6);
+  --dc-blur: saturate(170%) blur(20px);
+
+  // Motion
+  --dc-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dc-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dc-dur-fast: 150ms;
+  --dc-dur: 280ms;
+  --dc-dur-slow: 600ms;
+
+  // Layers
+  --dc-z-sticky: 20;
+  --dc-z-bar: 40;
+  --dc-z-sheet: 60;
+  --dc-z-toast: 80;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dc-dur-fast: 0ms;
+    --dc-dur: 0ms;
+    --dc-dur-slow: 0ms;
+  }
+}

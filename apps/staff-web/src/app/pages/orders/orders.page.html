@@ -1,0 +1,141 @@
+<section class="dc-page">
+  <header class="dc-page-head">
+    <div class="head-title">
+      <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="orders" [size]="24" /></span>
+      <div>
+      <h1>Orders</h1>
+      <p>{{ filtered().length }} {{ scope() === 'active' ? 'in progress' : scope() === 'today' ? 'today' : 'recent' }}</p>
+      </div>
+    </div>
+    <div class="actions">
+      <label class="search">
+        <span class="dc-sr-only">Search by order number or table</span>
+        <dc-icon name="search" [size]="16" class="s-ico" />
+        <input class="dc-input" type="search" placeholder="Order # or table" [ngModel]="search()" (ngModelChange)="search.set($event)" />
+      </label>
+      <div class="dc-tabs" role="tablist" aria-label="Order range">
+        <button type="button" role="tab" [attr.aria-selected]="scope() === 'active'" (click)="scope.set('active')">Active</button>
+        <button type="button" role="tab" [attr.aria-selected]="scope() === 'today'" (click)="scope.set('today')">Today</button>
+        <button type="button" role="tab" [attr.aria-selected]="scope() === 'all'" (click)="scope.set('all')">All</button>
+      </div>
+    </div>
+  </header>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
+
+  <div class="dc-card dc-card--flush">
+    @if (loading()) {
+      <div class="pad">@for (i of [1, 2, 3, 4]; track i) { <div class="dc-skeleton row-sk"></div> }</div>
+    } @else if (!filtered().length) {
+      <div class="dc-empty"><span class="icon"><dc-icon name="orders" [size]="40" /></span><strong>No orders</strong><p>{{ search() ? 'Nothing matches your search.' : 'Orders appear here the moment they are placed.' }}</p></div>
+    } @else {
+      <div class="dc-table-wrap">
+        <table class="dc-table">
+          <thead>
+            <tr><th>Order</th><th>Table</th><th>Status</th><th>Items</th><th>Placed</th><th class="num">Total</th></tr>
+          </thead>
+          <tbody>
+            @for (o of filtered(); track o.id) {
+              <tr class="clickable" tabindex="0" (click)="open(o.id)" (keydown.enter)="open(o.id)" [attr.aria-label]="'Order ' + o.orderNumber + ', table ' + o.tableLabel">
+                <td data-label="Order"><span><strong>#{{ o.orderNumber }}</strong>@if (o.placedByStaff) { <span class="staff" title="Placed by staff" aria-label="Placed by staff"><dc-icon name="user" [size]="13" /></span> }</span></td>
+                <td data-label="Table">{{ o.tableLabel }}</td>
+                <td data-label="Status"><span class="dc-badge {{ orderStatus[o.status].badge }}">{{ orderStatus[o.status].label }}</span></td>
+                <td data-label="Items">{{ itemCount(o) }}</td>
+                <td data-label="Placed"><span>{{ time(o.placedAt) }} <span class="dc-faint">· {{ wait(o.placedAt) }}</span></span></td>
+                <td data-label="Total" class="num">{{ minor(o.subtotal) | money: fmt.currency() : fmt.locale() }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+</section>
+
+<dc-sheet [open]="detailOpen()" [label]="'Order ' + (detail()?.orderNumber ?? '')" [wide]="true" (closed)="close()">
+  @if (detail(); as o) {
+    <div class="detail">
+      <header class="d-head">
+        <div>
+          <h2><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="ticket" [size]="18" /></span>Order #{{ o.orderNumber }}</h2>
+          <p class="dc-muted">Table {{ o.tableLabel }} · {{ time(o.placedAt) }}</p>
+        </div>
+        <span class="dc-badge {{ orderStatus[o.status].badge }}">{{ orderStatus[o.status].label }}</span>
+      </header>
+
+      @if (o.note) { <p class="dc-alert dc-alert--info">“{{ o.note }}”</p> }
+      @if (o.cancelReason) { <p class="dc-alert">Cancelled: {{ o.cancelReason }}</p> }
+
+      <div class="cols">
+        <section>
+          <h3>Items</h3>
+          <ul class="items">
+            @for (i of o.items; track i.id) {
+              <li [class.cancelled]="i.status === 'cancelled'">
+                <span class="qty">{{ i.quantity }}×</span>
+                <span class="what">
+                  <strong>{{ i.name }}@if (i.variantName) { · {{ i.variantName }} }</strong>
+                  @if (i.options.length) { <small>{{ optionNames(i) }}</small> }
+                  @if (i.note) { <em>“{{ i.note }}”</em> }
+                </span>
+                <span class="amt">{{ minor(i.lineTotal) | money: fmt.currency() : fmt.locale() }}</span>
+              </li>
+            }
+          </ul>
+          <p class="total"><span>Subtotal</span><strong>{{ minor(o.subtotal) | money: fmt.currency() : fmt.locale() }}</strong></p>
+
+          @if (o.tickets?.length) {
+            <h3>Kitchen tickets</h3>
+            <div class="tickets">
+              @for (t of o.tickets; track t.id) {
+                <span class="dc-badge {{ ticketBadge(t.status) }}">{{ t.stationName || 'Kitchen' }} · {{ ticketLabel(t.status) }}</span>
+              }
+            </div>
+          }
+        </section>
+
+        <section>
+          <h3>Timeline</h3>
+          <ol class="timeline">
+            @for (e of o.events; track $index) {
+              <li>
+                <span class="dot" aria-hidden="true"></span>
+                <div>
+                  <strong>{{ eventLabel(e.to) }}</strong>
+                  <span class="dc-faint">{{ time(e.at) }} · {{ e.actorName || (e.actorType === 'customer' ? 'Guest' : e.actorType === 'system' ? 'System' : 'Staff') }}</span>
+                  @if (e.note) { <em>“{{ e.note }}”</em> }
+                </div>
+              </li>
+            }
+          </ol>
+        </section>
+      </div>
+
+      @if (cancelling()) {
+        <form class="cancel" (ngSubmit)="cancel()">
+          <label class="dc-field"><span>Why is this order being cancelled?</span>
+            <textarea class="dc-textarea" name="reason" maxlength="300" required [ngModel]="reason()" (ngModelChange)="reason.set($event)" placeholder="e.g. Guest changed their mind, item unavailable"></textarea>
+          </label>
+          <div class="row">
+            <button type="button" class="dc-btn" (click)="cancelling.set(false)">Keep order</button>
+            <button type="submit" class="dc-btn dc-btn--danger" [disabled]="reason().trim().length < 3 || busy()">Cancel order</button>
+          </div>
+        </form>
+      } @else {
+        <div class="row">
+          @if (o.status === 'awaiting_confirmation' && auth.can('order.manage')) {
+            <button type="button" class="dc-btn dc-btn--primary" [disabled]="busy()" (click)="confirm()"><dc-icon name="send" [size]="16" />Confirm &amp; send to kitchen</button>
+          }
+          @if (canServe(o)) {
+            <button type="button" class="dc-btn dc-btn--primary" [disabled]="busy()" (click)="serve()"><dc-icon name="checkAll" [size]="16" />Mark served</button>
+          }
+          @if (canCancel(o)) {
+            <button type="button" class="dc-btn dc-btn--danger" (click)="cancelling.set(true)"><dc-icon name="ban" [size]="16" />Cancel order</button>
+          }
+        </div>
+      }
+    </div>
+  } @else {
+    <div class="detail"><div class="dc-skeleton" style="height: 240px"></div></div>
+  }
+</dc-sheet>

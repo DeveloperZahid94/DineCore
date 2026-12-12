@@ -1,0 +1,102 @@
+import { Router, type RequestHandler } from 'express';
+import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
+import { conciergeSchema, guestRequestSchema, joinSessionSchema, placeOrderSchema, type PublicMenu } from '@dinecore/contracts';
+import { validateBody } from '../../common/middleware/validate';
+import { idParam, idempotencyKey, requestMeta } from '../../common/http';
+import { AppError } from '../../common/errors';
+import { hashToken, newOpaqueToken } from '../../common/security/tokens';
+import { call, type Database, type GuestContext } from '../../infrastructure/database/db';
+import type { AiService } from '../../infrastructure/ai/ai.service';
+
+declare module 'express-serve-static-core' {
+  interface Request {
+    guest?: GuestContext & { sessionStatus: string };
+  }
+}
+
+const limit = (windowMinutes: number, max: number, key?: (req: Parameters<RequestHandler>[0]) => string) =>
+  rateLimit({
+    windowMs: windowMinutes * 60 * 1000,
+    limit: max,
+    ...(key ? { keyGenerator: key } : {}),
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: { code: 'rate_limited', message: 'Too many requests. Please slow down.' } },
+  });
+
+/**
+ * Customer (guest) API. A guest proves access with the opaque X-Guest-Token
+ * issued when they scanned the table QR; it maps to exactly one table session.
+ */
+export function publicRoutes(db: Database, ai: AiService | undefined) {
+  const r = Router();
+
+  const guestAuth: RequestHandler = async (req, _res, next) => {
+    const token = req.headers['x-guest-token'];
+    if (typeof token !== 'string' || token.length < 20 || token.length > 200) {
+      throw new AppError(401, 'session_invalid', 'Please scan the QR code on your table.');
+    }
+    const [row] = await db.system(requestMeta(req), (q) =>
+      q<{ tenant_id: string; session_id: string; guest_id: string; session_status: string }>(
+        'SELECT * FROM sys.guest_resolve($1)',
+        [hashToken(token)],
+      ),
+    );
+    if (!row) throw new AppError(401, 'session_invalid', 'Your table session has ended. Please scan the QR code again.');
+    req.guest = {
+      tenantId: row.tenant_id, sessionId: row.session_id, guestId: row.guest_id,
+      sessionStatus: row.session_status, ...requestMeta(req),
+    };
+    next();
+  };
+  const G = (req: Parameters<RequestHandler>[0]) => req.guest!;
+
+  // What a QR code points to (restaurant & table names, or why it can't take orders).
+  r.get('/qr/:token', limit(10, 120), async (req, res) => {
+    const info = await db.system(requestMeta(req), (q) => call(q, 'sys.qr_resolve', [String(req.params['token'])]));
+    if (!info) throw new AppError(404, 'qr_invalid', 'This QR code is not valid. Please ask a member of staff.');
+    res.json(info);
+  });
+
+  // Join (or open) the table session; returns a guest token for this device.
+  r.post('/sessions', limit(10, 30), validateBody(joinSessionSchema), async (req, res) => {
+    const guest = newOpaqueToken();
+    const result = await db.system(requestMeta(req), (q) => call<{ sessionId: string }>(q, 'sys.guest_join', [req.body.qrToken, guest.hash]));
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json({ guestToken: guest.token, ...result });
+  });
+
+  r.get('/menu', guestAuth, async (req, res) => {
+    res.json(await db.guest(G(req), (q) => call(q, 'app.guest_menu')));
+  });
+
+  r.get('/session', guestAuth, async (req, res) => {
+    res.json(await db.guest(G(req), (q) => call(q, 'app.guest_session')));
+  });
+
+  r.post('/orders', guestAuth, limit(10, 20, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(placeOrderSchema), async (req, res) => {
+    const key = idempotencyKey(req);
+    const result = await db.guest(G(req), (q) =>
+      call<{ duplicate: boolean }>(q, 'app.guest_place_order', [key, JSON.stringify(req.body.items), req.body.note ?? null]),
+    );
+    res.status(result.duplicate ? 200 : 201).json(result);
+  });
+
+  r.post('/orders/:id/cancel', guestAuth, async (req, res) => {
+    await db.guest(G(req), (q) => call(q, 'app.guest_cancel_order', [idParam(req)]));
+    res.status(204).end();
+  });
+
+  r.post('/requests', guestAuth, limit(10, 20, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(guestRequestSchema), async (req, res) => {
+    const id = await db.guest(G(req), (q) => call<string>(q, 'app.guest_request', [req.body.kind, req.body.note ?? null]));
+    res.status(201).json({ id });
+  });
+
+  r.post('/ai/concierge', guestAuth, limit(10, 12, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(conciergeSchema), async (req, res) => {
+    if (!ai) throw new AppError(503, 'ai_disabled', 'The AI assistant is not available here.');
+    const menu = await db.guest(G(req), (q) => call<PublicMenu>(q, 'app.guest_menu'));
+    res.json(await ai.concierge(req.body.question, menu));
+  });
+
+  return r;
+}

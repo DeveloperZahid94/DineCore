@@ -1,0 +1,131 @@
+<header class="bar">
+  <div class="title">
+    <span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="chef" [size]="22" /></span>
+    <h1>Kitchen</h1>
+    <span class="count" aria-label="Open tickets">{{ total() }}</span>
+  </div>
+
+  <div class="stations dc-no-scrollbar" role="group" aria-label="Station filter">
+    <button type="button" class="chip" [class.on]="!stationId()" [attr.aria-pressed]="!stationId()" (click)="pickStation(null)">
+      <dc-icon name="layers" [size]="16" />All stations
+    </button>
+    @for (s of stations(); track s.id) {
+      <button type="button" class="chip" [class.on]="stationId() === s.id" [attr.aria-pressed]="stationId() === s.id"
+              [style.--chip]="s.color" (click)="pickStation(s.id)">
+        <span class="sw" aria-hidden="true"></span>{{ s.name }}
+      </button>
+    }
+  </div>
+
+  <div class="tools">
+    <span class="sync" [class.on]="connected()">
+      <span class="dot" aria-hidden="true"></span>
+      {{ connected() ? 'Live' : 'Reconnecting' }} · {{ syncedLabel() }}
+    </span>
+    <button type="button" class="tool" [class.on]="soundOn()" (click)="toggleSound()" [attr.aria-pressed]="soundOn()"
+            [attr.aria-label]="soundOn() ? 'Mute new-order chime' : 'Turn on new-order chime'" [attr.title]="soundOn() ? 'Chime on' : 'Chime off'">
+      <dc-icon [name]="soundOn() ? 'bell' : 'bellOff'" />
+    </button>
+    <button type="button" class="tool" (click)="load()" aria-label="Refresh now" title="Refresh"><dc-icon name="refresh" /></button>
+    <button type="button" class="tool" (click)="toggleFullscreen()" [attr.aria-label]="fullscreen() ? 'Exit full screen' : 'Full screen'"
+            [attr.title]="fullscreen() ? 'Exit full screen' : 'Full screen'">
+      <dc-icon [name]="fullscreen() ? 'shrink' : 'expand'" />
+    </button>
+  </div>
+</header>
+
+<p class="dc-sr-only" aria-live="assertive">{{ announcement() }}</p>
+
+@if (error()) {
+  <p class="dc-alert banner" role="alert">{{ error() }} — showing the last known tickets.</p>
+}
+
+@if (loading()) {
+  <div class="board">
+    @for (c of columns; track c.status) {
+      <section class="col"><div class="dc-skeleton sk"></div><div class="dc-skeleton sk"></div></section>
+    }
+  </div>
+} @else if (total() === 0) {
+  <div class="dc-empty empty">
+    <span class="dc-icon-tile dc-icon-tile--success dc-icon-tile--lg calm"><dc-icon name="chef" [size]="26" /></span>
+    <strong>All caught up</strong>
+    <p>New tickets appear here the moment a guest orders.</p>
+  </div>
+} @else {
+  <div class="board">
+    @for (c of columns; track c.status) {
+      <section class="col" [attr.data-status]="c.status" [attr.aria-label]="c.label + ' tickets'">
+        <h2 class="col-head">
+          <span class="col-ico"><dc-icon [name]="c.icon" [size]="18" /></span>
+          <span class="col-name">{{ c.label }}</span>
+          <span class="pill">{{ board()[c.status].length }}</span>
+        </h2>
+        <div class="list">
+          @for (t of board()[c.status]; track t.id) {
+            <article class="ticket" [attr.data-urgency]="urgency(t)" [class.flash]="flash().has(t.id)"
+                     [class.busy]="busy().has(t.id)" [style.--station]="stationColor(t)">
+              <span class="strip" aria-hidden="true"></span>
+              <header class="t-head">
+                <div class="t-id">
+                  <span class="num">#{{ t.orderNumber }}</span>
+                  <span class="table"><dc-icon name="chair" [size]="15" />Table {{ t.tableLabel }}</span>
+                </div>
+                <span class="timer" [attr.aria-label]="'Waiting ' + elapsed(t)">
+                  <dc-icon name="timer" [size]="16" />{{ elapsed(t) }}
+                </span>
+              </header>
+              @if (t.stationName && !stationId()) { <p class="station"><span class="sw" aria-hidden="true"></span>{{ t.stationName }}</p> }
+              @if (t.orderNote) { <p class="order-note"><dc-icon name="info" [size]="15" />{{ t.orderNote }}</p> }
+
+              <ul class="items">
+                @for (i of t.items; track i.id) {
+                  <li>
+                    <button type="button" class="item" [class.done]="i.status === 'ready'" [disabled]="!canOperate || busy().has(i.id)"
+                            [attr.aria-pressed]="i.status === 'ready'" (click)="toggleItem(t, i)"
+                            [attr.aria-label]="(i.status === 'ready' ? 'Mark not ready: ' : 'Mark ready: ') + i.quantity + ' × ' + i.name">
+                      <span class="qty">{{ i.quantity }}×</span>
+                      <span class="what">
+                        <span class="name">{{ i.name }}@if (i.variantName) { <em> · {{ i.variantName }}</em> }</span>
+                        @if (i.options.length) { <span class="opts">{{ i.options.join(', ') }}</span> }
+                        @if (i.note) { <span class="note"><dc-icon name="alert" [size]="14" />{{ i.note }}</span> }
+                      </span>
+                      <span class="tick" aria-hidden="true">@if (i.status === 'ready') { <dc-icon name="check" [size]="18" [stroke]="3" /> }</span>
+                    </button>
+                  </li>
+                }
+              </ul>
+
+              @if (canOperate) {
+                <footer class="t-actions">
+                  @switch (t.status) {
+                    @case ('new') {
+                      <button type="button" class="act" (click)="setStatus(t, 'accepted')"><dc-icon name="check" [size]="18" />Accept</button>
+                      <button type="button" class="act primary" (click)="setStatus(t, 'preparing')"><dc-icon name="flame" [size]="18" />Start</button>
+                    }
+                    @case ('accepted') {
+                      <button type="button" class="act primary" (click)="setStatus(t, 'preparing')"><dc-icon name="flame" [size]="18" />Start</button>
+                    }
+                    @case ('preparing') {
+                      <span class="progress">
+                        <span class="bar-track"><span [style.width.%]="(readyCount(t) / (t.items?.length || 1)) * 100"></span></span>
+                        {{ readyCount(t) }}/{{ t.items?.length }} ready
+                      </span>
+                      <button type="button" class="act bump" (click)="setStatus(t, 'ready')"><dc-icon name="checkAll" [size]="18" />Ready</button>
+                    }
+                    @case ('ready') {
+                      <span class="progress waiting"><dc-icon name="serve" [size]="16" />Waiting for pickup</span>
+                      <button type="button" class="act" (click)="setStatus(t, 'preparing')"><dc-icon name="undo" [size]="16" />Recall</button>
+                    }
+                  }
+                </footer>
+              }
+            </article>
+          } @empty {
+            <p class="col-empty"><dc-icon [name]="c.icon" [size]="22" />Nothing here</p>
+          }
+        </div>
+      </section>
+    }
+  </div>
+}
