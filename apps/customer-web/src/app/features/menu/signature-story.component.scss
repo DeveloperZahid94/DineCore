@@ -1,0 +1,173 @@
+// Scroll-driven signature-dish story. The whole section is the timeline:
+// it is ~2.6 screens tall and the stage stays pinned while it scrolls past.
+:host { display: block; }
+
+.story {
+  position: relative;
+  height: 250svh;
+  view-timeline: --story block;
+}
+
+.stage {
+  position: sticky; top: 0;
+  height: 100svh; min-height: 560px;
+  overflow: hidden;
+  isolation: isolate;
+  display: grid;
+}
+
+// ------------------------------------------------------------------ background
+.bg {
+  position: absolute; inset: 0; z-index: -1;
+  background:
+    radial-gradient(120% 80% at 50% 38%, color-mix(in oklab, var(--dc-brand) 34%, transparent), transparent 62%),
+    linear-gradient(180deg, var(--dc-bg) 0%, color-mix(in oklab, var(--dc-bg) 80%, var(--dc-brand) 20%) 55%, var(--dc-bg) 100%);
+  .glow {
+    position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%; filter: blur(60px); opacity: 0.35;
+    &.a { left: -30vmax; top: -20vmax; background: radial-gradient(circle, var(--dc-brand), transparent 65%); }
+    &.b { right: -35vmax; bottom: -30vmax; background: radial-gradient(circle, var(--dc-violet, var(--dc-brand-2)), transparent 65%); opacity: 0; }
+  }
+}
+
+.eyebrow {
+  position: absolute; top: calc(var(--dc-topbar-h, 64px) + 12px); left: var(--dc-gutter); right: var(--dc-gutter); z-index: 3;
+  display: inline-flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100% - 2 * var(--dc-gutter));
+  padding: 7px 14px; border-radius: 999px; border: 1px solid var(--dc-border); background: var(--dc-glass);
+  backdrop-filter: blur(12px); font-size: var(--dc-text-xs); font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dc-success); box-shadow: 0 0 10px var(--dc-success); flex: none; }
+}
+
+// ------------------------------------------------------------------ the dish, in five bands
+.dish {
+  position: absolute; z-index: 1;
+  left: 50%; top: 47%;
+  width: min(82vw, 460px); aspect-ratio: 4 / 5;
+  translate: -50% -50%;
+  filter: drop-shadow(0 40px 60px rgb(0 0 0 / 0.55));
+}
+// Bands overlap by 0.6% so no hairline seams show when the dish is whole;
+// the image inside each band is sized to the whole dish and offset to its slice.
+.slice {
+  position: absolute; left: 0; right: 0;
+  top: calc(var(--i) * 20%); height: 20.6%;
+  overflow: hidden;
+  &:first-child { border-radius: 28px 28px 0 0; }
+  &:last-child { height: 20%; border-radius: 0 0 28px 28px; }
+  img {
+    position: absolute; left: 0; width: 100%;
+    top: calc(var(--i) * -100% * 20 / 20.6); height: calc(100% * 100 / 20.6);
+    object-fit: cover; display: block;
+  }
+  &:last-child img { top: calc(var(--i) * -100%); height: 500%; }
+}
+
+// ------------------------------------------------------------------ poster headlines
+.line, .final { position: absolute; z-index: 2; left: var(--dc-gutter); right: var(--dc-gutter); bottom: 15svh; margin: 0; }
+.line {
+  display: flex; flex-direction: column;
+  font: 400 clamp(3.4rem, 19vw, 9rem) / 0.86 var(--dc-font-impact);
+  text-transform: uppercase; letter-spacing: 0.01em; color: var(--dc-text);
+  text-shadow: 0 10px 40px rgb(0 0 0 / 0.5);
+  .outline { color: transparent; -webkit-text-stroke: 2px var(--dc-text); text-shadow: none; }
+  .accent { color: var(--dc-brand); }
+}
+.final {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 18px 18px 18px; border-radius: 24px;
+  background: linear-gradient(180deg, transparent, rgb(0 0 0 / 0.55) 30%);
+  .kicker { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--dc-brand-2);
+    font-size: var(--dc-text-xs); font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+  h2 { margin: 0; font: 400 clamp(2.6rem, 13vw, 6rem) / 0.9 var(--dc-font-impact); text-transform: uppercase; letter-spacing: 0.01em; }
+  .buy { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    strong { font-size: var(--dc-text-2xl, 1.6rem); font-variant-numeric: tabular-nums; } }
+  .add {
+    display: inline-flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 22px; border: 0; border-radius: 999px;
+    background: var(--dc-gradient, var(--dc-brand)); color: var(--dc-brand-ink); font-weight: 800; font-size: var(--dc-text-md, 1rem);
+    box-shadow: 0 12px 30px -10px var(--dc-brand); cursor: pointer;
+    &:active { transform: scale(0.97); }
+  }
+}
+
+.skip {
+  position: absolute; z-index: 3; bottom: 4svh; left: 50%; translate: -50% 0;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 16px; border-radius: 999px;
+  border: 1px solid var(--dc-border); background: var(--dc-glass); backdrop-filter: blur(12px);
+  color: var(--dc-text-muted); font-weight: 700; font-size: var(--dc-text-sm); cursor: pointer;
+}
+.progress {
+  position: absolute; z-index: 3; left: 0; right: 0; bottom: 0; height: 3px; background: rgb(255 255 255 / 0.08);
+  span { display: block; height: 100%; background: var(--dc-brand); transform-origin: 0 50%; transform: scaleX(1); }
+}
+
+// ------------------------------------------------------------------ the choreography
+// Story beats (share of the pinned scroll):
+//   0–25%   dish zooms in, "MADE TO ORDER"
+//   25–60%  the dish splits into layers, "EVERY LAYER COUNTS"
+//   60–80%  layers fall back together
+//   80–100% dish name, price and the Add button
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .dish, .slice, .line, .final, .progress span, .glow.b, .skip, .eyebrow {
+      animation-timing-function: linear; animation-fill-mode: both;
+      animation-timeline: --story; animation-range: contain 0% contain 100%;
+    }
+    .dish { animation-name: dish; }
+    .slice { animation-name: explode; }
+    .l1 { animation-name: line-1; }
+    .l2 { animation-name: line-2; }
+    .final { animation-name: final; }
+    .progress span { animation-name: progress; }
+    .glow.b { animation-name: glow; }
+    .skip { animation-name: skip; }
+    .eyebrow { animation-name: eyebrow; }
+  }
+}
+
+@keyframes dish {
+  0% { scale: 1.06; top: 49%; rotate: -2deg; }
+  25% { scale: 1; top: 45%; rotate: 0deg; }
+  60% { scale: 0.92; top: 42%; rotate: 2deg; }
+  85%, 100% { scale: 0.74; top: 34%; rotate: 0deg; }
+}
+@keyframes explode {
+  0%, 22% { transform: none; }
+  45%, 55% {
+    transform: translate3d(calc(var(--o) * 3%), calc(var(--o) * 11svh), 0) rotate(calc(var(--o) * -2.5deg)) scale(calc(1 - (var(--o) * var(--o)) * 0.02));
+  }
+  78%, 100% { transform: none; }
+}
+@keyframes line-1 {
+  0%, 16% { opacity: 1; transform: none; }
+  26%, 100% { opacity: 0; transform: translateY(-12svh); }
+}
+@keyframes line-2 {
+  0%, 24% { opacity: 0; transform: translateY(14svh); }
+  34%, 54% { opacity: 1; transform: none; }
+  64%, 100% { opacity: 0; transform: translateY(-12svh); }
+}
+@keyframes final {
+  0%, 68% { opacity: 0; transform: translateY(10svh); pointer-events: none; }
+  82%, 100% { opacity: 1; transform: none; pointer-events: auto; }
+}
+@keyframes progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes glow { 0%, 30% { opacity: 0; } 60%, 100% { opacity: 0.45; } }
+@keyframes eyebrow { 0%, 14% { opacity: 1; } 24%, 100% { opacity: 0; } }
+@keyframes skip { 0%, 80% { opacity: 1; } 95%, 100% { opacity: 0; pointer-events: none; } }
+
+// ------------------------------------------------------------------ still poster (no scroll-driven animation / reduced motion)
+@mixin poster {
+  .story { height: auto; }
+  .stage { position: relative; height: auto; min-height: 0; padding: 24px var(--dc-gutter); gap: 20px; grid-template-columns: minmax(0, 1fr); }
+  .eyebrow { position: static; }
+  .dish { position: relative; left: auto; top: auto; translate: none; margin: 0 auto; width: min(76vw, 420px); }
+  .l1, .l2, .skip, .progress { display: none; }
+  .final { position: static; min-width: 0; padding: 0; background: none; }
+}
+@supports not (animation-timeline: view()) { @include poster; }
+@media (prefers-reduced-motion: reduce) { @include poster; }
+
+@media (min-width: 900px) {
+  .dish { left: 64%; width: min(40vw, 520px); }
+  .line, .final { right: auto; max-width: 52%; }
+}

@@ -77,8 +77,14 @@ ok(me.status === 200 && me.body.role_code === 'owner', 'GET /me');
 
 const br = await http('GET', `/branches/${branchId}`, { token: owner });
 ok((await http('PUT', `/branches/${branchId}/settings`, {
-  token: owner, body: { version: br.body.version, taxRate: 16, serviceChargeRate: 5, taxInclusive: false, requireOrderConfirmation: false },
-})).status === 200, 'branch tax & service settings');
+  token: owner, body: { version: br.body.version, requireOrderConfirmation: false },
+})).status === 200, 'branch settings');
+const taxDoc = (await http('GET', '/tax-settings', { token: owner })).body;
+const taxSave = await http('PUT', '/tax-settings', { token: owner, body: {
+  version: taxDoc.version, pricesIncludeTax: false, registrationLabel: 'GST No.', registrationNumber: '1234567-8',
+  rules: [{ name: 'Service charge', kind: 'charge', rate: '5' }, { name: 'GST', kind: 'tax', rate: '16', appliesToCharges: true }] } });
+ok(taxSave.status === 200 && taxSave.body.example.total === '1218.00', 'restaurant-wide taxes configured (1000 + 5% service + 16% GST = 1218)', taxSave.body);
+ok((await http('PUT', '/tax-settings', { token: owner, body: { ...taxDoc, pricesIncludeTax: false, rules: [] } })).status === 409, 'stale tax settings are rejected');
 
 const station = await http('POST', '/stations', { token: owner, body: { name: 'Grill', color: '#ff5500' } });
 const cat = await http('POST', '/menu/categories', { token: owner, body: { name: 'Mains', icon: '🍛' } });
@@ -178,11 +184,16 @@ ok((await http('POST', `/orders/${order.body.orderId}/serve`, { token: owner }))
 // ------------------------------------------------------------------ billing
 const reqBill = await http('POST', '/public/requests', { guest, body: { kind: 'bill' } });
 ok(reqBill.status === 201, 'guest requests the bill');
+const preview = (await http('GET', '/public/session', { guest })).body.estimate;
+ok(preview?.total === '4628.40' && preview.charges.length === 2 && preview.items.length > 0, 'guest sees an itemised bill preview with every tax', preview);
 const queue = await http('GET', `/branches/${branchId}/cashier`, { token: owner });
 const sessionId = queue.body.items[0].sessionId;
 ok(queue.body.items[0].billRequestedAt, 'cashier queue shows the bill request');
 const bill = await http('POST', `/sessions/${sessionId}/bill`, { token: owner });
 ok(bill.body.total === '4628.40' && bill.body.tax === '638.40', 'bill calculated server-side (tax & service)');
+ok(bill.body.charges.map((c) => `${c.name}:${c.amount}`).join() === 'Service charge:190.00,GST:638.40' && bill.body.taxRegistration === 'GST No. 1234567-8', 'bill itemises each tax and shows the tax number');
+const guestBill = (await http('GET', '/public/session', { guest })).body;
+ok(guestBill.bill?.billNumber && guestBill.bill.charges.length === 2 && !guestBill.estimate, 'guest sees the issued bill on the phone');
 ok((await http('POST', `/sessions/${sessionId}/close`, { token: owner })).status === 422, 'unpaid session cannot close');
 const payKey = randomUUID();
 const pay = await http('POST', `/bills/${bill.body.id}/payments`, { token: owner, headers: { 'Idempotency-Key': payKey }, body: { amount: '4628.40', tendered: '5000' } });

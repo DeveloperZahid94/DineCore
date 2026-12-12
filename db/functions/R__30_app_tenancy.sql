@@ -299,7 +299,9 @@ BEGIN
     PERFORM core.assert_permission('branch.manage');
     PERFORM core.assert_branch(p_id);
     UPDATE core.branches
-       SET tax_rate = p_tax_rate, service_charge_rate = p_service_charge_rate, tax_inclusive = p_tax_inclusive,
+       -- Tax fields are legacy (taxes are restaurant-wide since V008): NULL keeps the stored value.
+       SET tax_rate = coalesce(p_tax_rate, tax_rate), service_charge_rate = coalesce(p_service_charge_rate, service_charge_rate),
+           tax_inclusive = coalesce(p_tax_inclusive, tax_inclusive),
            require_order_confirmation = p_require_order_confirmation, receipt_footer = nullif(trim(p_receipt_footer), '')
      WHERE id = p_id AND version = p_version
     RETURNING version INTO v_version;

@@ -116,9 +116,9 @@ export class CartSheetComponent {
       return;
     }
     this.sending.set(true);
-    this.attemptKey ??= newIdempotencyKey();
-    const key = this.attemptKey;
+    let key: string | null = null;
     try {
+      key = this.attemptKey ??= newIdempotencyKey();
       const res = await this.guest.placeOrder(
         {
           items: this.cart.lines().map((l) => ({
@@ -137,7 +137,7 @@ export class CartSheetComponent {
       this.note.set('');
     } catch (err) {
       this.error.set(errorMessage(err, 'We could not send your order. Please try again.'));
-      this.attemptKey = key; // retrying the same cart reuses the key: never a double order
+      if (key) this.attemptKey = key; // retrying the same cart reuses the key: never a double order
     } finally {
       this.sending.set(false);
     }

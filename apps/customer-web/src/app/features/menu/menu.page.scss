@@ -131,6 +131,18 @@ main {
   em { font-style: italic; font-weight: 600; background: var(--dc-gradient-hot); -webkit-background-clip: text; background-clip: text; color: transparent; padding-right: 0.05em; }
 }
 .hero-sub { max-width: 38ch; color: var(--dc-text-muted); font-size: var(--dc-text-md); }
+// After the cinematic story the hero is a compact "order" panel: poster headline, AI search, facts.
+.hero.after-story {
+  padding-top: var(--dc-space-6);
+  scroll-margin-top: calc(70px + env(safe-area-inset-top));
+  h1 { max-width: none; font: 400 clamp(2.6rem, 12vw, 5.5rem) / 0.9 var(--dc-font-impact); letter-spacing: 0.005em; text-transform: uppercase;
+    em { font-style: normal; font-weight: 400; } }
+}
+
+// Poster type shared by section titles.
+.poster { font-family: var(--dc-font-impact); font-weight: 400; text-transform: uppercase; letter-spacing: 0.01em; line-height: 0.9; }
+.poster.outline { color: transparent; -webkit-text-stroke: 1.5px var(--dc-text); }
+.poster + .poster { margin-left: 0.22em; }
 
 .ai-search {
   position: relative;
@@ -177,7 +189,7 @@ main {
   justify-content: space-between;
   padding: 0 var(--dc-gutter);
   h2 {
-    font-size: var(--dc-text-xl);
+    font-size: clamp(2.2rem, 10vw, 4rem);
   }
   .hint {
     font-size: var(--dc-text-xs);
@@ -198,6 +210,22 @@ main {
   > * {
     scroll-snap-align: start;
   }
+}
+// "Lineup": cards turn towards you as they reach the centre, like products on a shelf.
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .carousel { perspective: 900px; scroll-snap-type: x mandatory; }
+    .carousel > * {
+      scroll-snap-align: center;
+      animation: lineup linear both;
+      animation-timeline: view(inline);
+    }
+  }
+}
+@keyframes lineup {
+  0% { transform: rotateY(32deg) scale(0.84); opacity: 0.55; filter: saturate(0.6); }
+  42%, 58% { transform: none; opacity: 1; filter: none; }
+  100% { transform: rotateY(-32deg) scale(0.84); opacity: 0.55; filter: saturate(0.6); }
 }
 
 // ------------------------------------------------------------ category nav
@@ -253,8 +281,18 @@ main {
     align-items: center;
     gap: var(--dc-space-3);
     margin-bottom: var(--dc-space-4);
-    font-size: var(--dc-text-2xl);
+    font-size: clamp(2.6rem, 13vw, 5rem);
   }
+}
+// Category titles wipe in as they scroll into view.
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .wipe { animation: wipe linear both; animation-timeline: view(); animation-range: entry 10% cover 35%; }
+  }
+}
+@keyframes wipe {
+  from { clip-path: inset(0 100% 0 0); transform: translateX(-6%); opacity: 0.3; }
+  to { clip-path: inset(0 0 0 0); transform: none; opacity: 1; }
 }
 .count {
   padding: 2px 10px;

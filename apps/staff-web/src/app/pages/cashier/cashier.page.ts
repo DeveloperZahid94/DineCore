@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { fromMinor, toMinor } from '@dinecore/domain';
 import { CountUpDirective, IconComponent, MoneyPipe, RevealDirective, SheetComponent, SpotlightDirective } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService, newIdempotencyKey } from '@dinecore/web-core';
-import { TenantFormat, debounce, opsError, timeIn, waitLabel, type BillDoc, type BillPayment } from '../orders/ops-shared';
+import { TenantFormat, debounce, opsError, rateLabel, timeIn, waitLabel, type BillDoc, type BillPayment } from '../orders/ops-shared';
 import { ReceiptComponent } from './receipt.component';
 
 interface QueueItem {
@@ -32,6 +32,7 @@ export class CashierPage {
   protected readonly auth = inject(AuthStore);
   protected readonly fmt = inject(TenantFormat);
   protected readonly minor = toMinor;
+  protected readonly rate = rateLabel;
 
   protected readonly queue = signal<QueueItem[]>([]);
   protected readonly loading = signal(true);

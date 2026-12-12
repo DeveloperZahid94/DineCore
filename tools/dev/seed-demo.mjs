@@ -108,7 +108,15 @@ await http('PUT', `/branches/${branchId}`, {
 });
 const br2 = (await http('GET', `/branches/${branchId}`, T)).body;
 await http('PUT', `/branches/${branchId}/settings`, {
-  ...T, body: { version: br2.version, taxRate: 16, serviceChargeRate: 5, taxInclusive: false, requireOrderConfirmation: false, receiptFooter: 'Thank you for dining with us! Follow @spiceroute' },
+  ...T, body: { version: br2.version, requireOrderConfirmation: false, receiptFooter: 'Thank you for dining with us! Follow @spiceroute' },
+});
+// Restaurant-wide taxes & charges (applied to every bill in every branch).
+const taxes = (await http('GET', '/tax-settings', T)).body;
+await http('PUT', '/tax-settings', {
+  ...T, body: { version: taxes.version, pricesIncludeTax: false, registrationLabel: 'NTN', registrationNumber: '4567890-1', rules: [
+    { name: 'Service charge', kind: 'charge', rate: '5' },
+    { name: 'GST', kind: 'tax', rate: '16', appliesToCharges: true },
+  ] },
 });
 
 // ------------------------------------------------------------------ stations & menu

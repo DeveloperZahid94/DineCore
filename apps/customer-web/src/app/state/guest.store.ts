@@ -22,13 +22,23 @@ export interface GuestOrder {
            options: { group: string; name: string }[] }[];
 }
 
+export interface BillLine { description: string; quantity: number; unitPrice: string; lineTotal: string }
+export interface BillCharge { name: string; kind: 'tax' | 'charge'; rate: string; amount: string; included: boolean }
+export interface BillBreakdown {
+  subtotal: string; serviceCharge: string; tax: string; total: string;
+  items: BillLine[]; charges: BillCharge[];
+}
+
 export interface GuestSession {
   sessionId: string;
   status: 'open' | 'bill_requested' | 'closed';
   tableLabel: string;
   orders: GuestOrder[];
   openRequests: { id: string; kind: string; status: string }[];
-  bill: { billNumber: string; status: string; subtotal: string; serviceCharge: string; tax: string; total: string; paid: string } | null;
+  /** Issued by the cashier: itemised, with every tax line. */
+  bill: (BillBreakdown & { billNumber: string; status: string; paid: string; remaining: string; taxRegistration: string | null }) | null;
+  /** Until the bill is issued: a live preview calculated by the server with the same rules. */
+  estimate?: (BillBreakdown & { pricesIncludeTax: boolean }) | null;
 }
 
 interface Stored { guestToken: string; sessionId: string; qrToken: string }

@@ -129,6 +129,15 @@ These shortcuts appear only when running with `npm run dev`. Production builds r
 
 Your new restaurant starts on a 30-day trial plan (1 branch, 15 tables, 10 staff). The platform admin can change plans.
 
+**Set up taxes once.** Go to **Settings → Taxes & charges** and add your lines, for example **GST 16%** and **Service charge 5%**. The quick buttons fill in common ones; you can also add custom lines. You can choose:
+- whether a tax also applies to the charges, such as GST on the service charge;
+- whether your **menu prices already include tax**;
+- your **tax number**, which is printed on every bill.
+
+The example bill on the right shows the result as you type. These settings apply to every bill in every branch. Bills that were already issued keep the taxes they were issued with.
+
+**Guests see their bill on the phone.** In **My orders**, guests see an itemised bill with every tax and charge, marked **Preview**. Once the cashier generates the bill, it shows the bill number and becomes final.
+
 ---
 
 ## 7. Platform admin (you, as the DineCore operator)
@@ -214,16 +223,26 @@ npx nx e2e customer-web-e2e -- --project=chromium
 
 ---
 
-## 10. Try it on your phone (optional)
+## 10. Test QR ordering on your phone
 
-Your phone and computer must be on the same Wi-Fi. Find your computer's local IP (on Windows, run `ipconfig` and look for something like `192.168.1.20`), then:
+Your phone and computer must be on the **same Wi-Fi**. Stop `npm run dev` (Ctrl+C) and run this instead:
 
-1. In `.env`, add `http://192.168.1.20:4200` and `http://192.168.1.20:4201` to `CORS_ORIGINS`, and set `PUBLIC_ORDER_URL=http://192.168.1.20:4200`.
-2. In `apps/customer-web/src/index.html`, change `<meta name="dc-api" content="http://localhost:3000">` to `http://192.168.1.20:3000`.
-3. Start the guest app so the phone can reach it: `npx nx serve customer-web --host 0.0.0.0`.
-4. Restart the API. QR codes now point to your computer's IP; print one or open it on the phone.
+```bash
+npm run dev:phone
+```
 
-Undo these changes when you're done. Note that "View on your table" (AR) needs HTTPS on most phones, so it may not appear over plain `http://`.
+It starts everything like `npm run dev`, finds your computer's Wi-Fi address (for example `192.168.1.14`), and prints it. While it runs:
+
+- **QR codes point to your computer.** On the computer, open the staff app at http://localhost:4201, sign in, go to **Tables & QR** and open a table's QR code. Scan it with the phone's camera: the guest menu opens on the phone, and orders appear live in the kitchen and waiter screens on the computer.
+- **No camera handy?** Open `http://<your-address>:4200/demo` on the phone.
+- **Nothing to undo.** `.env` isn't changed; the settings exist only while `npm run dev:phone` runs.
+
+If the phone can't load the page:
+1. The first time, Windows asks whether Node.js may use the network. Allow it on **Private networks**.
+2. In Windows Wi-Fi settings, your network must be set to **Private**, not Public.
+3. If the address it found is wrong (for example a VPN address), pass yours: `npm run dev:phone -- --ip 192.168.1.14`.
+
+QR codes you printed or downloaded while `npm run dev:phone` was running contain your computer's address and stop working when the address changes. "View on your table" (AR) needs HTTPS on most phones, so it may not appear over plain `http://`.
 
 ---
 

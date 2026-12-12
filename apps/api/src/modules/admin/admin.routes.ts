@@ -18,6 +18,8 @@ import {
   stationUpdateSchema,
   tableCreateSchema,
   tableUpdateSchema,
+  taxSettingsSchema,
+  type TaxSettingsInput,
   tenantUpdateSchema,
 } from '@dinecore/contracts';
 import { requirePermission, tenantContext } from '../../common/middleware/authenticate';
@@ -79,10 +81,26 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     const b = req.body;
     const v = await db.tenant(T(req), (q) =>
       call<number>(q, 'app.branch_settings_update', [
-        idParam(req), b.version, b.taxRate, b.serviceChargeRate, b.taxInclusive, b.requireOrderConfirmation, b.receiptFooter ?? null,
+        idParam(req), b.version, b.taxRate ?? null, b.serviceChargeRate ?? null, b.taxInclusive ?? null,
+        b.requireOrderConfirmation, b.receiptFooter ?? null,
       ]),
     );
     res.json({ version: v });
+  });
+
+  // ---------------------------------------------------------------- taxes & charges (restaurant-wide)
+  r.get('/tax-settings', async (req, res) => {
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.tax_settings_get')));
+  });
+  r.put('/tax-settings', requirePermission('tenant.manage'), validateBody(taxSettingsSchema), async (req, res) => {
+    const b = req.body as TaxSettingsInput;
+    res.json(
+      await db.tenant(T(req), (q) =>
+        call(q, 'app.tax_settings_save', [
+          b.version, b.pricesIncludeTax, b.registrationLabel ?? null, b.registrationNumber ?? null, JSON.stringify(b.rules),
+        ]),
+      ),
+    );
   });
 
   // ---------------------------------------------------------------- staff

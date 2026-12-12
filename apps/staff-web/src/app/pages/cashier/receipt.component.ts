@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, ElementRef, ViewEncapsulation, computed, inject, input } from '@angular/core';
 import { toMinor } from '@dinecore/domain';
 import { MoneyPipe } from '@dinecore/ui';
-import { dateTimeIn, type BillDoc } from '../orders/ops-shared';
+import { dateTimeIn, rateLabel, type BillDoc } from '../orders/ops-shared';
 
 /**
  * 80 mm thermal receipt. Hidden on screen; print() copies it into an isolated
@@ -39,6 +39,7 @@ const PRINT_CSS = `
       <p class="kv"><span>Table</span><span>{{ bill().tableLabel }}</span></p>
       <p class="kv"><span>Date</span><span>{{ when() }}</span></p>
       @if (bill().createdBy) { <p class="kv"><span>Cashier</span><span>{{ bill().createdBy }}</span></p> }
+      @if (bill().taxRegistration) { <p class="kv"><span>{{ bill().taxRegistration }}</span><span></span></p> }
       <hr />
       @for (i of bill().items; track $index) {
         <div class="line">
@@ -48,11 +49,8 @@ const PRINT_CSS = `
       }
       <hr />
       <p class="kv"><span>Subtotal</span><span>{{ m(bill().subtotal) | money: bill().currency : bill().locale }}</span></p>
-      @if (m(bill().serviceCharge) > 0) {
-        <p class="kv"><span>Service ({{ bill().serviceChargeRate }}%)</span><span>{{ m(bill().serviceCharge) | money: bill().currency : bill().locale }}</span></p>
-      }
-      @if (m(bill().tax) > 0) {
-        <p class="kv"><span>Tax ({{ bill().taxRate }}%{{ bill().taxInclusive ? ', incl.' : '' }})</span><span>{{ m(bill().tax) | money: bill().currency : bill().locale }}</span></p>
+      @for (c of bill().charges; track $index) {
+        <p class="kv"><span>{{ c.name }} ({{ rate(c.rate) }}%{{ c.included ? ', incl.' : '' }})</span><span>{{ m(c.amount) | money: bill().currency : bill().locale }}</span></p>
       }
       <p class="kv total"><span>TOTAL</span><span>{{ m(bill().total) | money: bill().currency : bill().locale }}</span></p>
       <hr />
@@ -114,6 +112,7 @@ export class ReceiptComponent {
     }, 50);
   }
   protected readonly m = toMinor;
+  protected readonly rate = rateLabel;
   protected readonly when = computed(() => dateTimeIn(this.bill().paidAt ?? this.bill().createdAt, this.bill().timezone, this.bill().locale));
   protected readonly completed = computed(() => this.bill().payments.filter((p) => p.status === 'completed'));
 }

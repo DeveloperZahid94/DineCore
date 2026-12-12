@@ -89,8 +89,9 @@
             <div class="perf" aria-hidden="true"></div>
             <dl class="totals">
               <div><dt>Subtotal</dt><dd>{{ minor(b.subtotal) | money: b.currency : b.locale }}</dd></div>
-              @if (minor(b.serviceCharge) > 0) { <div><dt>Service {{ b.serviceChargeRate }}%</dt><dd>{{ minor(b.serviceCharge) | money: b.currency : b.locale }}</dd></div> }
-              @if (minor(b.tax) > 0) { <div><dt>Tax {{ b.taxRate }}%@if (b.taxInclusive) { (incl.) }</dt><dd>{{ minor(b.tax) | money: b.currency : b.locale }}</dd></div> }
+              @for (c of b.charges; track $index) {
+                <div [class.incl]="c.included"><dt>{{ c.name }} {{ rate(c.rate) }}%@if (c.included) { (incl.) }</dt><dd>{{ minor(c.amount) | money: b.currency : b.locale }}</dd></div>
+              }
               <div class="grand"><dt>Total</dt><dd>{{ minor(b.total) | money: b.currency : b.locale }}</dd></div>
               <div><dt>Paid</dt><dd>{{ minor(b.paid) | money: b.currency : b.locale }}</dd></div>
               <div class="due"><dt>Balance</dt><dd>{{ minor(b.remaining) | money: b.currency : b.locale }}</dd></div>

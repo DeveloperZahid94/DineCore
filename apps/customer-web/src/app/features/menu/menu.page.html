@@ -32,11 +32,28 @@
   <div class="load-state" aria-busy="true"><span class="spinner" aria-hidden="true"></span><p>Setting your table…</p></div>
 } @else {
 <main id="main">
-  <!-- Hero: copy + real-time 3D dining scene -->
-  <section class="hero" aria-labelledby="hero-title">
-    <div class="hero-scene" aria-hidden="true"><dc-scene variant="dining" [accent]="menu().restaurant.brandColor || '#ff7a2f'" /></div>
+  <!-- Cinematic, scroll-driven signature dish (falls back to the 3D hero when no dish has a photo) -->
+  @if (signature(); as sig) {
+    <dc-signature-story
+      [item]="sig"
+      [restaurant]="menu().restaurant.name"
+      [tagline]="menu().restaurant.tagline"
+      [greeting]="greeting"
+      [currency]="currency()"
+      [locale]="locale()"
+      (choose)="openItem($event)"
+      (skip)="skipStory()"
+    />
+  }
+
+  <section class="hero" id="menu-start" [class.after-story]="!!signature()" aria-labelledby="hero-title">
+    @if (!signature()) {
+      <div class="hero-scene" aria-hidden="true"><dc-scene variant="dining" [accent]="menu().restaurant.brandColor || '#ff7a2f'" /></div>
+    }
     <div class="hero-copy">
-      <p class="eyebrow"><span class="eyebrow-dot"></span>{{ greeting }}@if (menu().restaurant.tagline) { · {{ menu().restaurant.tagline }} }</p>
+      @if (!signature()) {
+        <p class="eyebrow"><span class="eyebrow-dot"></span>{{ greeting }}@if (menu().restaurant.tagline) { · {{ menu().restaurant.tagline }} }</p>
+      }
       <h1 id="hero-title">What are you <em>craving</em> tonight?</h1>
       <p class="hero-sub">Fresh from our kitchen to {{ tableName() }} — order in seconds, track it live.</p>
 
@@ -58,7 +75,7 @@
   <!-- Chef's picks -->
   <section class="picks" aria-labelledby="picks-title">
     <div class="section-head">
-      <h2 id="picks-title">Chef's picks</h2>
+      <h2 id="picks-title"><span class="poster">Chef's</span> <span class="poster outline">picks</span></h2>
       <span class="hint">Swipe <dc-icon name="arrowRight" [size]="14" /></span>
     </div>
     <div class="carousel dc-no-scrollbar">
@@ -104,7 +121,7 @@
     [attr.aria-labelledby]="'h-' + s.id"
   >
     <h2 [id]="'h-' + s.id">
-      {{ s.name }} <span class="count">{{ s.items.length }}</span>
+      <span class="poster wipe">{{ s.name }}</span> <span class="count">{{ s.items.length }}</span>
     </h2>
     <div class="grid">
       @for (it of s.items; track it.id) {

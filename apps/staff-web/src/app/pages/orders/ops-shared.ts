@@ -25,6 +25,8 @@ export interface BillPayment {
   id: string; method: string; amount: string; tendered: string; changeDue: string; status: 'completed' | 'reversed';
   recordedAt: string; recordedBy: string; reversalReason: string | null;
 }
+/** One tax or charge line on a bill (snapshot taken when the bill was issued). */
+export interface BillCharge { name: string; kind: 'tax' | 'charge'; rate: string; amount: string; included: boolean }
 export interface BillDoc {
   id: string; billNumber: string; status: 'open' | 'paid' | 'void'; sessionId: string;
   subtotal: string; serviceCharge: string; tax: string; total: string; taxRate: string; serviceChargeRate: string;
@@ -32,7 +34,11 @@ export interface BillDoc {
   voidReason: string | null; version: number; tableLabel: string; branchName: string; branchAddress: string;
   branchPhone: string | null; receiptFooter: string | null; restaurantName: string; currency: string;
   locale: string; timezone: string; createdBy: string | null; items: BillItem[]; payments: BillPayment[];
+  charges: BillCharge[]; taxRegistration: string | null;
 }
+
+/** "16.000" -> "16", "7.500" -> "7.5" for display. */
+export const rateLabel = (rate: string) => (rate.includes('.') ? rate.replace(/\.?0+$/, '') : rate);
 
 // ---------------------------------------------------------------- presentation helpers
 export const ORDER_STATUS: Record<OrderStatus, { label: string; badge: string }> = {

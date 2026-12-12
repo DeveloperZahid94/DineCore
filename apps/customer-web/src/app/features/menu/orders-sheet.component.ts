@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
-import { DatePipe } from '@angular/common';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
 import { errorMessage } from '@dinecore/web-core';
@@ -16,7 +16,7 @@ const LABEL: Record<string, string> = {
 
 @Component({
   selector: 'dc-orders-sheet',
-  imports: [SheetComponent, MoneyPipe, DatePipe, IconComponent],
+  imports: [SheetComponent, MoneyPipe, DatePipe, IconComponent, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <dc-sheet [open]="open()" label="My orders" (closed)="closed.emit()">
@@ -40,6 +40,9 @@ const LABEL: Record<string, string> = {
         </div>
       }
       @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+
+      <!-- Once the bill is asked for (or issued) it is what the guest wants to see first. -->
+      @if (billFirst()) { <ng-container [ngTemplateOutlet]="billTpl" /> }
 
       @if (orders().length === 0) {
         <p class="none">No orders yet — browse the menu and add something you love.</p>
@@ -77,18 +80,36 @@ const LABEL: Record<string, string> = {
         }
       </ol>
 
-      @if (session()?.bill; as b) {
-        <section class="bill-box" aria-label="Your bill">
-          <h3>Bill {{ b.billNumber }}</h3>
-          <div><span>Subtotal</span><span>{{ minor(b.subtotal) | money: currency() : locale() }}</span></div>
-          @if (minor(b.serviceCharge) > 0) { <div><span>Service</span><span>{{ minor(b.serviceCharge) | money: currency() : locale() }}</span></div> }
-          @if (minor(b.tax) > 0) { <div><span>Tax</span><span>{{ minor(b.tax) | money: currency() : locale() }}</span></div> }
-          <div class="total"><span>Total</span><strong>{{ minor(b.total) | money: currency() : locale() }}</strong></div>
-          <p>{{ b.status === 'paid' ? 'Paid — thank you!' : 'Please pay at the counter or ask your waiter.' }}</p>
-        </section>
-      } @else if (subtotal() > 0) {
-        <p class="running">Running total: <strong>{{ subtotal() | money: currency() : locale() }}</strong> (before tax & service)</p>
-      }
+      @if (!billFirst()) { <ng-container [ngTemplateOutlet]="billTpl" /> }
+
+      <ng-template #billTpl>
+        @if (breakdown(); as v) {
+          <section class="bill-box" [class.preview]="!session()?.bill" aria-label="Your bill">
+            <div class="bill-head">
+              <h3>{{ session()?.bill ? 'Bill ' + session()!.bill!.billNumber : 'Your bill' }}</h3>
+              <span class="tag">{{ session()?.bill ? (session()!.bill!.status === 'paid' ? 'Paid' : 'Final') : 'Preview' }}</span>
+            </div>
+            <ul class="lines">
+              @for (l of v.items; track $index) {
+                <li><span>{{ l.quantity }}× {{ l.description }}</span><span>{{ minor(l.lineTotal) | money: currency() : locale() }}</span></li>
+              }
+            </ul>
+            <div class="sum"><span>Subtotal</span><span>{{ minor(v.subtotal) | money: currency() : locale() }}</span></div>
+            @for (c of v.charges; track $index) {
+              <div class="sum" [class.incl]="c.included"><span>{{ c.name }} {{ rate(c.rate) }}%{{ c.included ? ' (incl.)' : '' }}</span><span>{{ minor(c.amount) | money: currency() : locale() }}</span></div>
+            }
+            <div class="sum total"><span>Total</span><strong>{{ minor(v.total) | money: currency() : locale() }}</strong></div>
+            @if (session()?.bill; as b) {
+              @if (minor(b.paid) > 0 && b.status !== 'paid') {
+                <div class="sum"><span>Paid</span><span>{{ minor(b.paid) | money: currency() : locale() }}</span></div>
+                <div class="sum due"><span>Left to pay</span><strong>{{ minor(b.remaining) | money: currency() : locale() }}</strong></div>
+              }
+              @if (b.taxRegistration) { <p class="reg">{{ b.taxRegistration }}</p> }
+            }
+            <p>{{ billNote() }}</p>
+          </section>
+        }
+      </ng-template>
     </dc-sheet>
   `,
   styleUrl: './orders-sheet.component.scss',
@@ -108,9 +129,20 @@ export class OrdersSheetComponent {
   protected readonly session = this.guest.session;
   protected readonly ended = this.guest.sessionEnded;
   protected readonly orders = computed<GuestOrder[]>(() => this.session()?.orders ?? []);
-  protected readonly subtotal = computed(() =>
-    this.orders().filter((o) => o.status !== 'cancelled').reduce((s, o) => s + toMinor(o.subtotal), 0),
-  );
+
+  /** The issued bill, or the server's live preview until then. */
+  protected readonly breakdown = computed(() => this.session()?.bill ?? this.session()?.estimate ?? null);
+  protected readonly billFirst = computed(() => !!this.session()?.bill || this.has('bill'));
+  protected readonly billNote = computed(() => {
+    const b = this.session()?.bill;
+    if (b?.status === 'paid') return 'Paid — thank you!';
+    if (b) return 'Please pay at the counter or ask your waiter.';
+    if (this.has('bill')) return 'Your waiter is bringing the final bill. This preview already includes all taxes and charges.';
+    return 'Estimated with all taxes and charges. Tap “Request bill” when you are ready.';
+  });
+  protected rate(r: string) {
+    return r.includes('.') ? r.replace(/\.?0+$/, '') : r;
+  }
 
   protected has(kind: string) {
     return this.session()?.openRequests.some((r) => r.kind === kind) ?? false;

@@ -1,14 +1,14 @@
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { DecimalPipe } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage, fieldErrors, mediaUrl } from '@dinecore/web-core';
 import { IconComponent, RevealDirective, SheetComponent } from '@dinecore/ui';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { TenantInfoService, type TenantInfo } from '../dashboard/shared/tenant-info.service';
+import { TaxSettingsComponent } from './tax-settings.component';
 
-type Tab = 'restaurant' | 'branch' | 'billing' | 'branches';
+type Tab = 'restaurant' | 'taxes' | 'branch' | 'billing' | 'branches';
 
 interface BranchFull {
   id: string; name: string; phone: string | null; addressLine: string | null; city: string | null; country: string | null;
@@ -21,7 +21,7 @@ const LOCALES = ['en', 'en-PK', 'en-US', 'en-GB', 'en-AE', 'en-IN', 'ur-PK', 'ar
 
 @Component({
   selector: 'dc-settings-page',
-  imports: [FormsModule, DecimalPipe, SheetComponent, ConfirmComponent, IconComponent, RevealDirective],
+  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, TaxSettingsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './settings.page.html',
   styleUrl: './settings.page.scss',
@@ -51,8 +51,7 @@ export class SettingsPage {
 
   protected readonly branch = signal<BranchFull | null>(null);
   protected b = { name: '', timezone: 'UTC', phone: '', addressLine: '', city: '', country: '', isActive: true };
-  protected bill = { taxRate: 0, serviceChargeRate: 0, taxInclusive: false, requireOrderConfirmation: false, receiptFooter: '' };
-  protected readonly billingKnown = signal(true);
+  protected bill = { requireOrderConfirmation: false, receiptFooter: '' };
 
   protected readonly allBranches = signal<BranchFull[] | null>(null);
   protected readonly creating = signal(false);
@@ -129,11 +128,7 @@ export class SettingsPage {
       const br = await firstValueFrom(this.http.get<BranchFull>(`${this.api}/api/v1/branches/${id}`));
       this.branch.set(br);
       this.b = { name: br.name, timezone: br.timezone, phone: br.phone ?? '', addressLine: br.addressLine ?? '', city: br.city ?? '', country: br.country ?? '', isActive: br.isActive };
-      this.billingKnown.set(br.taxRate !== undefined && br.serviceChargeRate !== undefined);
-      this.bill = {
-        taxRate: Number(br.taxRate ?? 0), serviceChargeRate: Number(br.serviceChargeRate ?? 0), taxInclusive: br.taxInclusive,
-        requireOrderConfirmation: !!br.requireOrderConfirmation, receiptFooter: br.receiptFooter ?? '',
-      };
+      this.bill = { requireOrderConfirmation: !!br.requireOrderConfirmation, receiptFooter: br.receiptFooter ?? '' };
     } catch (err) {
       this.toast.error(errorMessage(err));
     }
@@ -165,28 +160,16 @@ export class SettingsPage {
     this.saving.set(true);
     try {
       await firstValueFrom(this.http.put(`${this.api}/api/v1/branches/${br.id}/settings`, {
-        version: br.version, taxRate: Number(this.bill.taxRate), serviceChargeRate: Number(this.bill.serviceChargeRate),
-        taxInclusive: this.bill.taxInclusive, requireOrderConfirmation: this.bill.requireOrderConfirmation,
+        version: br.version, requireOrderConfirmation: this.bill.requireOrderConfirmation,
         receiptFooter: this.bill.receiptFooter.trim() || null,
       }));
-      this.toast.success('Billing & service settings saved');
+      this.toast.success('Service settings saved');
       await this.loadBranch();
     } catch (err) {
       await this.handle(err, () => this.loadBranch());
     } finally {
       this.saving.set(false);
     }
-  }
-
-  /** Example bill for a 1,000 subtotal, so owners can see what the settings mean. */
-  protected example() {
-    const sub = 1000;
-    const svc = Math.round(sub * Number(this.bill.serviceChargeRate)) / 100;
-    const base = sub + svc;
-    const rate = Number(this.bill.taxRate) / 100;
-    const tax = this.bill.taxInclusive ? Math.round((base - base / (1 + rate)) * 100) / 100 : Math.round(base * rate * 100) / 100;
-    const total = this.bill.taxInclusive ? base : base + tax;
-    return { sub, svc, tax, total };
   }
 
   // ---------------------------------------------------------------- branches list

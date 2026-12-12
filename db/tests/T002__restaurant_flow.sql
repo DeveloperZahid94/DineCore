@@ -28,7 +28,10 @@ BEGIN
     PERFORM set_config('app.tenant_id', a.tenant_id::text, true);
     PERFORM set_config('app.user_id', a.user_id::text, true);
 
-    PERFORM app.branch_settings_update(a.branch_id, 1, 16, 5, false, false, 'Thank you!');
+    PERFORM app.branch_settings_update(a.branch_id, 1, NULL, NULL, NULL, false, 'Thank you!');
+    -- Restaurant-wide taxes: 5% service charge, 16% GST on food AND on the service charge.
+    PERFORM app.tax_settings_save((app.tax_settings_get()->>'version')::int, false, 'GST No.', '1234567-8',
+        '[{"name":"Service charge","kind":"charge","rate":"5"},{"name":"GST","kind":"tax","rate":"16","appliesToCharges":true}]');
 
     v_station := app.station_create('Grill', '#ff5500', 1);
     v_cat := app.category_create('Mains', '🍛', 1);
@@ -185,6 +188,12 @@ BEGIN
        OR bill->>'total' <> '4628.40' THEN
         RAISE EXCEPTION 'FAIL 18: bill maths %', bill;
     END IF;
+    -- Every tax / charge is itemised on the bill, with the restaurant's tax number.
+    IF jsonb_array_length(bill->'charges') <> 2 OR bill->'charges'->0->>'amount' <> '190.00'
+       OR bill->'charges'->1->>'name' <> 'GST' OR bill->'charges'->1->>'amount' <> '638.40'
+       OR bill->>'taxRegistration' <> 'GST No. 1234567-8' THEN
+        RAISE EXCEPTION 'FAIL 18b: itemised taxes %', bill->'charges';
+    END IF;
 
     -- Unpaid session cannot close
     BEGIN
@@ -224,7 +233,7 @@ BEGIN
     IF (app.dashboard(a.branch_id)->>'ordersToday')::int <> 1 THEN RAISE EXCEPTION 'FAIL 27: dashboard'; END IF;
 
     -- ===================================================================== confirmation (anti-prank)
-    PERFORM app.branch_settings_update(a.branch_id, 2, 16, 5, false, true, NULL);
+    PERFORM app.branch_settings_update(a.branch_id, 2, NULL, NULL, NULL, true, NULL);
     PERFORM set_config('app.user_id', '', true);
     PERFORM set_config('app.tenant_id', '', true);
     r := sys.guest_join(v_qr, sha256('guest-3'));
@@ -266,9 +275,20 @@ BEGIN
     IF jsonb_array_length(app.menu_admin_get()->'items') <> 0 THEN RAISE EXCEPTION 'FAIL 35: cross-tenant menu'; END IF;
     BEGIN PERFORM app.payment_record((bill->>'id')::uuid, '1', '1', gen_random_uuid()); RAISE EXCEPTION 'FAIL 36: cross-tenant payment';
     EXCEPTION WHEN SQLSTATE 'DC404' THEN NULL; END;
+    -- Tax settings are per restaurant: B sees none of A's, and B's changes never reach A.
+    r := app.tax_settings_get();
+    IF jsonb_array_length(r->'rules') <> 0 THEN RAISE EXCEPTION 'FAIL 36b: cross-tenant tax rules %', r->'rules'; END IF;
+    -- Prices that include tax: 16% extracted from 1000 = 137.93, total stays 1000.
+    r := app.tax_settings_save((r->>'version')::int, true, NULL, NULL, '[{"name":"VAT","kind":"tax","rate":"16"}]');
+    IF r->'example'->>'tax' <> '137.93' OR r->'example'->>'total' <> '1000.00' OR (r->'example'->'charges'->0->>'included')::boolean IS NOT TRUE THEN
+        RAISE EXCEPTION 'FAIL 36c: inclusive tax maths %', r->'example';
+    END IF;
 
     PERFORM set_config('app.tenant_id', a.tenant_id::text, true);
     PERFORM set_config('app.user_id', a.user_id::text, true);
+    IF (SELECT count(*) FROM jsonb_array_elements(app.tax_settings_get()->'rules') x WHERE x->>'name' = 'VAT') <> 0 THEN
+        RAISE EXCEPTION 'FAIL 36d: tenant B changed tenant A taxes';
+    END IF;
 
 
     RAISE NOTICE 'ALL CHECKS PASSED';

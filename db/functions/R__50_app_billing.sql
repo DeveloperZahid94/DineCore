@@ -3,9 +3,8 @@
 -- (idempotent), reversals, voids, session close, cashier queue.
 --
 --   subtotal  = sum of non-cancelled order lines
---   service   = round(subtotal * service_rate)
---   tax       = inclusive ? round(base - base / (1 + rate)) : round(base * rate),  base = subtotal + service
---   total     = inclusive ? base : base + tax
+--   charges & taxes come from the restaurant's tax rules (app._compute_charges
+--   in R__51) and are snapshotted into core.bill_charges on every bill.
 -- Repeatable. Runs as dinecore_exec.
 -- =============================================================================
 \set ON_ERROR_STOP on
@@ -35,6 +34,19 @@ AS $$
         'tableLabel', t.label, 'branchName', br.name, 'branchAddress', concat_ws(', ', br.address_line, br.city),
         'branchPhone', br.phone, 'receiptFooter', br.receipt_footer,
         'restaurantName', tn.name, 'currency', tn.currency, 'locale', tn.locale, 'timezone', br.timezone,
+        'taxRegistration', CASE WHEN tn.tax_registration_number IS NULL THEN NULL
+                                ELSE concat_ws(' ', coalesce(tn.tax_registration_label, 'Tax No.'), tn.tax_registration_number) END,
+        -- Itemised charges & taxes. Bills from before V008 have no rows: rebuild them from the totals.
+        'charges', coalesce(
+            (SELECT jsonb_agg(jsonb_build_object('name', c.name, 'kind', c.kind, 'rate', c.rate::text,
+                                                 'amount', c.amount::text, 'included', c.included) ORDER BY c.sort_order)
+               FROM core.bill_charges c WHERE c.bill_id = b.id),
+            (SELECT coalesce(jsonb_agg(x ORDER BY x->>'kind'), '[]') FROM (
+                SELECT jsonb_build_object('name', 'Service charge', 'kind', 'charge', 'rate', b.service_charge_rate::text,
+                                          'amount', b.service_charge::text, 'included', false) AS x WHERE b.service_charge > 0
+                UNION ALL
+                SELECT jsonb_build_object('name', 'Tax', 'kind', 'tax', 'rate', b.tax_rate::text,
+                                          'amount', b.tax::text, 'included', b.tax_inclusive) WHERE b.tax > 0) y)),
         'createdBy', (SELECT full_name FROM core.users WHERE id = b.created_by),
         'items', coalesce((SELECT jsonb_agg(jsonb_build_object('description', bi.description, 'quantity', bi.quantity,
                                                                'unitPrice', bi.unit_price::text, 'lineTotal', bi.line_total::text)
@@ -74,7 +86,7 @@ DECLARE
     v_live     core.bills%ROWTYPE;
     v_subtotal numeric(12,2);
     v_service  numeric(12,2);
-    v_base     numeric(12,2);
+    v_calc     jsonb;
     v_tax      numeric(12,2);
     v_total    numeric(12,2);
     v_year     int;
@@ -106,15 +118,10 @@ BEGIN
     END IF;
 
     SELECT * INTO v_b FROM core.branches WHERE id = v_s.branch_id;
-    v_service := round(v_subtotal * v_b.service_charge_rate / 100, 2);
-    v_base    := v_subtotal + v_service;
-    IF v_b.tax_inclusive THEN
-        v_tax   := round(v_base - v_base / (1 + v_b.tax_rate / 100), 2);
-        v_total := v_base;
-    ELSE
-        v_tax   := round(v_base * v_b.tax_rate / 100, 2);
-        v_total := v_base + v_tax;
-    END IF;
+    v_calc    := app._compute_charges(v_s.tenant_id, v_subtotal);
+    v_service := (v_calc->>'serviceCharge')::numeric;
+    v_tax     := (v_calc->>'tax')::numeric;
+    v_total   := (v_calc->>'total')::numeric;
 
     v_year := extract(year FROM now() AT TIME ZONE v_b.timezone)::int;
     INSERT INTO core.bill_counters (branch_id, year, last_number) VALUES (v_b.id, v_year, 1)
@@ -124,9 +131,15 @@ BEGIN
     INSERT INTO core.bills (tenant_id, branch_id, session_id, bill_number, subtotal, service_charge, tax, total,
                             tax_rate, service_charge_rate, tax_inclusive, created_by)
     VALUES (v_s.tenant_id, v_s.branch_id, v_s.id, format('B%s-%s', v_year, lpad(v_n::text, 5, '0')),
-            v_subtotal, v_service, v_tax, v_total, v_b.tax_rate, v_b.service_charge_rate, v_b.tax_inclusive,
-            core.ctx_user_id())
+            v_subtotal, v_service, v_tax, v_total,
+            least((v_calc->>'taxRate')::numeric, 999.99), least((v_calc->>'chargeRate')::numeric, 999.99),
+            (v_calc->>'pricesIncludeTax')::boolean, core.ctx_user_id())
     RETURNING id INTO v_bill;
+
+    INSERT INTO core.bill_charges (tenant_id, bill_id, name, kind, rate, amount, included, sort_order)
+    SELECT v_s.tenant_id, v_bill, c->>'name', c->>'kind', (c->>'rate')::numeric, (c->>'amount')::numeric,
+           (c->>'included')::boolean, (c->>'sortOrder')::int
+      FROM jsonb_array_elements(v_calc->'charges') c;
 
     -- Consolidated lines: same dish + options + price collapse into one line.
     INSERT INTO core.bill_items (tenant_id, bill_id, description, quantity, unit_price, line_total)

@@ -41,12 +41,45 @@ export const tenantUpdateSchema = z.object({
 
 export const branchSettingsSchema = z.object({
   version,
-  taxRate: percent,
-  serviceChargeRate: percent,
-  taxInclusive: z.boolean(),
+  /** Legacy: taxes are restaurant-wide now (taxSettingsSchema). Omit to keep the stored values. */
+  taxRate: percent.nullish(),
+  serviceChargeRate: percent.nullish(),
+  taxInclusive: z.boolean().nullish(),
   requireOrderConfirmation: z.boolean(),
   receiptFooter: z.string().trim().max(300).nullish(),
 });
+
+// ---------------------------------------------------------------- taxes & charges
+/** One line on every bill: a tax (GST, VAT, PST…) or a charge (service, packaging…). */
+export const taxRuleSchema = z.object({
+  name: z.string().trim().min(1, 'Give it a name').max(40),
+  kind: z.enum(['tax', 'charge']),
+  rate: z
+    .string()
+    .trim()
+    .regex(/^\d{1,3}(\.\d{1,3})?$/, 'Enter a rate like 16 or 7.5')
+    .refine((v) => Number(v) <= 100, 'At most 100%'),
+  /** Taxes only: also charge this tax on the charges (e.g. GST on the service charge). */
+  appliesToCharges: z.boolean().default(false),
+  isActive: z.boolean().default(true),
+});
+export type TaxRule = z.infer<typeof taxRuleSchema>;
+
+/** Restaurant-wide: applied to every bill in every branch. */
+export const taxSettingsSchema = z
+  .object({
+    version,
+    /** Menu prices already include the taxes (taxes are shown as "incl." instead of added). */
+    pricesIncludeTax: z.boolean(),
+    registrationLabel: z.string().trim().max(30).nullish(),
+    registrationNumber: z.string().trim().max(50).nullish(),
+    rules: z.array(taxRuleSchema).max(12, 'Add at most 12 lines'),
+  })
+  .refine((v) => new Set(v.rules.map((r) => r.name.toLowerCase())).size === v.rules.length, {
+    message: 'Each tax or charge needs a different name',
+    path: ['rules'],
+  });
+export type TaxSettingsInput = z.infer<typeof taxSettingsSchema>;
 
 // ---------------------------------------------------------------- venue
 export const areaSchema = z.object({ name: name(60), sortOrder: z.number().int().default(0) });

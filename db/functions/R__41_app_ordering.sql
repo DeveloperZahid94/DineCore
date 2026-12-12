@@ -422,10 +422,20 @@ BEGIN
         'openRequests', coalesce((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'kind', r.kind, 'status', r.status,
                                                                       'createdAt', r.created_at))
                                   FROM core.service_requests r WHERE r.session_id = v_s.id AND r.status <> 'resolved'), '[]'),
-        'bill', CASE WHEN v_bill.id IS NULL THEN NULL ELSE jsonb_build_object(
-            'billNumber', v_bill.bill_number, 'status', v_bill.status, 'subtotal', v_bill.subtotal::text,
-            'serviceCharge', v_bill.service_charge::text, 'tax', v_bill.tax::text, 'total', v_bill.total::text,
-            'paid', (SELECT coalesce(sum(amount), 0)::text FROM core.payments WHERE bill_id = v_bill.id AND status = 'completed'))
+        -- The issued bill (itemised, with every tax line) ...
+        'bill', CASE WHEN v_bill.id IS NULL THEN NULL ELSE
+            (SELECT jsonb_build_object(
+                 'billNumber', d->>'billNumber', 'status', d->>'status', 'subtotal', d->>'subtotal',
+                 'serviceCharge', d->>'serviceCharge', 'tax', d->>'tax', 'total', d->>'total',
+                 'paid', d->>'paid', 'remaining', d->>'remaining', 'items', d->'items', 'charges', d->'charges',
+                 'taxRegistration', d->>'taxRegistration', 'createdAt', d->>'createdAt')
+               FROM app._bill_doc(v_bill.id) d)
+        END,
+        -- ... or, until the cashier issues it, a live preview with the same maths.
+        'estimate', CASE WHEN v_bill.id IS NOT NULL THEN NULL ELSE
+            (SELECT app._compute_charges(v_s.tenant_id, app._session_subtotal(v_s.id))
+                    || jsonb_build_object('items', app._session_lines(v_s.id))
+              WHERE app._session_subtotal(v_s.id) > 0)
         END);
 END $$;
 

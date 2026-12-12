@@ -52,6 +52,8 @@
   // Typography
   --dc-font-display: 'Fraunces Variable', ui-serif, Georgia, serif;
   --dc-font-sans: 'Manrope Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /** Condensed poster type for cinematic headlines (loaded by the guest app only). */
+  --dc-font-impact: 'Anton', 'Arial Narrow', 'Roboto Condensed', Impact, sans-serif;
   --dc-text-xs: 0.75rem;
   --dc-text-sm: 0.875rem;
   --dc-text-md: 1rem;

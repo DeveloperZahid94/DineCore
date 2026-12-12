@@ -23,6 +23,7 @@ import { CartStore } from '../../state/cart.store';
 import { CartSheetComponent } from './cart-sheet.component';
 import { ConciergeSheetComponent } from './concierge-sheet.component';
 import { ItemCardComponent } from './item-card.component';
+import { SignatureStoryComponent } from './signature-story.component';
 import { ItemSheetComponent } from './item-sheet.component';
 
 const PROMPTS = [
@@ -37,6 +38,7 @@ const PROMPTS = [
   selector: 'dc-menu-page',
   imports: [
     ItemCardComponent,
+    SignatureStoryComponent,
     ItemSheetComponent,
     ConciergeSheetComponent,
     CartSheetComponent,
@@ -73,6 +75,11 @@ export class MenuPage {
       .categories.map((c) => ({ ...c, items: this.menu().items.filter((i) => i.categoryId === c.id) }))
       .filter((s) => s.items.length > 0),
   );
+  /** The dish that opens the menu: first chef's pick with a photo, else any available dish with one. */
+  protected readonly signature = computed(() => {
+    const withPhoto = (i: PublicMenuItem) => i.available && !!i.imageUrl;
+    return this.picks().find(withPhoto) ?? this.menu().items.find(withPhoto) ?? null;
+  });
   protected readonly activeOrderCount = computed(() => this.store.activeOrders().length);
   /** "Table 7" whether the restaurant labels tables "7" or "Table 7". */
   protected readonly tableName = computed(() => {
@@ -167,6 +174,10 @@ export class MenuPage {
 
   protected scrollTo(categoryId: string) {
     this.doc.getElementById(`cat-${categoryId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  protected skipStory() {
+    this.doc.getElementById('menu-start')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   protected openItem(item: PublicMenuItem) {

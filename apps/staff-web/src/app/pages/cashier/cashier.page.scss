@@ -69,6 +69,7 @@
   div { display: flex; justify-content: space-between; gap: 12px; }
   dt { color: var(--dc-text-muted); }
   dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .incl dd { font-weight: 500; color: var(--dc-text-muted); }
   .grand { padding-top: 8px; border-top: 1px solid var(--dc-border); font-size: var(--dc-text-lg); dt { color: var(--dc-text); font-weight: 800; } dd { font-weight: 900; } }
   .due dd { color: var(--dc-brand-2); }
 }
