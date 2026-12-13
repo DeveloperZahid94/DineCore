@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import {
   dayQuerySchema,
+  kitchenVoiceSchema,
+  guestVoiceSchema,
   orderMoveSchema,
   reservationSchema,
   reservationSeatSchema,
@@ -124,6 +126,18 @@ export function operationsRoutes(db: Database) {
   r.get('/branches/:id/kitchen', async (req, res) => {
     const station = optionalUuid.parse(req.query['stationId'] || undefined) ?? null;
     res.json({ items: await db.tenant(T(req), (q) => call(q, 'app.kitchen_board', [idParam(req), station])), serverTime: new Date() });
+  });
+  // Voice announcements for new orders (spoken by the kitchen screen's browser).
+  r.get('/branches/:id/kitchen-voice', async (req, res) => {
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.kitchen_voice_get', [idParam(req)])));
+  });
+  r.put('/branches/:id/kitchen-voice', requirePermission('branch.manage'), validateBody(kitchenVoiceSchema), async (req, res) => {
+    const b = req.body;
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.kitchen_voice_save', [idParam(req), b.version, b.enabled, b.template, b.lang, b.rate])));
+  });
+  r.put('/branches/:id/guest-voice', requirePermission('branch.manage'), validateBody(guestVoiceSchema), async (req, res) => {
+    const b = req.body;
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.guest_voice_save', [idParam(req), b.version, b.enabled, b.placed, b.ready, b.lang])));
   });
   r.post('/tickets/:id/status', validateBody(ticketStatusSchema), async (req, res) => {
     res.json({ status: await db.tenant(T(req), (q) => call<string>(q, 'app.ticket_set_status', [idParam(req), req.body.status])) });

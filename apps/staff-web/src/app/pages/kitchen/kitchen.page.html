@@ -22,9 +22,10 @@
       <span class="dot" aria-hidden="true"></span>
       {{ connected() ? 'Live' : 'Reconnecting' }} · {{ syncedLabel() }}
     </span>
-    <button type="button" class="tool" [class.on]="soundOn()" (click)="toggleSound()" [attr.aria-pressed]="soundOn()"
-            [attr.aria-label]="soundOn() ? 'Mute new-order chime' : 'Turn on new-order chime'" [attr.title]="soundOn() ? 'Chime on' : 'Chime off'">
+    <button type="button" class="tool sound" [class.on]="soundOn()" (click)="toggleSound()" [attr.aria-pressed]="soundOn()"
+            [attr.title]="soundOn() ? 'A chime plays for every new order. Tap to mute.' : 'Tap to hear a chime for every new order'">
       <dc-icon [name]="soundOn() ? 'bell' : 'bellOff'" />
+      <span class="tool-label">{{ soundOn() ? (voice().enabled && canSpeak ? 'Sound + voice on' : 'Sound on') : 'Sound off' }}</span>
     </button>
     <button type="button" class="tool" (click)="load()" aria-label="Refresh now" title="Refresh"><dc-icon name="refresh" /></button>
     <button type="button" class="tool" (click)="toggleFullscreen()" [attr.aria-label]="fullscreen() ? 'Exit full screen' : 'Full screen'"
@@ -65,19 +66,25 @@
           @for (t of board()[c.status]; track t.id) {
             <article class="ticket" [attr.data-urgency]="urgency(t)" [class.flash]="flash().has(t.id)"
                      [class.busy]="busy().has(t.id)" [style.--station]="stationColor(t)">
-              <span class="strip" aria-hidden="true"></span>
               <header class="t-head">
-                <div class="t-id">
+                <span class="t-table" [attr.aria-label]="'Table ' + t.tableLabel">{{ t.tableLabel }}</span>
+                <span class="t-meta">
                   <span class="num">#{{ t.orderNumber }}</span>
-                  @if (t.serveTogether) { <span class="together" title="Guest wants every dish at once: follow the Start countdowns"><dc-icon name="layers" [size]="13" />Together</span> }
-                  <span class="table"><dc-icon name="chair" [size]="15" />Table {{ t.tableLabel }}</span>
-                </div>
-                <span class="timer" [attr.aria-label]="'Waiting ' + elapsed(t)">
-                  <dc-icon name="timer" [size]="16" />{{ elapsed(t) }}
+                  <span class="sub">
+                    @if (t.stationName && !stationId()) { <span class="station"><span class="sw" aria-hidden="true"></span>{{ t.stationName }}</span> }
+                    <span class="placed">{{ placedAt(t) }}</span>
+                  </span>
+                </span>
+                <span class="ring" [style.--p]="ring(t)" role="timer" [attr.aria-label]="(t.status === 'ready' ? 'At the pass for ' : 'Waiting ') + elapsed(t)">
+                  <span class="ring-t">{{ elapsed(t) }}</span>
                 </span>
               </header>
-              @if (t.stationName && !stationId()) { <p class="station"><span class="sw" aria-hidden="true"></span>{{ t.stationName }}</p> }
-              @if (t.orderNote) { <p class="order-note"><dc-icon name="info" [size]="15" />{{ t.orderNote }}</p> }
+              @if (t.serveTogether || t.orderNote) {
+                <div class="flags">
+                  @if (t.serveTogether) { <span class="together" title="Guest wants every dish at once: follow the Start countdowns"><dc-icon name="layers" [size]="13" />Together</span> }
+                  @if (t.orderNote) { <span class="order-note"><dc-icon name="info" [size]="13" />{{ t.orderNote }}</span> }
+                </div>
+              }
 
               <ul class="items">
                 @for (i of t.items; track i.id) {
@@ -85,17 +92,16 @@
                     <button type="button" class="item" [class.done]="i.status === 'ready'" [attr.data-s]="i.status" [disabled]="!canOperate || busy().has(i.id)"
                             [attr.aria-pressed]="i.status === 'ready'" (click)="toggleItem(t, i)"
                             [attr.aria-label]="itemAction(i) + ': ' + i.quantity + ' × ' + i.name + ' (' + itemCue(i).text + ')'">
-                      <span class="qty">{{ i.quantity }}×</span>
+                      <span class="qty">{{ i.quantity }}</span>
                       <span class="what">
                         <span class="name">{{ i.name }}@if (i.variantName) { <em> · {{ i.variantName }}</em> }</span>
                         @if (i.options.length) { <span class="opts">{{ i.options.join(', ') }}</span> }
-                        @if (i.note) { <span class="note"><dc-icon name="alert" [size]="14" />{{ i.note }}</span> }
-                        <span class="cue" [attr.data-tone]="itemCue(i).tone" aria-hidden="true">
-                          @if (i.status === 'ready') { <dc-icon name="check" [size]="14" [stroke]="3" /> }
-                          @else if (i.status === 'preparing') { <dc-icon name="flame" [size]="13" /> }
-                          @else { <dc-icon name="timer" [size]="13" /> }
-                          {{ itemCue(i).text }}
-                        </span>
+                        @if (i.note) { <span class="note"><dc-icon name="alert" [size]="12" />{{ i.note }}</span> }
+                      </span>
+                      <span class="cue" [attr.data-tone]="itemCue(i).tone" aria-hidden="true">{{ itemCue(i).text }}</span>
+                      <span class="tick" aria-hidden="true">
+                        @if (i.status === 'ready') { <dc-icon name="check" [size]="16" [stroke]="3" /> }
+                        @else if (i.status === 'preparing') { <dc-icon name="flame" [size]="14" /> }
                       </span>
                     </button>
                   </li>
@@ -106,22 +112,22 @@
                 <footer class="t-actions">
                   @switch (t.status) {
                     @case ('new') {
-                      <button type="button" class="act" (click)="setStatus(t, 'accepted')"><dc-icon name="check" [size]="18" />Accept</button>
-                      <button type="button" class="act primary" (click)="setStatus(t, 'preparing')"><dc-icon name="flame" [size]="18" />Start</button>
+                      <button type="button" class="act" (click)="setStatus(t, 'accepted')"><dc-icon name="check" [size]="16" />Accept</button>
+                      <button type="button" class="act primary" (click)="setStatus(t, 'preparing')"><dc-icon name="flame" [size]="16" />Start</button>
                     }
                     @case ('accepted') {
-                      <button type="button" class="act primary" (click)="setStatus(t, 'preparing')"><dc-icon name="flame" [size]="18" />Start</button>
+                      <button type="button" class="act primary" (click)="setStatus(t, 'preparing')"><dc-icon name="flame" [size]="16" />Start</button>
                     }
                     @case ('preparing') {
-                      <span class="progress">
+                      <span class="progress" [attr.aria-label]="readyCount(t) + ' of ' + (t.items?.length ?? 0) + ' ready'">
                         <span class="bar-track"><span [style.width.%]="(readyCount(t) / (t.items?.length || 1)) * 100"></span></span>
-                        {{ readyCount(t) }}/{{ t.items?.length }} ready
+                        {{ readyCount(t) }}/{{ t.items?.length }}
                       </span>
-                      <button type="button" class="act bump" (click)="setStatus(t, 'ready')"><dc-icon name="checkAll" [size]="18" />Ready</button>
+                      <button type="button" class="act bump" (click)="setStatus(t, 'ready')"><dc-icon name="checkAll" [size]="16" />Ready</button>
                     }
                     @case ('ready') {
-                      <span class="progress waiting"><dc-icon name="serve" [size]="16" />Waiting for pickup</span>
-                      <button type="button" class="act" (click)="setStatus(t, 'preparing')"><dc-icon name="undo" [size]="16" />Recall</button>
+                      <span class="progress waiting"><dc-icon name="serve" [size]="15" />Awaiting pickup</span>
+                      <button type="button" class="act" (click)="setStatus(t, 'preparing')"><dc-icon name="undo" [size]="15" />Recall</button>
                     }
                   }
                 </footer>

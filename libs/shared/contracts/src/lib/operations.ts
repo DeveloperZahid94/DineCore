@@ -272,6 +272,29 @@ export const guestWhatsappSchema = z.object({
 });
 export const whatsappStopSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/) });
 
+// ---------------------------------------------------------------- kitchen voice
+export const VOICE_PLACEHOLDERS = ['order', 'table', 'items', 'count', 'station'] as const;
+export const kitchenVoiceSchema = z.object({
+  version: z.number().int().min(0),
+  enabled: z.boolean(),
+  /** Spoken for each new order, e.g. "New order {order} for table {table}. {items}." */
+  template: z.string().trim().min(1).max(200)
+    .refine((t) => !/[{}<>]/.test(t.replace(/\{(order|table|items|count|station)\}/g, '')), 'Only {order} {table} {items} {count} {station} can be used'),
+  lang: z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/),
+  rate: z.number().min(0.5).max(1.5),
+});
+export type KitchenVoice = z.infer<typeof kitchenVoiceSchema>;
+const guestLine = z.string().trim().min(1).max(200)
+  .refine((t) => !/[{}<>]/.test(t.replace(/\{(order|table|minutes|restaurant)\}/g, '')), 'Only {order} {table} {minutes} {restaurant} can be used');
+/** What the guest's phone says: when the order is placed, and when it is on its way. */
+export const guestVoiceSchema = z.object({
+  version: z.number().int().min(0),
+  enabled: z.boolean(),
+  placed: guestLine,
+  ready: guestLine,
+  lang: z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/),
+});
+
 // ---------------------------------------------------------------- billing
 export const paymentSchema = z.object({ amount: money, tendered: money });
 

@@ -15,6 +15,7 @@
     @if (canBranch()) {
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'branch'" (click)="tab.set('branch')"><dc-icon name="store" [size]="15" />This branch</button>
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'billing'" (click)="tab.set('billing')"><dc-icon name="concierge" [size]="15" />Service &amp; receipt</button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'kitchen'" (click)="tab.set('kitchen')"><dc-icon name="chef" [size]="15" />Kitchen</button>
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'branches'" (click)="tab.set('branches')"><dc-icon name="building" [size]="15" />All branches</button>
     }
   </div>
@@ -121,6 +122,7 @@
 
     @case ('taxes') { <dc-tax-settings /> }
     @case ('whatsapp') { <dc-whatsapp-settings /> }
+    @case ('kitchen') { <dc-kitchen-voice-settings /> }
 
     @case ('branches') {
       <div class="dc-card dc-card--flush">

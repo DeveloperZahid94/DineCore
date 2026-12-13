@@ -3,7 +3,7 @@ import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { io, type Socket } from 'socket.io-client';
 import type { GuestSuggestion, PlaceOrder, PublicMenu } from '@dinecore/contracts';
-import { API_URL, mediaUrl } from '@dinecore/web-core';
+import { API_URL, fillTemplate, mediaUrl, speak, warmUpVoices } from '@dinecore/web-core';
 import { DEMO_MENU } from '../data/demo-menu';
 
 export type GuestOrderStatus =
@@ -56,9 +56,15 @@ export interface GuestSession {
   estimate?: (BillBreakdown & { pricesIncludeTax: boolean }) | null;
   /** WhatsApp updates: offered when the restaurant has them on; phoneHint is set once this guest opted in. */
   whatsapp?: GuestWhatsApp;
+  voice?: GuestVoice;
 }
 
 export interface GuestWhatsApp { enabled: boolean; defaultCountryCode: string; phoneHint: string | null }
+/** The restaurant's spoken messages for this phone (Settings → Kitchen → Guest voice). */
+export interface GuestVoice { enabled: boolean; placed: string; ready: string; lang: string }
+
+const VOICE_KEY = 'dc.guest.voice';
+const SPOKEN_KEY = 'dc.guest.spoken';
 
 interface Stored { guestToken: string; sessionId: string; qrToken: string }
 const KEY = 'dc.guest.v1';
@@ -80,6 +86,11 @@ export class GuestStore {
   readonly sessionEnded = signal(false);
   private stored = signal<Stored | null>(this.restore());
   private socket?: Socket;
+  /** The guest can mute spoken messages on their phone (remembered on this device). */
+  readonly voiceOn = signal(localStorage.getItem(VOICE_KEY) !== '0');
+  /** Orders already announced as "on its way" (survives a page reload in this tab). */
+  private spoken = new Set<string>(JSON.parse(sessionStorage.getItem(SPOKEN_KEY) ?? '[]') as string[]);
+  private sessionLoaded = false;
 
   readonly hasSession = computed(() => !!this.stored());
   readonly sessionId = computed(() => this.stored()?.sessionId ?? null);
@@ -145,6 +156,7 @@ export class GuestStore {
     if (this.mode() === 'demo' || !this.stored()) return;
     try {
       const s = await firstValueFrom(this.http.get<GuestSession>(`${this.api}/api/v1/public/session`, { headers: this.headers() }));
+      this.announceOnTheWay(s);
       this.session.set(s);
       if (s.status === 'closed') this.sessionEnded.set(true);
     } catch (err) {
@@ -154,13 +166,55 @@ export class GuestStore {
   }
 
   placeOrder(body: PlaceOrder, idempotencyKey: string) {
+    warmUpVoices();
     return firstValueFrom(
-      this.http.post<{ orderId: string; orderNumber: number; status: GuestOrderStatus; duplicate: boolean }>(
+      this.http.post<{ orderId: string; orderNumber: number; status: GuestOrderStatus; duplicate: boolean; readyInMinutes?: number }>(
         `${this.api}/api/v1/public/orders`,
         body,
         { headers: { ...this.headers(), 'Idempotency-Key': idempotencyKey } },
       ),
-    ).finally(() => void this.loadSession().catch(() => undefined));
+    )
+      .then((res) => {
+        // Confirmation, spoken right after the tap (browsers allow sound after a tap).
+        if (!res.duplicate && res.status !== 'awaiting_confirmation') {
+          this.say('placed', { order: res.orderNumber, minutes: res.readyInMinutes ?? 15 });
+        }
+        return res;
+      })
+      .finally(() => void this.loadSession().catch(() => undefined));
+  }
+
+  toggleVoice() {
+    const on = !this.voiceOn();
+    this.voiceOn.set(on);
+    localStorage.setItem(VOICE_KEY, on ? '1' : '0');
+    if (!on && typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+  }
+
+  /** Speak one of the restaurant's messages in a smooth female voice (if the guest hasn't muted it). */
+  private say(kind: 'placed' | 'ready', values: Record<string, string | number>) {
+    const v = this.session()?.voice;
+    if (!this.voiceOn() || !v?.enabled || this.mode() === 'demo') return;
+    const text = fillTemplate(v[kind], {
+      table: this.session()?.tableLabel ?? '', restaurant: this.menu()?.restaurant?.name ?? '', ...values,
+    });
+    speak(text, { lang: v.lang, rate: 0.95, pitch: 1.1, preferFemale: true });
+  }
+
+  /** Food left the kitchen: an order became ready (or, dish by dish, its first dishes did). Once per order. */
+  private announceOnTheWay(s: GuestSession) {
+    const onTheWay = s.orders.filter((o) =>
+      o.status === 'ready' ||
+      (!o.serveTogether && !['served', 'completed', 'cancelled'].includes(o.status) && (o.itemsReady ?? 0) > (o.itemsServed ?? 0)),
+    );
+    const fresh = onTheWay.filter((o) => !this.spoken.has(o.id));
+    fresh.forEach((o) => this.spoken.add(o.id));
+    if (fresh.length) sessionStorage.setItem(SPOKEN_KEY, JSON.stringify([...this.spoken].slice(-100)));
+    // The first load only learns what is already ready; it does not announce old news.
+    if (this.sessionLoaded && fresh.length && s.status !== 'closed') {
+      for (const o of fresh) this.say('ready', { order: o.orderNumber });
+    }
+    this.sessionLoaded = true;
   }
 
   cancelOrder(orderId: string) {

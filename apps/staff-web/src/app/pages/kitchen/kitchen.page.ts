@@ -6,6 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService } from '@dinecore/web-core';
 import { debounce, elapsedLabel, minutesSince, opsError, timeIn } from '../orders/ops-shared';
 import { IconComponent, type IconName } from '@dinecore/ui';
+import { DEFAULT_VOICE, renderAnnouncement, speak, speechAvailable, type VoiceSettings } from './voice';
 
 type KdsItemStatus = 'pending' | 'preparing' | 'ready';
 interface KdsItem {
@@ -67,6 +68,9 @@ export class KitchenPage {
   protected readonly fullscreen = signal(false);
   protected readonly announcement = signal('');
   protected readonly canOperate = this.auth.can('kitchen.operate');
+  /** This branch's spoken message for new orders (Settings → Kitchen). */
+  protected readonly voice = signal<VoiceSettings>(DEFAULT_VOICE);
+  protected readonly canSpeak = speechAvailable();
 
   protected readonly board = computed(() => {
     const by: Record<KdsStatus, KdsTicket[]> = { new: [], accepted: [], preparing: [], ready: [] };
@@ -74,6 +78,7 @@ export class KitchenPage {
     return by;
   });
   protected readonly total = computed(() => this.tickets().length);
+
   protected readonly syncedLabel = computed(() => {
     const d = this.lastSynced();
     return d ? timeIn(d.toISOString(), this.branches.current()?.timezone) : '—';
@@ -93,12 +98,15 @@ export class KitchenPage {
       ['order.created', 'order.updated', 'order.cancelled', 'kitchen.ticket.updated', 'order.ready', 'order.served'],
       reload,
     );
+    const offVoice = this.realtime.on(['kitchen.settings.updated'], () => void this.loadVoice());
     const onFs = () => this.fullscreen.set(!!document.fullscreenElement);
     document.addEventListener('fullscreenchange', onFs);
     destroyRef.onDestroy(() => {
       clearInterval(tick);
       clearInterval(poll);
       off();
+      offVoice();
+      if (this.canSpeak) window.speechSynthesis.cancel();
       document.removeEventListener('fullscreenchange', onFs);
       void this.audio?.close();
     });
@@ -112,6 +120,7 @@ export class KitchenPage {
         this.known.clear();
         this.loading.set(true);
         void this.load();
+        void this.loadVoice();
       });
     });
   }
@@ -125,6 +134,16 @@ export class KitchenPage {
       if (saved && !res.items.some((s) => s.id === saved)) this.pickStation(null);
     } catch {
       /* station filter is optional */
+    }
+  }
+
+  private async loadVoice() {
+    const branchId = this.branches.currentId();
+    if (!branchId) return;
+    try {
+      this.voice.set(await firstValueFrom(this.http.get<VoiceSettings>(`${this.api}/api/v1/branches/${branchId}/kitchen-voice`)));
+    } catch {
+      this.voice.set(DEFAULT_VOICE);
     }
   }
 
@@ -160,7 +179,24 @@ export class KitchenPage {
     this.flash.set(ids);
     setTimeout(() => this.flash.set(new Set()), 4000);
     this.announcement.set(fresh.map((t) => `New order ${t.orderNumber} for table ${t.tableLabel}`).join('. '));
-    if (this.soundOn()) this.chime();
+    if (!this.soundOn()) return;
+    this.chime();
+    const v = this.voice();
+    if (!v.enabled || !this.canSpeak) return;
+    // One announcement per order, even when it reaches several stations.
+    const byOrder = new Map<string, KdsTicket[]>();
+    for (const t of fresh) byOrder.set(t.orderId, [...(byOrder.get(t.orderId) ?? []), t]);
+    setTimeout(() => {
+      for (const group of byOrder.values()) {
+        const first = group[0];
+        const text = renderAnnouncement(v.template, {
+          order: first.orderNumber, table: first.tableLabel,
+          station: group.length === 1 ? first.stationName : null,
+          dishes: group.flatMap((t) => (t.items ?? []).map((i) => ({ name: i.variantName ? `${i.name} ${i.variantName}` : i.name, quantity: i.quantity }))),
+        });
+        speak(text, v.lang, v.rate);
+      }
+    }, 700); // let the chime finish first
   }
 
   // ---------------------------------------------------------------- actions (optimistic)
@@ -267,6 +303,16 @@ export class KitchenPage {
     return m > 20 ? 'late' : m > 10 ? 'warn' : 'ok';
   }
 
+  /** 0..1 for the timer ring: a full ring is "late" (20 min open, or 5 min waiting at the pass). */
+  protected ring(t: KdsTicket): number {
+    const m = t.status === 'ready' ? minutesSince(t.readyAt, this.now()) / 5 : minutesSince(t.createdAt, this.now()) / 20;
+    return Math.min(Math.max(m, 0.02), 1);
+  }
+
+  protected placedAt(t: KdsTicket) {
+    return timeIn(t.createdAt, this.branches.current()?.timezone);
+  }
+
   protected readyCount(t: KdsTicket): number {
     return (t.items ?? []).filter((i) => i.status === 'ready').length;
   }
@@ -280,9 +326,22 @@ export class KitchenPage {
     this.soundOn.set(on);
     localStorage.setItem(SOUND_KEY, on ? '1' : '0');
     if (on) {
-      this.audio ??= new AudioContext();
-      await this.audio.resume();
-      this.chime();
+      try {
+        this.audio ??= new AudioContext();
+        await this.audio.resume();
+        this.chime();
+        const v = this.voice();
+        const talking = v.enabled && this.canSpeak;
+        if (talking) setTimeout(() => speak(v.lang.startsWith('en') ? 'Voice announcements are on.' : 'OK', v.lang, v.rate), 700);
+        this.toast.success(talking
+          ? 'Sound on: a chime and a spoken message for every new order. Check the device volume.'
+          : 'Sound on: you’ll hear a chime for every new order. Check the device volume.');
+      } catch {
+        this.toast.error('This device won’t play sound. New orders still flash on screen.');
+      }
+    } else {
+      if (this.canSpeak) window.speechSynthesis.cancel();
+      this.toast.show('Sound off: new orders only flash on screen.', 'info');
     }
   }
 
@@ -291,13 +350,13 @@ export class KitchenPage {
       this.audio ??= new AudioContext();
       const ctx = this.audio;
       const start = ctx.currentTime;
-      [880, 1320].forEach((freq, i) => {
+      [880, 1175, 1568].forEach((freq, i) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.value = freq;
         gain.gain.setValueAtTime(0.0001, start + i * 0.16);
-        gain.gain.exponentialRampToValueAtTime(0.25, start + i * 0.16 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.5, start + i * 0.16 + 0.02);
         gain.gain.exponentialRampToValueAtTime(0.0001, start + i * 0.16 + 0.35);
         osc.connect(gain).connect(ctx.destination);
         osc.start(start + i * 0.16);

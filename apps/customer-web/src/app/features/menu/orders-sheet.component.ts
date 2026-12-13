@@ -23,7 +23,14 @@ const LABEL: Record<string, string> = {
     <dc-sheet [open]="open()" label="My orders" (closed)="closed.emit()">
       <header class="head">
         <h2>{{ ended() ? 'Thank you!' : 'My orders' }}</h2>
-        <p>Table {{ session()?.tableLabel }} · <span class="live" [class.on]="guest.connected()">{{ guest.connected() ? 'live' : 'reconnecting…' }}</span></p>
+        <p>Table {{ session()?.tableLabel }} · <span class="live" [class.on]="guest.connected()">{{ guest.connected() ? 'live' : 'reconnecting…' }}</span>
+          @if (session()?.voice?.enabled) {
+            <button type="button" class="voice" [class.on]="guest.voiceOn()" (click)="guest.toggleVoice()" [attr.aria-pressed]="guest.voiceOn()"
+                    [attr.aria-label]="guest.voiceOn() ? 'Mute spoken updates' : 'Turn on spoken updates'">
+              <dc-icon [name]="guest.voiceOn() ? 'bell' : 'bellOff'" [size]="14" />{{ guest.voiceOn() ? 'Voice on' : 'Voice off' }}
+            </button>
+          }
+        </p>
       </header>
 
       @if (ended()) {

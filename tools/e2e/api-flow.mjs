@@ -302,6 +302,26 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
   ok((await http('POST', `/sessions/${main}/merge`, { token: chef, body: { tableId: t4 } })).status === 403, 'a chef cannot merge tables');
 }
 
+// ------------------------------------------------------------------ kitchen voice
+{
+  const v0 = (await http('GET', `/branches/${branchId}/kitchen-voice`, { token: chef })).body;
+  ok(v0.enabled === true && v0.version === 0 && v0.template.includes('{table}'), 'kitchen screens get the default spoken message');
+  ok((await http('PUT', `/branches/${branchId}/kitchen-voice`, { token: chef, body: { ...v0, template: 'x {order}' } })).status === 403, 'a chef cannot change the message');
+  ok((await http('PUT', `/branches/${branchId}/kitchen-voice`, { token: owner, body: { ...v0, template: 'Hi {secret}' } })).status === 400, 'unknown placeholders are refused');
+  const v1 = await http('PUT', `/branches/${branchId}/kitchen-voice`, { token: owner, body: { ...v0, template: 'Naya order {order}, table {table}. {items}.', lang: 'ur-PK', rate: 0.9 } });
+  ok(v1.status === 200 && v1.body.lang === 'ur-PK' && v1.body.version === 1, 'manager sets a custom spoken message');
+  ok((await http('GET', `/branches/${branchId}/kitchen-voice`, { token: b })).status === 404, 'tenant B cannot read tenant A kitchen voice');
+  ok(v1.body.guest?.ready.includes('shortly'), 'guest phone messages have friendly defaults');
+  const gv = await http('PUT', `/branches/${branchId}/guest-voice`, { token: owner, body: {
+    version: v1.body.version, enabled: true, placed: 'Shukriya! Order {order} kitchen bhej diya.', ready: 'Order {order} aa raha hai.', lang: 'en-IN' } });
+  ok(gv.status === 200 && gv.body.guest.lang === 'en-IN' && gv.body.lang === 'ur-PK', 'guest voice saved without touching the kitchen voice');
+  ok((await http('PUT', `/branches/${branchId}/guest-voice`, { token: owner, body: { ...gv.body.guest, version: gv.body.version, placed: 'Hi {items}' } })).status === 400,
+     'guest messages only take guest placeholders');
+  const tbl = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body.tables.find((t) => !t.session && !t.linkedTo);
+  const gg = (await http('POST', '/public/sessions', { body: { qrToken: tbl.qrToken } })).body.guestToken;
+  ok((await http('GET', '/public/session', { guest: gg })).body.voice?.placed.startsWith('Shukriya'), 'the guest phone receives the restaurant\'s messages');
+}
+
 // ------------------------------------------------------------------ WhatsApp notifications (developer provider)
 {
   const wa0 = (await http('GET', '/whatsapp-settings', { token: owner })).body;
