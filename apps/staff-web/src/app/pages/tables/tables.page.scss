@@ -64,3 +64,4 @@
 .shape-pick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; .dc-btn { min-height: 44px; } }
 .area-plan { margin-top: var(--dc-space-4);
   h2 { display: flex; align-items: center; gap: 10px; font-size: var(--dc-text-lg); margin-bottom: var(--dc-space-3); dc-icon { color: var(--dc-brand-2); } } }
+.split-opt { align-items: flex-start; span { display: flex; flex-direction: column; gap: 2px; } small { font-size: var(--dc-text-xs); } }

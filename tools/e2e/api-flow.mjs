@@ -389,6 +389,45 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
   ok((await http('GET', '/whatsapp-messages', { token: b })).body.items.length === 0, 'tenant B sees none of tenant A\'s messages');
 }
 
+// ------------------------------------------------------------------ split bills
+{
+  const st = await http('POST', `/branches/${branchId}/tables`, { token: owner, body: { areaId: area.body.id, label: 'S1', seats: 6, splitBill: true } });
+  ok(st.status === 201, 'table created with split bills allowed');
+  const sfl = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body;
+  const s1 = sfl.tables.find((t) => t.label === 'S1');
+  ok(s1.splitBillAllowed === true && sfl.tables.find((t) => t.label === 'T1').splitBillAllowed === false, 'split is a per-table switch');
+  const p1 = (await http('POST', '/public/sessions', { body: { qrToken: s1.qrToken } })).body.guestToken;
+  const p2 = (await http('POST', '/public/sessions', { body: { qrToken: s1.qrToken } })).body.guestToken;
+  const line = (q) => ({ items: [{ menuItemId: item.body.id, variantId: full.id, quantity: q }] });
+  const o1 = await http('POST', '/public/orders', { guest: p1, headers: { 'Idempotency-Key': randomUUID() }, body: line(2) });
+  await http('POST', '/public/orders', { guest: p2, headers: { 'Idempotency-Key': randomUUID() }, body: line(1) });
+  ok((await http('GET', '/public/session', { guest: p1 })).body.split?.allowed === true, 'guests at a split table are offered the split');
+  ok((await http('POST', '/public/bill-request', { guest: p1, body: { split: { mode: 'equal', parts: 1 } } })).status === 400, 'a split needs 2 or more people');
+  ok((await http('POST', '/public/bill-request', { guest: p1, body: { split: { mode: 'by_guest' } } })).status === 201, 'guest asks for the bill, each paying their own');
+  const sess = (await http('GET', `/branches/${branchId}/cashier`, { token: owner })).body.items.find((q) => q.tableLabel === 'S1');
+  for (const oid of [o1.body.orderId]) {
+    const doc = (await http('GET', `/orders/${oid}`, { token: owner })).body;
+    for (const it of doc.items) await http('POST', `/order-items/${it.id}/status`, { token: owner, body: { status: 'ready' } });
+  }
+  const sb = await http('POST', `/sessions/${sess.sessionId}/bill`, { token: owner });
+  const total = Number(sb.body.total);
+  ok(sb.body.splitMode === 'by_guest' && sb.body.parts.length === 2 && Math.abs(sb.body.parts.reduce((a, p) => a + Number(p.amount), 0) - total) < 0.001,
+     'the bill follows the guests\' wish and the parts add up exactly', sb.body.parts);
+  const mine = (await http('GET', '/public/session', { guest: p2 })).body.bill.parts.find((p) => p.mine);
+  ok(mine?.label === 'Phone 2' && Number(mine.amount) < Number(sb.body.parts[0].amount), 'each phone sees its own share');
+  const eq = await http('POST', `/bills/${sb.body.id}/split`, { token: owner, body: { mode: 'equal', parts: 3 } });
+  ok(eq.status === 200 && eq.body.parts.length === 3, 'cashier re-splits equally between 3');
+  ok((await http('POST', `/bills/${sb.body.id}/split`, { token: owner, body: { mode: 'custom', amounts: ['1', '2'] } })).status === 400, 'custom amounts must add up to the total');
+  const pay1 = await http('POST', `/bill-parts/${eq.body.parts[0].id}/payments`, { token: owner, headers: { 'Idempotency-Key': randomUUID() }, body: { tendered: '5000' } });
+  ok(pay1.status === 201 && pay1.body.bill.parts[0].status === 'paid' && pay1.body.bill.status === 'open', 'person 1 pays their share');
+  ok((await http('POST', `/bills/${sb.body.id}/split`, { token: owner, body: { mode: 'none' } })).status === 422, 'the split is locked once money is taken');
+  for (const part of pay1.body.bill.parts.slice(1)) {
+    await http('POST', `/bill-parts/${part.id}/payments`, { token: owner, headers: { 'Idempotency-Key': randomUUID() }, body: { tendered: '5000' } });
+  }
+  ok((await http('GET', `/bills/${sb.body.id}`, { token: owner })).body.status === 'paid', 'bill paid once every share is paid');
+  ok((await http('POST', `/bills/${sb.body.id}/split`, { token: b, body: { mode: 'none' } })).status === 404, 'tenant B cannot touch tenant A split bills');
+}
+
 // ------------------------------------------------------------------ platform (MFA) & suspension
 if (process.env.PLATFORM_MFA_KEY) {
   const out = execFileSync(process.execPath, [join(root, 'tools/platform/create-admin.mjs'), '--email', `ops-${run}@e2e.test`, '--name', 'Ops'], { encoding: 'utf8' });

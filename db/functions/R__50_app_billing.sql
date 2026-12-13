@@ -27,6 +27,18 @@ SET search_path = pg_catalog, pg_temp
 AS $$
     SELECT jsonb_build_object(
         'id', b.id, 'billNumber', b.bill_number, 'status', b.status, 'sessionId', b.session_id,
+        'splitAllowed', t.split_bill_allowed, 'splitMode', b.split_mode, 'splitPreference', s.split_preference,
+        'parts', coalesce((
+            SELECT jsonb_agg(jsonb_build_object(
+                       'id', sp.id, 'no', sp.part_no, 'label', sp.label, 'amount', sp.amount::text,
+                       'paid', pp.paid::text, 'remaining', greatest(sp.amount - pp.paid, 0)::text,
+                       'status', CASE WHEN pp.paid >= sp.amount THEN 'paid' ELSE 'open' END,
+                       'mine', sp.guest_id IS NOT NULL AND sp.guest_id = core.ctx_guest_id(), 'items', sp.items)
+                   ORDER BY sp.part_no)
+              FROM core.bill_split_parts sp
+              CROSS JOIN LATERAL (SELECT coalesce(sum(x.amount), 0)::numeric(12,2) AS paid FROM core.payments x
+                                   WHERE x.split_part_id = sp.id AND x.status = 'completed') pp
+             WHERE sp.bill_id = b.id), '[]'),
         'subtotal', b.subtotal::text, 'serviceCharge', b.service_charge::text, 'tax', b.tax::text, 'total', b.total::text,
         'taxRate', b.tax_rate::text, 'serviceChargeRate', b.service_charge_rate::text, 'taxInclusive', b.tax_inclusive,
         'paid', p.paid::text, 'remaining', greatest(b.total - p.paid, 0)::text,
@@ -55,6 +67,7 @@ AS $$
         'payments', coalesce((SELECT jsonb_agg(jsonb_build_object(
                                   'id', py.id, 'method', py.method, 'amount', py.amount::text, 'tendered', py.tendered::text,
                                   'changeDue', py.change_due::text, 'status', py.status, 'recordedAt', py.recorded_at,
+                                  'partNo', (SELECT sp.part_no FROM core.bill_split_parts sp WHERE sp.id = py.split_part_id),
                                   'recordedBy', u.full_name,
                                   'reversalReason', (SELECT reason FROM core.payment_reversals r WHERE r.payment_id = py.id))
                                   ORDER BY py.recorded_at)
@@ -152,6 +165,15 @@ BEGIN
              WHERE o.session_id = p_session_id AND oi.status <> 'cancelled' AND o.status <> 'cancelled') d
      GROUP BY d.description, d.unit_price;
 
+    -- Guests asked for a split (only possible on tables that allow it).
+    IF v_s.split_preference IS NOT NULL
+       AND (SELECT split_bill_allowed FROM core.tables WHERE id = v_s.table_id) THEN
+        BEGIN
+            PERFORM app._bill_split_apply(v_bill, v_s.split_preference->>'mode', (v_s.split_preference->>'parts')::int, NULL);
+        EXCEPTION WHEN SQLSTATE 'DC422' OR SQLSTATE 'DC400' THEN NULL;   -- the cashier can still split by hand
+        END;
+    END IF;
+
     PERFORM core.emit('bill.generated', v_s.branch_id, v_s.id, jsonb_build_object('billId', v_bill, 'total', v_total::text));
     PERFORM core.audit('bill.generated', 'bill', v_bill, jsonb_build_object('total', v_total::text), v_s.branch_id);
     RETURN app._bill_doc(v_bill);
@@ -195,7 +217,7 @@ END $$;
 -- -----------------------------------------------------------------------------
 -- Cash payment. Same idempotency key => same payment (no double charge).
 -- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION app.payment_record(p_bill_id uuid, p_amount text, p_tendered text, p_idem uuid)
+CREATE OR REPLACE FUNCTION app._payment_record(p_bill_id uuid, p_amount text, p_tendered text, p_idem uuid, p_part_id uuid)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -208,6 +230,8 @@ DECLARE
     v_tendered numeric(12,2);
     v_paid     numeric(12,2);
     v_id       uuid;
+    v_part     core.bill_split_parts%ROWTYPE;
+    v_part_paid numeric(12,2);
 BEGIN
     PERFORM core.assert_permission('payment.record');
 
@@ -237,10 +261,19 @@ BEGIN
     IF v_tendered < v_amount THEN
         RAISE EXCEPTION 'Cash received is less than the amount' USING ERRCODE = 'DC400', HINT = 'tendered';
     END IF;
+    -- Paying one part of a split bill: never more than that part still owes.
+    IF p_part_id IS NOT NULL THEN
+        SELECT * INTO v_part FROM core.bill_split_parts WHERE id = p_part_id AND bill_id = p_bill_id;
+        IF NOT FOUND THEN RAISE EXCEPTION 'This part is not on the bill' USING ERRCODE = 'DC404'; END IF;
+        SELECT coalesce(sum(amount), 0) INTO v_part_paid FROM core.payments WHERE split_part_id = p_part_id AND status = 'completed';
+        IF v_amount > v_part.amount - v_part_paid THEN
+            RAISE EXCEPTION '% still owes %', v_part.label, (v_part.amount - v_part_paid)::text USING ERRCODE = 'DC400', HINT = 'amount';
+        END IF;
+    END IF;
 
-    INSERT INTO core.payments (tenant_id, branch_id, bill_id, method, amount, tendered, change_due, idempotency_key, recorded_by)
+    INSERT INTO core.payments (tenant_id, branch_id, bill_id, method, amount, tendered, change_due, idempotency_key, recorded_by, split_part_id)
     VALUES (v_bill.tenant_id, v_bill.branch_id, p_bill_id, 'cash', v_amount, v_tendered, v_tendered - v_amount,
-            p_idem, core.ctx_user_id())
+            p_idem, core.ctx_user_id(), p_part_id)
     RETURNING id INTO v_id;
 
     IF v_paid + v_amount >= v_bill.total THEN
@@ -256,10 +289,36 @@ BEGIN
                       jsonb_build_object('billId', p_bill_id, 'paymentId', v_id, 'amount', v_amount::text,
                                          'paid', (v_paid + v_amount >= v_bill.total)));
     PERFORM core.audit('payment.recorded', 'payment', v_id,
-                       jsonb_build_object('billId', p_bill_id, 'amount', v_amount::text, 'tendered', v_tendered::text),
+                       jsonb_build_object('billId', p_bill_id, 'amount', v_amount::text, 'tendered', v_tendered::text,
+                                          'part', v_part.part_no),
                        v_bill.branch_id);
     RETURN jsonb_build_object('paymentId', v_id, 'changeDue', (v_tendered - v_amount)::text,
                               'duplicate', false, 'bill', app._bill_doc(p_bill_id));
+END $$;
+REVOKE EXECUTE ON FUNCTION app._payment_record(uuid, text, text, uuid, uuid) FROM dinecore_app;
+
+CREATE OR REPLACE FUNCTION app.payment_record(p_bill_id uuid, p_amount text, p_tendered text, p_idem uuid)
+RETURNS jsonb
+LANGUAGE sql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$ SELECT app._payment_record(p_bill_id, p_amount, p_tendered, p_idem, NULL) $$;
+
+-- One person's share of a split bill. p_amount NULL = everything that part still owes.
+CREATE OR REPLACE FUNCTION app.payment_record_part(p_part_id uuid, p_amount text, p_tendered text, p_idem uuid)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE v_part core.bill_split_parts%ROWTYPE; v_due numeric(12,2);
+BEGIN
+    PERFORM core.assert_permission('payment.record');
+    SELECT * INTO v_part FROM core.bill_split_parts WHERE id = p_part_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Part not found' USING ERRCODE = 'DC404'; END IF;
+    v_due := v_part.amount - (SELECT coalesce(sum(amount), 0) FROM core.payments WHERE split_part_id = p_part_id AND status = 'completed');
+    IF v_due <= 0 AND NOT EXISTS (SELECT 1 FROM core.payments WHERE idempotency_key = p_idem) THEN
+        RAISE EXCEPTION '% has already paid', v_part.label USING ERRCODE = 'DC422', HINT = 'part_paid';
+    END IF;
+    RETURN app._payment_record(v_part.bill_id, coalesce(nullif(trim(p_amount), ''), v_due::text), p_tendered, p_idem, p_part_id);
 END $$;
 
 CREATE OR REPLACE FUNCTION app.payment_reverse(p_payment_id uuid, p_reason text)

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Router, type RequestHandler } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
-import { conciergeSchema, guestRequestSchema, guestReviewSchema, guestWhatsappSchema, joinSessionSchema, placeOrderSchema, whatsappStopSchema, type PublicMenu } from '@dinecore/contracts';
+import { conciergeSchema, guestBillRequestSchema, guestRequestSchema, guestReviewSchema, guestWhatsappSchema, joinSessionSchema, placeOrderSchema, whatsappStopSchema, type PublicMenu } from '@dinecore/contracts';
 import { validateBody } from '../../common/middleware/validate';
 import { idParam, idempotencyKey, requestMeta } from '../../common/http';
 import { AppError } from '../../common/errors';
@@ -98,6 +98,12 @@ export function publicRoutes(db: Database, ai: AiService | undefined) {
 
   r.post('/requests', guestAuth, limit(10, 20, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(guestRequestSchema), async (req, res) => {
     const id = await db.guest(G(req), (q) => call<string>(q, 'app.guest_request', [req.body.kind, req.body.note ?? null]));
+    res.status(201).json({ id });
+  });
+
+  // Ask for the bill, optionally split (the table must allow it).
+  r.post('/bill-request', guestAuth, limit(10, 20, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(guestBillRequestSchema), async (req, res) => {
+    const id = await db.guest(G(req), (q) => call<string>(q, 'app.guest_bill_request', [req.body.split ? JSON.stringify(req.body.split) : null]));
     res.status(201).json({ id });
   });
 

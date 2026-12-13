@@ -16,6 +16,8 @@ import {
   itemStatusSchema,
   serveItemsSchema,
   paymentSchema,
+  billSplitSchema,
+  partPaymentSchema,
   placeOrderSchema,
   reasonSchema,
   reportRangeSchema,
@@ -180,6 +182,20 @@ export function operationsRoutes(db: Database) {
     const key = idempotencyKey(req);
     const result = await db.tenant(T(req), (q) =>
       call<{ duplicate: boolean }>(q, 'app.payment_record', [idParam(req), req.body.amount, req.body.tendered, key]),
+    );
+    res.status(result.duplicate ? 200 : 201).json(result);
+  });
+  // Split bills: set the split, then take payment part by part.
+  r.post('/bills/:id/split', validateBody(billSplitSchema), async (req, res) => {
+    const b = req.body;
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.bill_split_set', [
+      idParam(req), b.mode, b.mode === 'equal' ? b.parts : null, b.mode === 'custom' ? b.amounts : null,
+    ])));
+  });
+  r.post('/bill-parts/:id/payments', requirePermission('payment.record'), validateBody(partPaymentSchema), async (req, res) => {
+    const key = idempotencyKey(req);
+    const result = await db.tenant(T(req), (q) =>
+      call<{ duplicate: boolean }>(q, 'app.payment_record_part', [idParam(req), req.body.amount ?? null, req.body.tendered, key]),
     );
     res.status(result.duplicate ? 200 : 201).json(result);
   });

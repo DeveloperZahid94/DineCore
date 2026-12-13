@@ -134,20 +134,22 @@ export class MenuPage {
       if (brand) this.doc.documentElement.style.setProperty('--dc-brand', brand);
     });
 
-    // Once the guest asks for the bill (or it is paid / the table closes), ask once for a rating.
+    // Once the guest asks for the bill (or it is paid / the table closes), ask once for a rating —
+    // but never on top of what they are looking at (their bill, their share, the cart): it waits
+    // until those sheets are closed.
+    let reviewTimer: ReturnType<typeof setTimeout> | undefined;
     effect(() => {
       const s = this.store.session();
-      if (!s || s.review || this.store.mode() === 'demo') return;
+      const busy = this.ordersOpen() || this.cartOpen() || !!this.selectedItem() || this.reviewOpen();
+      clearTimeout(reviewTimer);
+      if (!s || s.review || this.store.mode() === 'demo' || busy) return;
       const ordered = s.orders.some((o) => o.status !== 'cancelled');
       const billTime = s.status !== 'open' || s.openRequests.some((r) => r.kind === 'bill') || s.bill?.status === 'paid';
       const key = `dc.guest.reviewAsked.${s.sessionId}`;
       if (!ordered || !billTime || sessionStorage.getItem(key)) return;
-      sessionStorage.setItem(key, '1');
-      setTimeout(() => {
-        if (!this.cartOpen() && !this.selectedItem()) {
-          this.ordersOpen.set(false);
-          this.reviewOpen.set(true);
-        }
+      reviewTimer = setTimeout(() => {
+        sessionStorage.setItem(key, '1');
+        this.reviewOpen.set(true);
       }, 1500);
     });
 

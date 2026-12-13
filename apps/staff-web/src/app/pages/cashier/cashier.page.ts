@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { fromMinor, toMinor } from '@dinecore/domain';
 import { CountUpDirective, IconComponent, MoneyPipe, RevealDirective, SheetComponent, SpotlightDirective } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService, newIdempotencyKey } from '@dinecore/web-core';
-import { TenantFormat, debounce, opsError, rateLabel, timeIn, waitLabel, type BillDoc, type BillPayment } from '../orders/ops-shared';
+import { TenantFormat, debounce, opsError, rateLabel, timeIn, waitLabel, type BillDoc, type BillPart, type BillPayment, type SplitMode } from '../orders/ops-shared';
 import { ReceiptComponent } from './receipt.component';
 
 interface QueueItem {
@@ -45,6 +45,13 @@ export class CashierPage {
   protected readonly closing = signal(false);
   protected readonly lastChange = signal<string | null>(null);
 
+  // split bill: which share is being collected, and the split editor
+  protected readonly partId = signal<string | null>(null);
+  protected readonly splitBusy = signal(false);
+  protected readonly splitN = signal(2);
+  protected readonly customOpen = signal(false);
+  protected readonly customAmounts = signal<string[]>([]);
+
   // payment form
   protected readonly amount = signal('');
   protected readonly tendered = signal('');
@@ -67,7 +74,23 @@ export class CashierPage {
 
   protected readonly amountMinor = computed(() => safeMinor(this.amount()));
   protected readonly tenderedMinor = computed(() => safeMinor(this.tendered()));
-  protected readonly remainingMinor = computed(() => (this.bill() ? toMinor(this.bill()!.remaining) : 0));
+  protected readonly parts = computed<BillPart[]>(() => this.bill()?.parts ?? []);
+  protected readonly part = computed(() => this.parts().find((p) => p.id === this.partId()) ?? null);
+  /** What can be collected now: the chosen person's share, or the whole balance. */
+  protected readonly remainingMinor = computed(() => {
+    const p = this.part();
+    if (p) return toMinor(p.remaining);
+    return this.bill() ? toMinor(this.bill()!.remaining) : 0;
+  });
+  /** The split can change until the first payment. */
+  protected readonly splitLocked = computed(() => this.bill()?.payments.some((p) => p.status === 'completed') ?? false);
+  protected readonly customTotalMinor = computed(() => this.customAmounts().reduce((s, a) => s + (safeMinor(a) ?? NaN), 0));
+  protected readonly splitLabel = computed(() => {
+    const b = this.bill();
+    const pref = b?.splitPreference;
+    if (!pref) return null;
+    return pref.mode === 'equal' ? `Guests asked to split equally between ${pref.parts}` : 'Guests asked to each pay for their own';
+  });
   protected readonly changeMinor = computed(() => {
     const a = this.amountMinor();
     const t = this.tenderedMinor();
@@ -158,10 +181,72 @@ export class CashierPage {
   private setBill(b: BillDoc, resetForm: boolean) {
     const prev = this.bill();
     this.bill.set(b);
+    const parts = b.parts ?? [];
+    if (parts.length) {
+      // Stay on the chosen share while it still owes; otherwise move to the next unpaid one.
+      const keep = parts.find((p) => p.id === this.partId() && p.status === 'open');
+      this.partId.set((keep ?? parts.find((p) => p.status === 'open'))?.id ?? null);
+    } else {
+      this.partId.set(null);
+    }
+    if (b.splitPreference?.mode === 'equal' && b.splitPreference.parts) this.splitN.set(b.splitPreference.parts);
+    else if (b.splitMode === 'equal' && parts.length) this.splitN.set(parts.length);
     if (resetForm || !prev || prev.id !== b.id || prev.remaining !== b.remaining) {
-      this.amount.set(b.remaining);
+      this.amount.set(this.part()?.remaining ?? b.remaining);
       this.tendered.set('');
       this.payKey = null;
+    }
+  }
+
+  protected choosePart(p: BillPart) {
+    if (p.status !== 'open') return;
+    this.partId.set(p.id);
+    this.amount.set(p.remaining);
+    this.tendered.set('');
+    this.payKey = null;
+  }
+
+  protected partItems(p: BillPart) {
+    return p.items.map((i) => `${i.quantity}× ${i.name}`).join(', ');
+  }
+
+  protected stepN(d: number) {
+    this.splitN.update((n) => Math.min(20, Math.max(2, n + d)));
+  }
+
+  protected openCustom() {
+    const b = this.bill();
+    if (!b) return;
+    const n = Math.max(2, this.parts().length || this.splitN());
+    const total = toMinor(b.total);
+    const base = Math.floor(total / n);
+    this.customAmounts.set(Array.from({ length: n }, (_, i) => fromMinor(i === n - 1 ? total - base * (n - 1) : base)));
+    this.customOpen.set(true);
+  }
+
+  protected setCustom(i: number, v: string) {
+    this.customAmounts.update((a) => a.map((x, j) => (j === i ? v : x)));
+  }
+
+  protected addCustom(d: number) {
+    this.customAmounts.update((a) => (d > 0 ? (a.length < 20 ? [...a, '0'] : a) : a.length > 2 ? a.slice(0, -1) : a));
+  }
+
+  protected async setSplit(mode: SplitMode | 'none') {
+    const b = this.bill();
+    if (!b) return;
+    const body = mode === 'equal' ? { mode, parts: this.splitN() } : mode === 'custom' ? { mode, amounts: this.customAmounts().map((a) => a.trim()) } : { mode };
+    this.splitBusy.set(true);
+    try {
+      const doc = await firstValueFrom(this.http.post<BillDoc>(`${this.api}/api/v1/bills/${b.id}/split`, body));
+      this.partId.set(null);
+      this.setBill(doc, true);
+      this.customOpen.set(false);
+      this.toast.success(mode === 'none' ? 'One bill for the table' : `Split into ${doc.parts?.length ?? 0} parts`);
+    } catch (err) {
+      this.toast.error(opsError(err));
+    } finally {
+      this.splitBusy.set(false);
     }
   }
 
@@ -190,14 +275,15 @@ export class CashierPage {
   protected async pay() {
     const b = this.bill();
     if (!b || !this.canPay()) return;
-    const sig = `${b.id}|${this.amount().trim()}|${this.tendered().trim()}`;
+    const part = this.part();
+    const sig = `${b.id}|${part?.id ?? ''}|${this.amount().trim()}|${this.tendered().trim()}`;
     // Same payment retried (e.g. after a network error) => same key => no double charge.
     if (!this.payKey || this.payKey.sig !== sig) this.payKey = { key: newIdempotencyKey(), sig };
     this.paying.set(true);
     try {
       const res = await firstValueFrom(
         this.http.post<{ paymentId: string; changeDue: string; duplicate: boolean; bill: BillDoc }>(
-          `${this.api}/api/v1/bills/${b.id}/payments`,
+          part ? `${this.api}/api/v1/bill-parts/${part.id}/payments` : `${this.api}/api/v1/bills/${b.id}/payments`,
           { amount: this.amount().trim(), tendered: this.tendered().trim() },
           { headers: { 'Idempotency-Key': this.payKey.key } },
         ),
@@ -205,7 +291,7 @@ export class CashierPage {
       this.payKey = null;
       this.lastChange.set(res.changeDue);
       this.setBill(res.bill, true);
-      this.toast.success(res.bill.status === 'paid' ? 'Bill paid in full' : 'Part payment recorded');
+      this.toast.success(res.bill.status === 'paid' ? 'Bill paid in full' : part ? `${part.label} paid` : 'Part payment recorded');
       void this.load();
     } catch (err) {
       this.toast.error(opsError(err));

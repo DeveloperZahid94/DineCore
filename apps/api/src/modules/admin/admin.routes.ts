@@ -185,12 +185,12 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
 
   r.post('/branches/:id/tables', requirePermission('table.manage'), validateBody(tableCreateSchema), async (req, res) => {
     const b = req.body;
-    const id = await db.tenant(T(req), (q) => call<string>(q, 'app.table_create', [idParam(req), b.areaId, b.label, b.seats, newQrToken()]));
+    const id = await db.tenant(T(req), (q) => call<string>(q, 'app.table_create', [idParam(req), b.areaId, b.label, b.seats, newQrToken(), b.splitBill]));
     res.status(201).json({ id });
   });
   r.put('/tables/:id', requirePermission('table.manage'), validateBody(tableUpdateSchema), async (req, res) => {
     const b = req.body;
-    const v = await db.tenant(T(req), (q) => call<number>(q, 'app.table_update', [idParam(req), b.version, b.areaId, b.label, b.seats, b.isActive]));
+    const v = await db.tenant(T(req), (q) => call<number>(q, 'app.table_update', [idParam(req), b.version, b.areaId, b.label, b.seats, b.isActive, b.splitBill ?? null]));
     res.json({ version: v });
   });
   r.put('/branches/:id/floor-layout', requirePermission('table.manage'), validateBody(floorLayoutSchema), async (req, res) => {

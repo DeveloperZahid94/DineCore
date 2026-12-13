@@ -42,11 +42,32 @@ const LABEL: Record<string, string> = {
         <div class="services" role="group" aria-label="Ask the staff">
           <button type="button" [disabled]="busy() || has('waiter')" (click)="ask('waiter')"><dc-icon name="concierge" [size]="22" />{{ has('waiter') ? 'Waiter coming' : 'Call waiter' }}</button>
           <button type="button" [disabled]="busy() || has('water')" (click)="ask('water')"><dc-icon name="water" [size]="22" />{{ has('water') ? 'Water coming' : 'Water' }}</button>
-          <button type="button" class="bill" [disabled]="busy() || has('bill') || !orders().length" (click)="ask('bill')">
+          <button type="button" class="bill" [disabled]="busy() || has('bill') || !orders().length" (click)="askBill()">
             <dc-icon name="receipt" [size]="22" />{{ has('bill') ? 'Bill requested' : 'Request bill' }}
           </button>
         </div>
         <dc-whatsapp-optin class="wa-optin" [restaurant]="guest.menu()?.restaurant?.name ?? 'the restaurant'" />
+      }
+      @if (choosingSplit()) {
+        <section class="split-choice" aria-label="How would you like to pay?">
+          <h3>How would you like to pay?</h3>
+          <button type="button" class="opt" [class.on]="splitPick() === 'one'" (click)="splitPick.set('one')">
+            <dc-icon name="receipt" [size]="20" /><span><strong>One bill</strong><small>For the whole table</small></span></button>
+          <div class="opt" [class.on]="splitPick() === 'equal'" (click)="splitPick.set('equal')" (keydown.enter)="splitPick.set('equal')" tabindex="0" role="button">
+            <dc-icon name="users" [size]="20" /><span><strong>Split equally</strong><small>Everyone pays the same</small></span>
+            <span class="people">
+              <button type="button" aria-label="Fewer people" (click)="people.set(clamp(people() - 1)); splitPick.set('equal')" [disabled]="people() <= 2">−</button>
+              <b>{{ people() }}</b>
+              <button type="button" aria-label="More people" (click)="people.set(clamp(people() + 1)); splitPick.set('equal')" [disabled]="people() >= 20">+</button>
+            </span>
+          </div>
+          <button type="button" class="opt" [class.on]="splitPick() === 'by_guest'" (click)="splitPick.set('by_guest')">
+            <dc-icon name="user" [size]="20" /><span><strong>Each pays for their own</strong><small>By what each phone ordered; shared dishes split equally</small></span></button>
+          <div class="row">
+            <button type="button" class="ghost" (click)="choosingSplit.set(false)">Back</button>
+            <button type="button" class="go" [disabled]="busy()" (click)="sendBillRequest()">Request bill</button>
+          </div>
+        </section>
       }
       @if (canRate()) {
         <button type="button" class="rate" (click)="rateVisit.emit()">
@@ -130,6 +151,20 @@ const LABEL: Record<string, string> = {
               <div class="sum" [class.incl]="c.included"><span>{{ c.name }} {{ rate(c.rate) }}%{{ c.included ? ' (incl.)' : '' }}</span><span>{{ minor(c.amount) | money: currency() : locale() }}</span></div>
             }
             <div class="sum total"><span>Total</span><strong>{{ minor(v.total) | money: currency() : locale() }}</strong></div>
+            @if (session()?.bill?.parts?.length) {
+              <div class="shares" aria-label="Split">
+                <p class="shares-title">{{ session()!.bill!.splitMode === 'equal' ? 'Split equally' : session()!.bill!.splitMode === 'by_guest' ? 'Each pays for their own' : 'Split' }}</p>
+                @for (p of session()!.bill!.parts!; track p.no) {
+                  <div class="share" [class.mine]="p.mine" [class.paid]="p.status === 'paid'">
+                    <span>{{ p.mine ? 'Your share' : p.label }}@if (p.status === 'paid') { <small> · paid</small> }</span>
+                    <strong>{{ minor(p.amount) | money: currency() : locale() }}</strong>
+                    @if (p.mine && p.items.length) { <small class="share-items">{{ shareItems(p) }}</small> }
+                  </div>
+                }
+              </div>
+            } @else if (session()?.split?.preference; as pref) {
+              <p class="shares-title pending">{{ pref.mode === 'equal' ? 'You asked to split equally between ' + pref.parts + ' — about ' + (perPerson(v.total, pref.parts) | money: currency() : locale()) + ' each' : 'You asked for each to pay for their own' }}</p>
+            }
             @if (session()?.bill; as b) {
               @if (minor(b.paid) > 0 && b.status !== 'paid') {
                 <div class="sum"><span>Paid</span><span>{{ minor(b.paid) | money: currency() : locale() }}</span></div>
@@ -218,6 +253,38 @@ export class OrdersSheetComponent {
   }
   protected progress(o: GuestOrder) {
     return `${(this.stepIndex(o) / (STEPS.length - 1)) * 100}%`;
+  }
+
+  // Split bills (only on tables that allow it)
+  protected readonly choosingSplit = signal(false);
+  protected readonly splitPick = signal<'one' | 'equal' | 'by_guest'>('one');
+  protected readonly people = signal(2);
+  protected clamp(n: number) {
+    return Math.min(20, Math.max(2, n));
+  }
+  protected perPerson(total: string, n: number) {
+    return Math.ceil(toMinor(total) / n);
+  }
+  protected shareItems(p: { items: { name: string; quantity: number }[] }) {
+    return p.items.map((i) => `${i.quantity}× ${i.name}`).join(', ');
+  }
+
+  protected askBill() {
+    const split = this.session()?.split;
+    if (!split?.allowed || this.guest.mode() === 'demo') {
+      void this.ask('bill');
+      return;
+    }
+    this.people.set(this.clamp(Math.max(split.phones, 2)));
+    this.splitPick.set('one');
+    this.choosingSplit.set(true);
+  }
+
+  protected async sendBillRequest() {
+    const pick = this.splitPick();
+    const split = pick === 'equal' ? { mode: 'equal' as const, parts: this.people() } : pick === 'by_guest' ? { mode: 'by_guest' as const } : null;
+    await this.run(() => this.guest.requestBill(split));
+    this.choosingSplit.set(false);
   }
 
   protected async ask(kind: 'waiter' | 'water' | 'bill') {

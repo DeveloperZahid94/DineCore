@@ -98,7 +98,7 @@ BEGIN
         'tables', coalesce((
             SELECT jsonb_agg(jsonb_build_object(
                 'id', t.id, 'areaId', t.area_id, 'label', t.label, 'seats', t.seats, 'isActive', t.is_active,
-                'version', t.version, 'posX', t.pos_x, 'posY', t.pos_y, 'shape', t.shape,
+                'version', t.version, 'posX', t.pos_x, 'posY', t.pos_y, 'shape', t.shape, 'splitBillAllowed', t.split_bill_allowed,
                 'qrToken', (SELECT q.token FROM core.table_qr_tokens q WHERE q.table_id = t.id AND q.revoked_at IS NULL),
                 -- Merged into another table's session (one bill).
                 'linkedTo', (SELECT jsonb_build_object('sessionId', l.session_id, 'tableId', mt.id, 'label', mt.label)
@@ -149,8 +149,9 @@ BEGIN
               AND EXISTS (SELECT 1 FROM core.orders o WHERE o.session_id = s.id AND o.status <> 'cancelled')));
 END $$;
 
+DROP FUNCTION IF EXISTS app.table_create(uuid, uuid, text, int, text);
 CREATE OR REPLACE FUNCTION app.table_create(
-    p_branch_id uuid, p_area_id uuid, p_label text, p_seats int, p_qr_token text
+    p_branch_id uuid, p_area_id uuid, p_label text, p_seats int, p_qr_token text, p_split_bill boolean DEFAULT false
 )
 RETURNS uuid
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
@@ -170,8 +171,8 @@ BEGIN
     END IF;
 
     BEGIN
-        INSERT INTO core.tables (tenant_id, branch_id, area_id, label, seats)
-        VALUES (core.ctx_tenant_id(), p_branch_id, p_area_id, trim(p_label), coalesce(p_seats, 4))
+        INSERT INTO core.tables (tenant_id, branch_id, area_id, label, seats, split_bill_allowed)
+        VALUES (core.ctx_tenant_id(), p_branch_id, p_area_id, trim(p_label), coalesce(p_seats, 4), coalesce(p_split_bill, false))
         RETURNING id INTO v_id;
     EXCEPTION
         WHEN unique_violation THEN
@@ -183,12 +184,13 @@ BEGIN
     INSERT INTO core.table_qr_tokens (tenant_id, table_id, token, created_by)
     VALUES (core.ctx_tenant_id(), v_id, p_qr_token, core.ctx_user_id());
 
-    PERFORM core.audit('table.created', 'table', v_id, jsonb_build_object('label', p_label), p_branch_id);
+    PERFORM core.audit('table.created', 'table', v_id, jsonb_build_object('label', p_label, 'splitBill', coalesce(p_split_bill, false)), p_branch_id);
     RETURN v_id;
 END $$;
 
+DROP FUNCTION IF EXISTS app.table_update(uuid, int, uuid, text, int, boolean);
 CREATE OR REPLACE FUNCTION app.table_update(
-    p_id uuid, p_version int, p_area_id uuid, p_label text, p_seats int, p_is_active boolean
+    p_id uuid, p_version int, p_area_id uuid, p_label text, p_seats int, p_is_active boolean, p_split_bill boolean DEFAULT NULL
 )
 RETURNS int
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
@@ -201,7 +203,8 @@ BEGIN
     SELECT branch_id INTO v_branch FROM core.tables WHERE id = p_id AND archived_at IS NULL;
     PERFORM core.assert_branch(v_branch);
     BEGIN
-        UPDATE core.tables SET area_id = p_area_id, label = trim(p_label), seats = p_seats, is_active = p_is_active
+        UPDATE core.tables SET area_id = p_area_id, label = trim(p_label), seats = p_seats, is_active = p_is_active,
+                               split_bill_allowed = coalesce(p_split_bill, split_bill_allowed)
          WHERE id = p_id AND version = p_version RETURNING version INTO v_version;
     EXCEPTION
         WHEN unique_violation THEN
@@ -212,7 +215,7 @@ BEGIN
     IF v_version IS NULL THEN
         RAISE EXCEPTION 'This table was changed by someone else. Reload and try again.' USING ERRCODE = 'DC409', HINT = 'version_conflict';
     END IF;
-    PERFORM core.audit('table.updated', 'table', p_id, jsonb_build_object('label', p_label, 'active', p_is_active), v_branch);
+    PERFORM core.audit('table.updated', 'table', p_id, jsonb_build_object('label', p_label, 'active', p_is_active, 'splitBill', p_split_bill), v_branch);
     RETURN v_version;
 END $$;
 

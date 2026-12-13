@@ -499,6 +499,10 @@ BEGIN
         'whatsapp', app._guest_whatsapp(v_s.id),
         'voice', app._guest_voice(v_s.branch_id),
         'review', app._guest_review(v_s.id),
+        'split', jsonb_build_object('allowed', (SELECT t.split_bill_allowed FROM core.tables t WHERE t.id = v_s.table_id),
+                                    'preference', v_s.split_preference,
+                                    'phones', (SELECT count(DISTINCT o.guest_id) FROM core.orders o
+                                                WHERE o.session_id = v_s.id AND o.status <> 'cancelled' AND o.guest_id IS NOT NULL)),
         'orders', coalesce((SELECT jsonb_agg(app._order_doc(o.id, false) ORDER BY o.placed_at DESC)
                             FROM core.orders o WHERE o.session_id = v_s.id), '[]'),
         'openRequests', coalesce((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'kind', r.kind, 'status', r.status,
@@ -510,7 +514,8 @@ BEGIN
                  'billNumber', d->>'billNumber', 'status', d->>'status', 'subtotal', d->>'subtotal',
                  'serviceCharge', d->>'serviceCharge', 'tax', d->>'tax', 'total', d->>'total',
                  'paid', d->>'paid', 'remaining', d->>'remaining', 'items', d->'items', 'charges', d->'charges',
-                 'taxRegistration', d->>'taxRegistration', 'createdAt', d->>'createdAt')
+                 'taxRegistration', d->>'taxRegistration', 'createdAt', d->>'createdAt',
+                 'splitMode', d->>'splitMode', 'parts', d->'parts')
                FROM app._bill_doc(v_bill.id) d)
         END,
         -- ... or, until the cashier issues it, a live preview with the same maths.

@@ -25,6 +25,7 @@
 \i db/migrations/V013__kitchen_voice.sql
 \i db/migrations/V014__guest_voice.sql
 \i db/migrations/V015__reviews.sql
+\i db/migrations/V016__split_bills.sql
 
 \echo '== functions =='
 \i db/functions/R__10_core_authz.sql
@@ -43,6 +44,7 @@
 \i db/functions/R__50_app_billing.sql
 \i db/functions/R__51_app_taxes.sql
 \i db/functions/R__52_app_whatsapp.sql
+\i db/functions/R__53_app_split_bills.sql
 \i db/functions/R__60_app_reports.sql
 \i db/functions/R__70_platform.sql
 \i db/functions/R__71_platform_memberships.sql

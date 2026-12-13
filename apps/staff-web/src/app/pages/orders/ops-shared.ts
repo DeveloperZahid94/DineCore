@@ -39,7 +39,15 @@ export interface BillItem { description: string; quantity: number; unitPrice: st
 export interface BillPayment {
   id: string; method: string; amount: string; tendered: string; changeDue: string; status: 'completed' | 'reversed';
   recordedAt: string; recordedBy: string; reversalReason: string | null;
+  /** Which part of a split bill this paid (null = the bill as a whole). */
+  partNo?: number | null;
 }
+/** One person's share of a split bill. */
+export interface BillPart {
+  id: string; no: number; label: string; amount: string; paid: string; remaining: string; status: 'open' | 'paid';
+  items: { name: string; quantity: number; total: string }[];
+}
+export type SplitMode = 'equal' | 'by_guest' | 'custom';
 /** One tax or charge line on a bill (snapshot taken when the bill was issued). */
 export interface BillCharge { name: string; kind: 'tax' | 'charge'; rate: string; amount: string; included: boolean }
 export interface BillDoc {
@@ -50,6 +58,9 @@ export interface BillDoc {
   branchPhone: string | null; receiptFooter: string | null; restaurantName: string; currency: string;
   locale: string; timezone: string; createdBy: string | null; items: BillItem[]; payments: BillPayment[];
   charges: BillCharge[]; taxRegistration: string | null;
+  /** Split bills: allowed on this table? how it is split, and what the guests asked for. */
+  splitAllowed?: boolean; splitMode?: SplitMode | null; parts?: BillPart[];
+  splitPreference?: { mode: 'equal' | 'by_guest'; parts?: number } | null;
 }
 
 /** "16.000" -> "16", "7.500" -> "7.5" for display. */

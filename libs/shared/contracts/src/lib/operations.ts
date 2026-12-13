@@ -90,8 +90,10 @@ export const tableCreateSchema = z.object({
   areaId: z.uuid(),
   label: name(20),
   seats: z.number().int().min(1).max(50).default(4),
+  /** Guests at this table may split the bill (and the cashier can split it). */
+  splitBill: z.boolean().default(false),
 });
-export const tableUpdateSchema = tableCreateSchema.extend({ version, isActive: z.boolean() });
+export const tableUpdateSchema = tableCreateSchema.extend({ version, isActive: z.boolean(), splitBill: z.boolean().optional() });
 
 /** Floor plan: positions are percent of the area's canvas. */
 export const TABLE_SHAPES = ['square', 'round', 'rect'] as const;
@@ -331,6 +333,21 @@ export const guestRequestSchema = z.object({
   kind: z.enum(['waiter', 'bill', 'water', 'cutlery']),
   note: z.string().trim().max(200).nullish(),
 });
+/** Ask for the bill, optionally split (only on tables that allow it). */
+export const guestBillRequestSchema = z.object({
+  split: z.discriminatedUnion('mode', [
+    z.object({ mode: z.literal('equal'), parts: z.number().int().min(2).max(20) }),
+    z.object({ mode: z.literal('by_guest') }),
+  ]).nullish(),
+});
+export const billSplitSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('none') }),
+  z.object({ mode: z.literal('equal'), parts: z.number().int().min(2).max(20) }),
+  z.object({ mode: z.literal('by_guest') }),
+  z.object({ mode: z.literal('custom'), amounts: z.array(money).min(2).max(20) }),
+]);
+/** Paying one person's share. Amount omitted = everything that part still owes. */
+export const partPaymentSchema = z.object({ amount: money.optional(), tendered: money });
 export const conciergeSchema = z.object({ question: z.string().trim().min(2).max(300) });
 
 // ---------------------------------------------------------------- platform

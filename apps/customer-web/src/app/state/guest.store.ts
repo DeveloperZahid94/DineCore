@@ -51,14 +51,25 @@ export interface GuestSession {
   orders: GuestOrder[];
   openRequests: { id: string; kind: string; status: string }[];
   /** Issued by the cashier: itemised, with every tax line. */
-  bill: (BillBreakdown & { billNumber: string; status: string; paid: string; remaining: string; taxRegistration: string | null }) | null;
+  bill: (BillBreakdown & {
+    billNumber: string; status: string; paid: string; remaining: string; taxRegistration: string | null;
+    splitMode?: 'equal' | 'by_guest' | 'custom' | null; parts?: GuestBillPart[];
+  }) | null;
   /** Until the bill is issued: a live preview calculated by the server with the same rules. */
   estimate?: (BillBreakdown & { pricesIncludeTax: boolean }) | null;
   /** WhatsApp updates: offered when the restaurant has them on; phoneHint is set once this guest opted in. */
   whatsapp?: GuestWhatsApp;
   voice?: GuestVoice;
+  /** Split bills: offered only on tables that allow it. */
+  split?: { allowed: boolean; preference: SplitChoice | null; phones: number };
   /** This phone's rating of the visit (null until they rate). */
   review?: GuestReview | null;
+}
+
+export type SplitChoice = { mode: 'equal'; parts: number } | { mode: 'by_guest' };
+export interface GuestBillPart {
+  no: number; label: string; amount: string; paid: string; remaining: string; status: 'open' | 'paid'; mine: boolean;
+  items: { name: string; quantity: number; total: string }[];
 }
 
 export interface GuestReview { rating: number; food: number | null; service: number | null; tags: string[]; comment: string | null }
@@ -186,6 +197,13 @@ export class GuestStore {
         return res;
       })
       .finally(() => void this.loadSession().catch(() => undefined));
+  }
+
+  /** Ask for the bill; on tables that allow it, optionally split. */
+  requestBill(split: SplitChoice | null) {
+    return firstValueFrom(this.http.post(`${this.api}/api/v1/public/bill-request`, { split }, { headers: this.headers() })).finally(
+      () => void this.loadSession().catch(() => undefined),
+    );
   }
 
   async submitReview(review: GuestReview) {

@@ -13,7 +13,7 @@ interface Area { id: string; name: string; sortOrder: number; version: number }
 interface TableRow {
   id: string; areaId: string; label: string; seats: number; isActive: boolean; version: number;
   qrToken: string | null; qrUrl: string | null;
-  posX: number | null; posY: number | null; shape: PlanShape;
+  posX: number | null; posY: number | null; shape: PlanShape; splitBillAllowed: boolean;
   session: { id: string; status: string; guests: number } | null;
 }
 interface Placement { x: number; y: number; shape: PlanShape }
@@ -47,7 +47,7 @@ export class TablesPage {
   protected readonly areaEdit = signal<Area | 'new' | null>(null);
   protected areaName = '';
   protected readonly tableEdit = signal<TableRow | { new: true; areaId: string } | null>(null);
-  protected tableDraft = { areaId: '', label: '', seats: 4, isActive: true };
+  protected tableDraft = { areaId: '', label: '', seats: 4, isActive: true, splitBill: false };
   protected readonly confirm = signal<Confirm | null>(null);
 
   // Floor layout editor: draft positions until saved.
@@ -143,10 +143,10 @@ export class TablesPage {
     if (t === 'new') {
       const existing = this.floor()?.tables ?? [];
       const nums = existing.map((x) => Number(x.label)).filter((n) => Number.isFinite(n));
-      this.tableDraft = { areaId: areaId ?? this.areas()[0]?.id ?? '', label: String((nums.length ? Math.max(...nums) : 0) + 1), seats: 4, isActive: true };
+      this.tableDraft = { areaId: areaId ?? this.areas()[0]?.id ?? '', label: String((nums.length ? Math.max(...nums) : 0) + 1), seats: 4, isActive: true, splitBill: false };
       this.tableEdit.set({ new: true, areaId: this.tableDraft.areaId });
     } else {
-      this.tableDraft = { areaId: t.areaId, label: t.label, seats: t.seats, isActive: t.isActive };
+      this.tableDraft = { areaId: t.areaId, label: t.label, seats: t.seats, isActive: t.isActive, splitBill: t.splitBillAllowed };
       this.tableEdit.set(t);
     }
   }
@@ -158,7 +158,7 @@ export class TablesPage {
     const t = this.tableEdit();
     if (!t || !this.tableDraft.label.trim()) return;
     this.saving.set(true);
-    const body = { areaId: this.tableDraft.areaId, label: this.tableDraft.label.trim(), seats: Number(this.tableDraft.seats) || 1 };
+    const body = { areaId: this.tableDraft.areaId, label: this.tableDraft.label.trim(), seats: Number(this.tableDraft.seats) || 1, splitBill: this.tableDraft.splitBill };
     try {
       if ('new' in t) {
         await firstValueFrom(this.http.post(`${this.api}/api/v1/branches/${this.branches.currentId()}/tables`, body));
