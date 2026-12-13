@@ -37,7 +37,7 @@ BEGIN
     v_cat := app.category_create('Mains', '🍛', 1);
     r := app.menu_item_save(NULL, NULL, jsonb_build_object(
         'categoryId', v_cat, 'stationId', v_station, 'name', 'Karahi', 'description', 'Classic',
-        'basePrice', '1000', 'tags', jsonb_build_array('spicy'),
+        'basePrice', '1000', 'tags', jsonb_build_array('spicy', 'non_veg'), 'allergens', jsonb_build_array('milk', 'gluten'),
         'variants', jsonb_build_array(jsonb_build_object('name', 'Half', 'price', '1000'),
                                       jsonb_build_object('name', 'Full', 'price', '1800')),
         'addOnGroups', jsonb_build_array(
@@ -53,6 +53,18 @@ BEGIN
     SELECT (o->>'id')::uuid INTO v_opt_done FROM jsonb_array_elements(app.menu_admin_get()->'items'->0->'addOnGroups') grp,
            jsonb_array_elements(grp->'options') o WHERE o->>'name' = 'Medium';
     IF v_variant_full IS NULL OR v_opt_naan IS NULL OR v_opt_done IS NULL THEN RAISE EXCEPTION 'FAIL setup: menu ids'; END IF;
+
+    -- A dish is either vegetarian or not; allergens must come from the standard list.
+    BEGIN
+        PERFORM app.menu_item_save(NULL, NULL, jsonb_build_object('categoryId', v_cat, 'name', 'X', 'basePrice', '1',
+                                                                  'tags', jsonb_build_array('veg', 'non_veg')));
+        RAISE EXCEPTION 'FAIL 1b: veg + non-veg accepted';
+    EXCEPTION WHEN SQLSTATE 'DC400' THEN NULL; END;
+    BEGIN
+        PERFORM app.menu_item_save(NULL, NULL, jsonb_build_object('categoryId', v_cat, 'name', 'X', 'basePrice', '1',
+                                                                  'allergens', jsonb_build_array('kryptonite')));
+        RAISE EXCEPTION 'FAIL 1c: unknown allergen accepted';
+    EXCEPTION WHEN check_violation THEN NULL; END;
 
     -- Unsafe media URL rejected
     BEGIN
@@ -123,6 +135,16 @@ BEGIN
     PERFORM set_config('app.session_id', g.session_id::text, true);
 
     IF jsonb_array_length(app.guest_menu()->'items') <> 1 THEN RAISE EXCEPTION 'FAIL 9: guest menu'; END IF;
+    r := app.guest_menu()->'items'->0;
+    IF r->'allergens' <> '["gluten","milk"]'::jsonb OR NOT (r->'tags' ? 'non_veg') OR r->'popularAddOnIds' <> '[]'::jsonb THEN
+        RAISE EXCEPTION 'FAIL 9b: guest menu diet & allergen info %', r;
+    END IF;
+    -- "Ordered together" needs real history (>= 2 tables): none yet, and a bounded input.
+    IF app.guest_suggestions(ARRAY[v_item]) <> '[]'::jsonb THEN RAISE EXCEPTION 'FAIL 9c: suggestions without history'; END IF;
+    BEGIN
+        PERFORM app.guest_suggestions(array_fill(v_item, ARRAY[31]));
+        RAISE EXCEPTION 'FAIL 9d: unbounded suggestions input';
+    EXCEPTION WHEN SQLSTATE 'DC400' THEN NULL; END;
 
     -- Missing required option rejected
     BEGIN
@@ -275,6 +297,9 @@ BEGIN
     IF jsonb_array_length(app.menu_admin_get()->'items') <> 0 THEN RAISE EXCEPTION 'FAIL 35: cross-tenant menu'; END IF;
     BEGIN PERFORM app.payment_record((bill->>'id')::uuid, '1', '1', gen_random_uuid()); RAISE EXCEPTION 'FAIL 36: cross-tenant payment';
     EXCEPTION WHEN SQLSTATE 'DC404' THEN NULL; END;
+    -- Suggestions are guest-only (staff of B, or anyone without a table session, get nothing).
+    BEGIN PERFORM app.guest_suggestions(ARRAY[v_item]); RAISE EXCEPTION 'FAIL 36e: suggestions without a guest session';
+    EXCEPTION WHEN SQLSTATE 'DC401' THEN NULL; END;
     -- Tax settings are per restaurant: B sees none of A's, and B's changes never reach A.
     r := app.tax_settings_get();
     IF jsonb_array_length(r->'rules') <> 0 THEN RAISE EXCEPTION 'FAIL 36b: cross-tenant tax rules %', r->'rules'; END IF;

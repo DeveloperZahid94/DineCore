@@ -9,10 +9,14 @@ import {
 import type { DietaryTag, PublicMenuItem } from '@dinecore/contracts';
 import { toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe, SpotlightDirective, TiltDirective, type IconName } from '@dinecore/ui';
+import { DIET_TAGS, dietOf } from './diet';
+import { DietMarkComponent } from './diet-mark.component';
 
 export const TAG_META: Record<DietaryTag, { label: string; icon: IconName; tone: string }> = {
   veg: { label: 'Vegetarian', icon: 'leaf', tone: 'veg' },
   vegan: { label: 'Vegan', icon: 'leaf', tone: 'veg' },
+  egg: { label: 'Contains egg', icon: 'alert', tone: 'neutral' },
+  non_veg: { label: 'Non-veg', icon: 'cutlery', tone: 'neutral' },
   spicy: { label: 'Spicy', icon: 'flame', tone: 'spicy' },
   gluten_free: { label: 'Gluten-free', icon: 'wheat', tone: 'neutral' },
   contains_nuts: { label: 'Contains nuts', icon: 'alert', tone: 'warn' },
@@ -22,7 +26,7 @@ export const TAG_META: Record<DietaryTag, { label: string; icon: IconName; tone:
 
 @Component({
   selector: 'dc-item-card',
-  imports: [MoneyPipe, TiltDirective, SpotlightDirective, IconComponent],
+  imports: [MoneyPipe, TiltDirective, SpotlightDirective, IconComponent, DietMarkComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class]': '"card card--" + variant()' },
   template: `
@@ -53,6 +57,9 @@ export const TAG_META: Record<DietaryTag, { label: string; icon: IconName; tone:
           </div>
         }
         <span class="glare" aria-hidden="true"></span>
+        @if (item().popularRank; as rank) {
+          <span class="badge-pop"><dc-icon name="trend" [size]="12" [stroke]="2.4" />{{ rank === 1 ? 'Best seller' : 'Popular' }}</span>
+        }
         @if (item().modelUrl) {
           <span class="badge-3d"><dc-icon name="box" [size]="12" [stroke]="2.2" /> 3D · AR</span>
         }
@@ -67,7 +74,7 @@ export const TAG_META: Record<DietaryTag, { label: string; icon: IconName; tone:
             </span>
           }
         </div>
-        <h3 class="name">{{ item().name }}</h3>
+        <h3 class="name">@if (diet(); as d) { <dc-diet-mark [diet]="d" /> }{{ item().name }}</h3>
         <p class="desc">{{ item().description }}</p>
         <div class="foot">
           <span class="price">
@@ -97,7 +104,9 @@ export class ItemCardComponent {
 
   protected readonly tagMeta = TAG_META;
   protected readonly imgFailed = signal(false);
-  protected readonly visibleTags = computed(() => this.item().tags.slice(0, 2));
+  /** The diet is shown as the mark next to the name, so the chips show the other tags. */
+  protected readonly visibleTags = computed(() => this.item().tags.filter((t) => !DIET_TAGS.includes(t)).slice(0, 2));
+  protected readonly diet = computed(() => dietOf(this.item()));
   protected readonly price = computed(() => {
     const prices = [
       this.item().basePrice,

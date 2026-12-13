@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { io, type Socket } from 'socket.io-client';
-import type { PlaceOrder, PublicMenu } from '@dinecore/contracts';
+import type { GuestSuggestion, PlaceOrder, PublicMenu } from '@dinecore/contracts';
 import { API_URL, mediaUrl } from '@dinecore/web-core';
 import { DEMO_MENU } from '../data/demo-menu';
 
@@ -108,6 +108,18 @@ export class GuestStore {
     menu.restaurant.logoUrl = mediaUrl(this.api, menu.restaurant.logoUrl);
     this.menu.set(menu);
     this.connect();
+  }
+
+  /** "Often ordered together" for the cart (live tables only; aggregates, no personal data). */
+  async suggestions(itemIds: readonly string[]): Promise<GuestSuggestion[]> {
+    if (this.mode() === 'demo' || !this.stored() || itemIds.length === 0) return [];
+    const res = await firstValueFrom(
+      this.http.get<{ items: GuestSuggestion[] }>(`${this.api}/api/v1/public/suggestions`, {
+        headers: this.headers(),
+        params: { items: [...new Set(itemIds)].slice(0, 30).join(',') },
+      }),
+    );
+    return res.items;
   }
 
   async loadSession() {

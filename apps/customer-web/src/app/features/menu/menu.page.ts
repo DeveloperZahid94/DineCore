@@ -14,8 +14,10 @@ import {
 import { DOCUMENT } from '@angular/common';
 import { Router } from '@angular/router';
 import { errorMessage } from '@dinecore/web-core';
-import type { PublicMenuItem } from '@dinecore/contracts';
-import { AuroraComponent, IconComponent, MoneyPipe, SceneComponent } from '@dinecore/ui';
+import { ALLERGENS, ALLERGEN_LABELS, type PublicMenuItem } from '@dinecore/contracts';
+import { AuroraComponent, IconComponent, MoneyPipe, SceneComponent, SheetComponent } from '@dinecore/ui';
+import { MenuFilters, matchesFilters } from './menu-filters';
+import { DietMarkComponent } from './diet-mark.component';
 import { DEMO_MENU } from '../../data/demo-menu';
 import { GuestStore } from '../../state/guest.store';
 import { OrdersSheetComponent } from './orders-sheet.component';
@@ -47,6 +49,8 @@ const PROMPTS = [
     AuroraComponent,
     SceneComponent,
     IconComponent,
+    SheetComponent,
+    DietMarkComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './menu.page.html',
@@ -67,12 +71,29 @@ export class MenuPage {
   protected readonly menu = computed(() => this.store.menu() ?? DEMO_MENU);
   protected readonly currency = computed(() => this.menu().restaurant.currency);
   protected readonly locale = computed(() => this.menu().restaurant.locale);
+  protected readonly filters = inject(MenuFilters);
+  protected readonly allergens = ALLERGENS;
+  protected readonly allergenLabels = ALLERGEN_LABELS;
+  protected readonly allergySheet = signal(false);
+  /** Every dish that passes the guest's veg / non-veg and allergy filters. */
+  private readonly visibleItems = computed(() => {
+    const diet = this.filters.diet();
+    const avoid = this.filters.avoid();
+    return this.menu().items.filter((i) => matchesFilters(i, diet, avoid));
+  });
+  protected readonly hiddenCount = computed(() => this.menu().items.length - this.visibleItems().length);
   protected readonly picks = computed(() =>
-    this.menu().items.filter((i) => i.available && (i.tags.includes('chef_pick') || i.modelUrl)),
+    this.visibleItems().filter((i) => i.available && (i.tags.includes('chef_pick') || i.modelUrl)),
+  );
+  /** "Popular right now": this branch's best sellers, best first. */
+  protected readonly popular = computed(() =>
+    this.visibleItems()
+      .filter((i) => i.available && i.popularRank)
+      .sort((a, b) => (a.popularRank ?? 99) - (b.popularRank ?? 99)),
   );
   protected readonly sections = computed(() =>
     this.menu()
-      .categories.map((c) => ({ ...c, items: this.menu().items.filter((i) => i.categoryId === c.id) }))
+      .categories.map((c) => ({ ...c, items: this.visibleItems().filter((i) => i.categoryId === c.id) }))
       .filter((s) => s.items.length > 0),
   );
   /** The dish that opens the menu: first chef's pick with a photo, else any available dish with one. */

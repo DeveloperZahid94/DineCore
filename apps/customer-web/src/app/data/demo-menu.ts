@@ -1,4 +1,22 @@
-import type { PublicMenu } from '@dinecore/contracts';
+import type { Allergen, DietaryTag, PublicMenu, PublicMenuItem } from '@dinecore/contracts';
+
+type DemoItem = Omit<PublicMenuItem, 'allergens' | 'popularRank' | 'popularAddOnIds'>;
+
+/** Diet marks, allergens and "popular" data for the demo (live menus get these from the server). */
+const EXTRA: Record<string, { diet: DietaryTag; allergens: Allergen[]; popularRank?: number; popularAddOnIds?: string[] }> = {
+  'i-karahi': { diet: 'non_veg', allergens: ['milk'], popularRank: 1, popularAddOnIds: ['o-garlic'] },
+  'i-boti': { diet: 'non_veg', allergens: ['milk', 'mustard'], popularRank: 2 },
+  'i-steak': { diet: 'non_veg', allergens: ['milk'], popularRank: 4 },
+  'i-pulao': { diet: 'non_veg', allergens: [] },
+  'i-avocado': { diet: 'vegan', allergens: ['sesame'] },
+  'i-poke': { diet: 'non_veg', allergens: ['fish', 'soy', 'sesame'] },
+  'i-linguine': { diet: 'non_veg', allergens: ['crustaceans', 'gluten', 'milk'] },
+  'i-smash': { diet: 'non_veg', allergens: ['gluten', 'milk', 'eggs', 'sesame'], popularRank: 3, popularAddOnIds: ['o-cheese'] },
+  'i-classic': { diet: 'non_veg', allergens: ['gluten', 'milk', 'sesame'] },
+  'i-pizza': { diet: 'non_veg', allergens: ['gluten', 'milk'] },
+  'i-donut': { diet: 'egg', allergens: ['gluten', 'milk', 'eggs'], popularRank: 5 },
+  'i-mocktail': { diet: 'vegan', allergens: [] },
+};
 
 /**
  * DEMO DATA — replaced by GET /api/v1/public/menu in Phase 3.
@@ -22,7 +40,7 @@ const naan = {
   ],
 };
 
-export const DEMO_MENU: PublicMenu = {
+const RAW: Omit<PublicMenu, 'items'> & { items: DemoItem[] } = {
   restaurant: {
     name: 'Spice Route',
     tagline: 'Fire, smoke & slow-cooked stories',
@@ -290,4 +308,19 @@ export const DEMO_MENU: PublicMenu = {
       available: true,
     },
   ],
+};
+
+export const DEMO_MENU: PublicMenu = {
+  ...RAW,
+  items: RAW.items.map((i) => {
+    const x = EXTRA[i.id];
+    return {
+      ...i,
+      // One diet mark per dish: drop any other diet tag before adding the demo's.
+      tags: x ? [x.diet, ...i.tags.filter((t) => !['veg', 'vegan', 'egg', 'non_veg'].includes(t))] : i.tags,
+      allergens: x?.allergens ?? [],
+      popularRank: x?.popularRank ?? null,
+      popularAddOnIds: x?.popularAddOnIds ?? [],
+    };
+  }),
 };

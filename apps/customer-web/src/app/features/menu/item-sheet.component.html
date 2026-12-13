@@ -50,7 +50,7 @@
       <!-- Details & configuration -->
       <section class="details">
         <div class="tags">
-          @for (t of it.tags; track t) {
+          @for (t of chipTags(); track t) {
             <span class="tag" [attr.data-tone]="tagMeta[t].tone"
               ><dc-icon [name]="tagMeta[t].icon" [size]="13" [stroke]="2.2" />
               {{ tagMeta[t].label }}</span
@@ -58,6 +58,11 @@
           }
         </div>
         <h2 class="title">{{ it.name }}</h2>
+        @if (diet(); as d) {
+          <p class="diet"><dc-diet-mark [diet]="d" />{{ dietLabel[d] }}@if (it.popularRank === 1) { · <strong>Best seller here</strong> } @else if (it.popularRank) { · <strong>Popular here</strong> }</p>
+        } @else if (it.popularRank) {
+          <p class="diet"><dc-icon name="trend" [size]="15" /><strong>{{ it.popularRank === 1 ? 'Best seller here' : 'Popular here' }}</strong></p>
+        }
         <p class="desc">{{ it.description }}</p>
         <ul class="facts" aria-label="Details">
           @if (it.prepMinutes) {
@@ -67,6 +72,17 @@
             <li><dc-icon name="flame" [size]="15" /> {{ it.calories }} kcal</li>
           }
         </ul>
+
+        <!-- Allergens: always shown, so "nothing listed" is explicit rather than silent. -->
+        <section class="allergens" aria-label="Allergens">
+          <dc-icon name="alert" [size]="18" />
+          @if (allergenNames().length) {
+            <p><strong>Contains:</strong> {{ allergenNames().join(', ') }}</p>
+          } @else {
+            <p>No major allergens listed for this dish.</p>
+          }
+          <small>Allergies? Please tell our staff before ordering.</small>
+        </section>
 
         @if (pairing(); as p) {
           <button type="button" class="pairing" (click)="openItem.emit(p)">
@@ -123,6 +139,7 @@
                 >
                   <span class="check" aria-hidden="true"><dc-icon [name]="isSelected(o.id) ? 'check' : 'plus'" [size]="15" [stroke]="2.4" /></span>
                   {{ o.name }}
+                  @if (isPopularOption(o.id)) { <span class="chip-pop">Popular</span> }
                   @if (minor(o.price) > 0) {
                     <span class="chip-price"
                       >+{{

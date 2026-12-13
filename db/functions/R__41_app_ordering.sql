@@ -47,13 +47,38 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_s  core.table_sessions;
-    v_t  core.tenants%ROWTYPE;
-    v_b  core.branches%ROWTYPE;
+    v_s      core.table_sessions;
+    v_t      core.tenants%ROWTYPE;
+    v_b      core.branches%ROWTYPE;
+    v_pop    jsonb;
+    v_addons jsonb;
 BEGIN
     v_s := app._require_guest(false);
     SELECT * INTO v_t FROM core.tenants  WHERE id = v_s.tenant_id;
     SELECT * INTO v_b FROM core.branches WHERE id = v_s.branch_id;
+
+    -- "Popular": this branch's top sellers over 30 days (at least 3 ordered), rank 1 = best seller.
+    SELECT coalesce(jsonb_object_agg(x.menu_item_id, x.rk), '{}') INTO v_pop
+      FROM (SELECT oi.menu_item_id, row_number() OVER (ORDER BY sum(oi.quantity) DESC) AS rk
+              FROM core.order_items oi JOIN core.orders o ON o.id = oi.order_id
+             WHERE o.branch_id = v_s.branch_id AND o.placed_at > now() - interval '30 days'
+               AND o.status <> 'cancelled' AND oi.status <> 'cancelled'
+             GROUP BY oi.menu_item_id HAVING sum(oi.quantity) >= 3
+             ORDER BY sum(oi.quantity) DESC LIMIT 6) x;
+
+    -- Favourite add-ons per dish (chosen on at least 2 orders in 90 days), most popular first.
+    SELECT coalesce(jsonb_object_agg(y.menu_item_id, y.ids), '{}') INTO v_addons
+      FROM (SELECT z.menu_item_id, jsonb_agg(z.option_id ORDER BY z.n DESC) AS ids
+              FROM (SELECT oi.menu_item_id, op.option_id, count(*) AS n,
+                           row_number() OVER (PARTITION BY oi.menu_item_id ORDER BY count(*) DESC) AS r
+                      FROM core.order_items oi
+                      JOIN core.orders o ON o.id = oi.order_id
+                      JOIN core.order_item_options op ON op.order_item_id = oi.id
+                     WHERE o.branch_id = v_s.branch_id AND o.placed_at > now() - interval '90 days'
+                       AND o.status <> 'cancelled' AND oi.status <> 'cancelled'
+                     GROUP BY oi.menu_item_id, op.option_id HAVING count(*) >= 2) z
+             WHERE z.r <= 2 GROUP BY z.menu_item_id) y;
+
     RETURN jsonb_build_object(
         'restaurant', jsonb_build_object('name', v_t.name, 'tagline', v_t.settings->>'tagline', 'currency', v_t.currency,
                                          'locale', v_t.locale, 'brandColor', v_t.brand_color, 'logoUrl', v_t.logo_url),
@@ -68,6 +93,9 @@ BEGIN
                 'id', i.id, 'categoryId', i.category_id, 'name', i.name, 'description', i.description,
                 'imageUrl', i.image_url, 'modelUrl', i.model_url, 'basePrice', i.base_price::text,
                 'tags', to_jsonb(i.tags), 'prepMinutes', i.prep_minutes, 'calories', i.calories,
+                'allergens', to_jsonb(i.allergens),
+                'popularRank', (v_pop->>i.id::text)::int,
+                'popularAddOnIds', coalesce(v_addons->i.id::text, '[]'),
                 'available', i.is_available AND NOT EXISTS (
                     SELECT 1 FROM core.menu_item_branch_settings s
                     WHERE s.item_id = i.id AND s.branch_id = v_s.branch_id AND NOT s.is_available),

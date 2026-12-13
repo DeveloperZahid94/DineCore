@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { emailSchema, passwordSchema } from './auth';
+import { allergenSchema } from './menu';
 
 const name = (max = 100) => z.string().trim().min(1).max(max);
 const money = z.string().trim().regex(/^\d{1,10}(\.\d{1,2})?$/, 'Enter an amount like 1250 or 1250.50');
@@ -100,7 +101,7 @@ export const stationSchema = z.object({
 export const stationUpdateSchema = stationSchema.extend({ version });
 
 // ---------------------------------------------------------------- menu
-export const DIETARY_TAGS = ['veg', 'vegan', 'spicy', 'gluten_free', 'contains_nuts', 'chef_pick', 'new'] as const;
+export const DIETARY_TAGS = ['veg', 'vegan', 'egg', 'non_veg', 'spicy', 'gluten_free', 'contains_nuts', 'chef_pick', 'new'] as const;
 
 export const categorySchema = z.object({
   name: name(60),
@@ -123,7 +124,12 @@ export const menuItemSchema = z.object({
   imageUrl: mediaUrl,
   modelUrl: mediaUrl,
   basePrice: money,
-  tags: z.array(z.enum(DIETARY_TAGS)).max(7).default([]),
+  tags: z
+    .array(z.enum(DIETARY_TAGS))
+    .max(9)
+    .default([])
+    .refine((t) => !(t.includes('non_veg') && (t.includes('veg') || t.includes('vegan'))), 'A dish cannot be both vegetarian and non-vegetarian'),
+  allergens: z.array(allergenSchema).max(14).default([]),
   prepMinutes: z.number().int().min(0).max(240).nullish(),
   calories: z.number().int().min(0).max(10000).nullish(),
   isAvailable: z.boolean().default(true),

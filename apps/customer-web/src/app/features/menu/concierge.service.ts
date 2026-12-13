@@ -9,10 +9,10 @@ export interface ConciergeAnswer {
   source: 'ai' | 'device';
 }
 
-const isCategory = (menu: PublicMenu, item: PublicMenuItem, pattern: RegExp) =>
+export const isCategory = (menu: PublicMenu, item: PublicMenuItem, pattern: RegExp) =>
   pattern.test(menu.categories.find((c) => c.id === item.categoryId)?.name ?? '');
-const DESSERT = /dessert|sweet|cake|ice/i;
-const DRINK = /drink|beverage|bar|juice|shake|coffee|tea|mocktail/i;
+export const DESSERT = /dessert|sweet|cake|ice/i;
+export const DRINK = /drink|beverage|bar|juice|shake|coffee|tea|mocktail/i;
 
 /**
  * Menu concierge. Live tables ask Claude through the API (server-side key,

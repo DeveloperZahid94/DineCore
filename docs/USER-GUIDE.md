@@ -136,6 +136,15 @@ Your new restaurant starts on a 30-day trial plan (1 branch, 15 tables, 10 staff
 
 The example bill on the right shows the result as you type. These settings apply to every bill in every branch. Bills that were already issued keep the taxes they were issued with.
 
+**Mark each dish's diet and allergens.** In **Menu**, open a dish and choose its **Diet** (Veg, Vegan, Egg or Non-veg), plus any of the 14 major **allergens** it contains. Guests then see the familiar veg / non-veg mark and an allergen box on each dish, and can filter the menu with **Veg**, **Non-veg** and **Allergies** (hide dishes that contain…). Unmarked dishes are hidden when a veg / non-veg filter is on, because they aren't confirmed.
+
+**Popular dishes and smart suggestions work by themselves.** DineCore uses each branch's real orders:
+- **Popular now** and **Best seller** badges show the branch's top sellers over the last 30 days.
+- **Popular** labels in the dish sheet mark the extras guests choose most often.
+- **Complete your meal** in the cart offers a popular extra for a dish already in the cart, dishes other tables ordered together with it, and a drink or dessert if the order has none.
+
+With a brand-new menu there's no order history yet, so these appear after a few days of orders. **Chef's pick** (a tag you set) remains your own recommendation.
+
 **Guests see their bill on the phone.** In **My orders**, guests see an itemised bill with every tax and charge, marked **Preview**. Once the cashier generates the bill, it shows the bill number and becomes final.
 
 ---

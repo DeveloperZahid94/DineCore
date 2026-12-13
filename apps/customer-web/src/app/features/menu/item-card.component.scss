@@ -296,3 +296,12 @@
     margin-top: var(--dc-space-2);
   } // keep text grouped at the bottom, over the gradient
 }
+
+// Best seller / popular badge on the photo.
+.badge-pop {
+  position: absolute; top: 10px; left: 10px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: var(--dc-radius-pill);
+  background: var(--dc-gradient); color: var(--dc-brand-ink); font-size: 0.7rem; font-weight: 800; letter-spacing: 0.02em;
+  box-shadow: 0 6px 18px -6px var(--dc-brand);
+}
+.name dc-diet-mark { margin-right: 8px; vertical-align: -2px; }

@@ -91,9 +91,34 @@
     </div>
   </section>
 
-  <!-- Sticky category navigation -->
+  @if (popular().length > 1) {
+    <section class="picks" aria-labelledby="popular-title">
+      <div class="section-head">
+        <h2 id="popular-title"><span class="poster">Popular</span> <span class="poster outline">now</span></h2>
+        <span class="hint">Most ordered here</span>
+      </div>
+      <div class="carousel dc-no-scrollbar">
+        @for (it of popular(); track it.id) {
+          <dc-item-card variant="feature" [item]="it" [currency]="currency()" [locale]="locale()" (selected)="openItem($event)" />
+        }
+      </div>
+    </section>
+  }
+
+  <!-- Sticky category navigation, with quick diet & allergy filters first -->
   <nav class="cats" aria-label="Menu categories">
     <div class="cats-track dc-no-scrollbar">
+      <div class="filters" role="group" aria-label="Filters">
+        <button type="button" class="cat filter" [class.on]="filters.diet() === 'veg'" [attr.aria-pressed]="filters.diet() === 'veg'" (click)="filters.toggleDiet('veg')">
+          <dc-diet-mark diet="veg" aria-hidden="true" />Veg
+        </button>
+        <button type="button" class="cat filter" [class.on]="filters.diet() === 'non_veg'" [attr.aria-pressed]="filters.diet() === 'non_veg'" (click)="filters.toggleDiet('non_veg')">
+          <dc-diet-mark diet="non_veg" aria-hidden="true" />Non-veg
+        </button>
+        <button type="button" class="cat filter" [class.on]="filters.avoid().length > 0" (click)="allergySheet.set(true)">
+          <dc-icon name="alert" [size]="15" />Allergies@if (filters.avoid().length) { <span class="n">{{ filters.avoid().length }}</span> }
+        </button>
+      </div>
       @for (c of sections(); track c.id) {
       <button
         #chip
@@ -110,6 +135,14 @@
       }
     </div>
   </nav>
+
+  @if (filters.active()) {
+    <p class="filter-note" role="status">
+      @if (sections().length) { Showing dishes that match your filters · {{ hiddenCount() }} hidden. }
+      @else { No dishes match your filters. }
+      <button type="button" (click)="filters.clear()">Clear filters</button>
+    </p>
+  }
 
   <!-- Menu sections -->
   @for (s of sections(); track s.id) {
@@ -176,6 +209,24 @@
   (closed)="selectedItem.set(null)"
   (openItem)="openItem($event)"
 />
+<dc-sheet [open]="allergySheet()" label="Allergy filter" (closed)="allergySheet.set(false)">
+  <div class="allergy-sheet">
+    <h2>Hide dishes that contain…</h2>
+    <p class="dc-faint">Based on the allergen information the restaurant provides. If your allergy is serious, please also tell our staff.</p>
+    <div class="allergy-grid">
+      @for (a of allergens; track a) {
+        <button type="button" class="allergy" [class.on]="filters.avoid().includes(a)" [attr.aria-pressed]="filters.avoid().includes(a)" (click)="filters.toggleAvoid(a)">
+          <dc-icon [name]="filters.avoid().includes(a) ? 'check' : 'plus'" [size]="15" />{{ allergenLabels[a] }}
+        </button>
+      }
+    </div>
+    <div class="allergy-actions">
+      <button type="button" class="ghost" (click)="filters.avoid.set([])">Clear</button>
+      <button type="button" class="primary" (click)="allergySheet.set(false)">Show {{ menu().items.length - hiddenCount() }} dishes</button>
+    </div>
+  </div>
+</dc-sheet>
+
 <dc-concierge-sheet
   [open]="conciergeOpen()"
   [menu]="menu()"
@@ -188,7 +239,9 @@
   [currency]="currency()"
   [locale]="locale()"
   [tableLabel]="menu().table.label + ' · ' + menu().table.branchName"
+  [menu]="menu()"
   (closed)="cartOpen.set(false)"
   (ordersRequested)="showOrders()"
+  (openItem)="cartOpen.set(false); openItem($event)"
 />
 <dc-orders-sheet [open]="ordersOpen()" [currency]="currency()" [locale]="locale()" (closed)="ordersOpen.set(false)" />

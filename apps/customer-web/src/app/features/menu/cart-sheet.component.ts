@@ -1,8 +1,12 @@
-import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import type { GuestSuggestion, PublicMenu, PublicMenuItem } from '@dinecore/contracts';
+import { toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
 import { errorMessage, newIdempotencyKey } from '@dinecore/web-core';
 import { CartStore, type CartLine } from '../../state/cart.store';
 import { GuestStore } from '../../state/guest.store';
+import { MenuFilters, matchesFilters } from './menu-filters';
+import { buildUpsells, isQuickAdd, type Upsell } from './upsell';
 
 @Component({
   selector: 'dc-cart-sheet',
@@ -41,6 +45,29 @@ import { GuestStore } from '../../state/guest.store';
               </li>
             }
           </ul>
+
+          <!-- Smart upselling: based on what is in the cart -->
+          @if (upsells().length) {
+            <section class="upsell" aria-labelledby="upsell-title">
+              <h3 id="upsell-title"><dc-icon name="sparkles" [size]="16" />Complete your meal</h3>
+              <ul>
+                @for (u of upsells(); track u.kind + u.item.id + (u.kind === 'addon' ? u.optionId : '')) {
+                  <li class="up">
+                    @if (u.kind === 'dish' && u.item.imageUrl) { <img [src]="u.item.imageUrl" alt="" /> }
+                    @else { <span class="up-ico" aria-hidden="true"><dc-icon [name]="u.kind === 'addon' ? 'plus' : 'utensils'" [size]="18" /></span> }
+                    <div class="up-info">
+                      <strong>{{ u.kind === 'addon' ? u.optionName : u.item.name }}</strong>
+                      <span>{{ u.reason }}</span>
+                    </div>
+                    <span class="up-price">+{{ upsellPrice(u) | money: currency() : locale() }}</span>
+                    <button type="button" class="up-add" (click)="takeUpsell(u)" [attr.aria-label]="'Add ' + (u.kind === 'addon' ? u.optionName : u.item.name)">
+                      <dc-icon name="plus" [size]="18" />
+                    </button>
+                  </li>
+                }
+              </ul>
+            </section>
+          }
 
           <label class="order-note">
             <span>Note for the kitchen</span>
@@ -85,6 +112,9 @@ export class CartSheetComponent {
   readonly tableLabel = input('');
   readonly closed = output<void>();
   readonly ordersRequested = output<void>();
+  readonly menu = input<PublicMenu | null>(null);
+  /** A suggested dish needs choices (size, required options): open its sheet. */
+  readonly openItem = output<PublicMenuItem>();
 
   protected readonly cart = inject(CartStore);
   private readonly guest = inject(GuestStore);
@@ -94,10 +124,43 @@ export class CartSheetComponent {
   protected readonly error = signal('');
   protected readonly note = signal('');
 
+  private readonly filters = inject(MenuFilters);
+  private readonly together = signal<GuestSuggestion[]>([]);
+  protected readonly upsells = computed(() => {
+    const menu = this.menu();
+    if (!menu) return [];
+    const diet = this.filters.diet();
+    const avoid = this.filters.avoid();
+    return buildUpsells(menu, this.cart.lines(), this.together(), (i) => matchesFilters(i, diet, avoid));
+  });
+
+  protected upsellPrice(u: Upsell) {
+    return toMinor(u.kind === 'addon' ? u.optionPrice : (u.item.variants[0]?.price ?? u.item.basePrice));
+  }
+
+  protected takeUpsell(u: Upsell) {
+    if (u.kind === 'addon') {
+      this.cart.addOption(u.lineKey, u.item, u.optionId);
+    } else if (isQuickAdd(u.item)) {
+      this.cart.add(u.item, { variantId: u.item.variants[0]?.id ?? null, addOnIds: [], note: '', quantity: 1 });
+    } else {
+      this.openItem.emit(u.item);
+    }
+  }
+
   /** One idempotency key per order attempt; changing the cart starts a new attempt. */
   private attemptKey: string | null = null;
 
   constructor() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    effect(() => {
+      const ids = this.open() ? [...new Set(this.cart.lines().map((l) => l.itemId))].sort() : [];
+      clearTimeout(timer);
+      if (ids.length === 0) return this.together.set([]);
+      timer = setTimeout(() => {
+        this.guest.suggestions(ids).then((s) => this.together.set(s), () => this.together.set([]));
+      }, 350);
+    });
     effect(() => {
       this.cart.lines();
       this.attemptKey = null;

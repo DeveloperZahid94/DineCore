@@ -483,3 +483,24 @@ button.table-pill { cursor: pointer; color: inherit; }
   animation: spin 1s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+// ------------------------------------------------------------ filters
+.filters { display: contents; }
+.cat.filter { gap: 7px; .n { min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--dc-brand-ink); color: var(--dc-brand-2); font-size: 0.7rem; text-align: center; } }
+.cat.filter + .cat:not(.filter) { margin-left: 10px; }
+.filter-note {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: var(--dc-space-4) var(--dc-gutter) 0;
+  font-size: var(--dc-text-sm); color: var(--dc-text-muted);
+  button { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--dc-border-strong); background: var(--dc-glass); color: var(--dc-text); font-weight: 700; cursor: pointer; }
+}
+.allergy-sheet { display: flex; flex-direction: column; gap: 12px; padding: 28px var(--dc-gutter) 24px;
+  h2 { font-size: var(--dc-text-xl); padding-right: 48px; } p { font-size: var(--dc-text-sm); } }
+.allergy-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.allergy {
+  display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 14px; border-radius: var(--dc-radius-md);
+  border: 1px solid var(--dc-border); background: var(--dc-surface); color: var(--dc-text-muted); font-weight: 700; cursor: pointer; text-align: left;
+  &.on { border-color: color-mix(in oklab, var(--dc-danger) 60%, transparent); background: color-mix(in oklab, var(--dc-danger) 14%, transparent); color: var(--dc-text); }
+}
+.allergy-actions { display: flex; gap: 10px; margin-top: 8px;
+  button { flex: 1; min-height: 52px; border-radius: 999px; font-weight: 800; cursor: pointer; border: 1px solid var(--dc-border-strong); background: var(--dc-glass); color: var(--dc-text); }
+  .primary { flex: 2; border: 0; background: var(--dc-gradient); color: var(--dc-brand-ink); } }

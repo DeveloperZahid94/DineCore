@@ -11,6 +11,7 @@ export interface AdminItem {
   modelUrl: string | null;
   basePrice: string;
   tags: string[];
+  allergens: string[];
   prepMinutes: number | null;
   calories: number | null;
   isAvailable: boolean;
@@ -25,6 +26,8 @@ export interface Station { id: string; name: string; color: string; sortOrder: n
 export interface AdminMenu { categories: AdminCategory[]; stations: Station[]; items: AdminItem[] }
 
 export const TAG_LABELS: Record<string, string> = {
-  veg: 'Vegetarian', vegan: 'Vegan', spicy: 'Spicy', gluten_free: 'Gluten-free',
+  veg: 'Vegetarian', vegan: 'Vegan', egg: 'Contains egg', non_veg: 'Non-veg', spicy: 'Spicy', gluten_free: 'Gluten-free',
   contains_nuts: 'Contains nuts', chef_pick: "Chef's pick", new: 'New',
 };
+/** Diet marks are mutually exclusive: one choice per dish (or none). */
+export const DIET_TAGS = ['veg', 'vegan', 'egg', 'non_veg'] as const;

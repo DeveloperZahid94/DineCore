@@ -82,6 +82,32 @@ async function seedPlatformBilling() {
   }
 }
 
+// ------------------------------------------------------------------ diet marks & allergens (idempotent)
+const DIET = {
+  'Butter Chicken Karahi': ['non_veg', ['milk']],
+  'Chicken Tikka Boti': ['non_veg', ['milk', 'mustard']],
+  'Ribeye Steak Frites': ['non_veg', ['milk']],
+  'Peshawari Chicken Pulao': ['non_veg', []],
+  'Avocado Garden Bowl': ['vegan', ['sesame']],
+  'Salmon Poke Bowl': ['non_veg', ['fish', 'soy', 'sesame']],
+  'Chilli Prawn Linguine': ['non_veg', ['crustaceans', 'gluten', 'milk']],
+  'Double Smash Burger': ['non_veg', ['gluten', 'milk', 'eggs', 'sesame']],
+  'Classic Beef Burger': ['non_veg', ['gluten', 'milk', 'sesame']],
+  'Tikka Fire Pizza': ['non_veg', ['gluten', 'milk']],
+  'Sprinkle Donut Stack': ['egg', ['gluten', 'milk', 'eggs']],
+  'Signature Mocktail Flight': ['vegan', []],
+};
+async function seedDietAndAllergens(token) {
+  const menu = (await http('GET', '/menu', { token })).body;
+  for (const it of menu?.items ?? []) {
+    const d = DIET[it.name];
+    if (!d || (it.tags.includes(d[0]) && (it.allergens?.length ?? 0) === d[1].length)) continue;
+    const { id, version, soldOutBranchIds: _s, ...rest } = it;
+    const tags = [d[0], ...it.tags.filter((t) => !['veg', 'vegan', 'egg', 'non_veg'].includes(t))];
+    await http('PUT', `/menu/items/${id}`, { token, body: { ...rest, version, tags, allergens: d[1] } });
+  }
+}
+
 // ------------------------------------------------------------------ owner
 let owner;
 const reg = await http('POST', '/auth/register', {
@@ -93,6 +119,7 @@ const reg = await http('POST', '/auth/register', {
 if (reg.status === 409) {
   owner = (await http('POST', '/auth/login', { body: { email: 'owner@spiceroute.demo', password: PASSWORD } })).body.accessToken;
   console.log('Demo already exists — signed in as owner@spiceroute.demo');
+  await seedDietAndAllergens(owner);
   await seedPlatformBilling();
   process.exit(0);
 }
@@ -225,6 +252,7 @@ await guestOrder('T2', [line('Avocado Garden Bowl', 2, undefined, ['Halloumi']),
 const o6 = await guestOrder('F1', [line('Peshawari Chicken Pulao', 3), line('Classic Beef Burger', 2)]);
 await http('POST', '/public/requests', { guest: o6.guest, body: { kind: 'waiter' } });
 
+await seedDietAndAllergens(owner);
 await seedPlatformBilling();
 
 console.log(`

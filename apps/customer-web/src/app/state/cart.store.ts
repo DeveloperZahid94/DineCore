@@ -97,6 +97,21 @@ export class CartStore {
     this.persist();
   }
 
+  /**
+   * Upsell: add one extra (e.g. "Garlic naan") to a dish already in the cart.
+   * Respects the add-on group's limit; returns false if there is no room.
+   */
+  addOption(key: string, item: PublicMenuItem, optionId: string): boolean {
+    const line = this._lines().find((l) => l.key === key);
+    const group = item.addOnGroups.find((g) => g.options.some((o) => o.id === optionId));
+    if (!line || !group || line.addOnIds.includes(optionId)) return false;
+    const chosen = line.addOnIds.filter((id) => group.options.some((o) => o.id === id)).length;
+    if (chosen >= group.maxSelect) return false;
+    this._lines.update((lines) => lines.filter((l) => l.key !== key));
+    this.add(item, { variantId: line.variantId, addOnIds: [...line.addOnIds, optionId], note: line.note, quantity: line.quantity });
+    return true;
+  }
+
   setQuantity(key: string, quantity: number) {
     this._lines.update((lines) =>
       quantity <= 0

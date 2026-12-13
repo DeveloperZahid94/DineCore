@@ -2,10 +2,10 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { DIETARY_TAGS, menuItemSchema } from '@dinecore/contracts';
+import { ALLERGENS, ALLERGEN_LABELS, DIETARY_TAGS, menuItemSchema } from '@dinecore/contracts';
 import { IconComponent, ModelViewerComponent, SheetComponent } from '@dinecore/ui';
 import { API_URL, ToastService, errorCode, errorMessage, fieldErrors, mediaUrl } from '@dinecore/web-core';
-import { TAG_LABELS, type AdminCategory, type AdminGroup, type AdminItem, type AdminVariant, type Station } from './menu.types';
+import { DIET_TAGS, TAG_LABELS, type AdminCategory, type AdminGroup, type AdminItem, type AdminVariant, type Station } from './menu.types';
 
 interface Draft {
   categoryId: string;
@@ -16,6 +16,7 @@ interface Draft {
   modelUrl: string | null;
   basePrice: string;
   tags: string[];
+  allergens: string[];
   prepMinutes: number | null;
   calories: number | null;
   isAvailable: boolean;
@@ -46,7 +47,16 @@ export class ItemEditorComponent {
   protected readonly api = inject(API_URL);
   private readonly toast = inject(ToastService);
 
-  protected readonly tags = DIETARY_TAGS;
+  protected readonly dietTags = DIET_TAGS;
+  protected readonly otherTags = DIETARY_TAGS.filter((t) => !(DIET_TAGS as readonly string[]).includes(t));
+  protected readonly allergens = ALLERGENS;
+  protected readonly allergenLabels = ALLERGEN_LABELS;
+  /** Bumped on every diet change so the template re-reads the (mutable) draft. */
+  private readonly dietVersion = signal(0);
+  protected readonly diet = computed(() => {
+    this.dietVersion();
+    return DIET_TAGS.find((t) => this.draft?.tags.includes(t)) ?? null;
+  });
   protected readonly tagLabels = TAG_LABELS;
   protected readonly mediaUrl = mediaUrl;
 
@@ -71,7 +81,7 @@ export class ItemEditorComponent {
       } else {
         this.draft = {
           categoryId: it.categoryId, stationId: it.stationId, name: it.name, description: it.description,
-          imageUrl: it.imageUrl, modelUrl: it.modelUrl, basePrice: it.basePrice, tags: [...it.tags],
+          imageUrl: it.imageUrl, modelUrl: it.modelUrl, basePrice: it.basePrice, tags: [...it.tags], allergens: [...(it.allergens ?? [])],
           prepMinutes: it.prepMinutes, calories: it.calories, isAvailable: it.isAvailable, sortOrder: it.sortOrder,
           variants: clone(it.variants), addOnGroups: clone(it.addOnGroups),
         };
@@ -83,7 +93,7 @@ export class ItemEditorComponent {
   private blank(): Draft {
     return {
       categoryId: this.defaultCategoryId?.() ?? '', stationId: null, name: '', description: '', imageUrl: null, modelUrl: null,
-      basePrice: '', tags: [], prepMinutes: null, calories: null, isAvailable: true, sortOrder: 0, variants: [], addOnGroups: [],
+      basePrice: '', tags: [], allergens: [], prepMinutes: null, calories: null, isAvailable: true, sortOrder: 0, variants: [], addOnGroups: [],
     };
   }
 
@@ -108,6 +118,18 @@ export class ItemEditorComponent {
 
   protected err(path: string) {
     return this.errors()[path];
+  }
+
+  protected setDiet(diet: string | null) {
+    this.draft.tags = this.draft.tags.filter((t) => !(DIET_TAGS as readonly string[]).includes(t));
+    if (diet) this.draft.tags.push(diet);
+    this.dietVersion.update((v) => v + 1);
+  }
+
+  protected toggleAllergen(a: string) {
+    const i = this.draft.allergens.indexOf(a);
+    if (i >= 0) this.draft.allergens.splice(i, 1);
+    else this.draft.allergens.push(a);
   }
 
   protected toggleTag(tag: string) {
@@ -219,6 +241,7 @@ export class ItemEditorComponent {
       modelUrl: d.modelUrl?.trim() || null,
       basePrice: String(d.basePrice ?? '').trim(),
       tags: d.tags,
+      allergens: d.allergens,
       prepMinutes: num(d.prepMinutes),
       calories: num(d.calories),
       isAvailable: d.isAvailable,

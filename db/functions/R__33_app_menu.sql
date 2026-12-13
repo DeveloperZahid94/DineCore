@@ -55,8 +55,8 @@ BEGIN
             SELECT jsonb_agg(jsonb_build_object(
                 'id', i.id, 'categoryId', i.category_id, 'stationId', i.station_id, 'name', i.name,
                 'description', i.description, 'imageUrl', i.image_url, 'modelUrl', i.model_url,
-                'basePrice', i.base_price::text, 'tags', to_jsonb(i.tags), 'prepMinutes', i.prep_minutes,
-                'calories', i.calories, 'isAvailable', i.is_available, 'sortOrder', i.sort_order, 'version', i.version,
+                'basePrice', i.base_price::text, 'tags', to_jsonb(i.tags), 'allergens', to_jsonb(i.allergens),
+                'prepMinutes', i.prep_minutes, 'calories', i.calories, 'isAvailable', i.is_available, 'sortOrder', i.sort_order, 'version', i.version,
                 'soldOutBranchIds', coalesce((SELECT jsonb_agg(s.branch_id) FROM core.menu_item_branch_settings s
                                               WHERE s.item_id = i.id AND NOT s.is_available), '[]'),
                 'variants', coalesce((
@@ -157,6 +157,7 @@ DECLARE
     v_id       uuid := p_id;
     v_version  int;
     v_tags     text[];
+    v_allergen text[];
     v_variant  jsonb;
     v_group    jsonb;
     v_option   jsonb;
@@ -179,17 +180,22 @@ BEGIN
         RAISE EXCEPTION 'Kitchen station not found' USING ERRCODE = 'DC404', HINT = 'stationId';
     END IF;
     SELECT coalesce(array_agg(DISTINCT t), '{}') INTO v_tags FROM jsonb_array_elements_text(coalesce(p_data->'tags', '[]')) t;
+    SELECT coalesce(array_agg(DISTINCT a ORDER BY a), '{}') INTO v_allergen
+      FROM jsonb_array_elements_text(coalesce(p_data->'allergens', '[]')) a;
+    IF v_tags && ARRAY['veg','vegan']::text[] AND 'non_veg' = ANY (v_tags) THEN
+        RAISE EXCEPTION 'A dish cannot be both vegetarian and non-vegetarian' USING ERRCODE = 'DC400', HINT = 'tags';
+    END IF;
     IF jsonb_array_length(coalesce(p_data->'variants', '[]')) > 12 OR jsonb_array_length(coalesce(p_data->'addOnGroups', '[]')) > 10 THEN
         RAISE EXCEPTION 'Too many variants or add-on groups' USING ERRCODE = 'DC400';
     END IF;
 
     IF v_id IS NULL THEN
         INSERT INTO core.menu_items (tenant_id, category_id, station_id, name, description, image_url, model_url,
-                                     base_price, tags, prep_minutes, calories, is_available, sort_order)
+                                     base_price, tags, allergens, prep_minutes, calories, is_available, sort_order)
         VALUES (core.ctx_tenant_id(), (p_data->>'categoryId')::uuid, (p_data->>'stationId')::uuid,
                 trim(p_data->>'name'), coalesce(trim(p_data->>'description'), ''),
                 app._media_url(p_data->>'imageUrl'), app._media_url(p_data->>'modelUrl'),
-                app._money(p_data->>'basePrice', 'basePrice'), v_tags,
+                app._money(p_data->>'basePrice', 'basePrice'), v_tags, v_allergen,
                 (p_data->>'prepMinutes')::int, (p_data->>'calories')::int,
                 coalesce((p_data->>'isAvailable')::boolean, true), coalesce((p_data->>'sortOrder')::int, 0))
         RETURNING id, version INTO v_id, v_version;
@@ -198,7 +204,7 @@ BEGIN
            SET category_id = (p_data->>'categoryId')::uuid, station_id = (p_data->>'stationId')::uuid,
                name = trim(p_data->>'name'), description = coalesce(trim(p_data->>'description'), ''),
                image_url = app._media_url(p_data->>'imageUrl'), model_url = app._media_url(p_data->>'modelUrl'),
-               base_price = app._money(p_data->>'basePrice', 'basePrice'), tags = v_tags,
+               base_price = app._money(p_data->>'basePrice', 'basePrice'), tags = v_tags, allergens = v_allergen,
                prep_minutes = (p_data->>'prepMinutes')::int, calories = (p_data->>'calories')::int,
                is_available = coalesce((p_data->>'isAvailable')::boolean, true),
                sort_order = coalesce((p_data->>'sortOrder')::int, 0)

@@ -8,16 +8,18 @@ import {
   output,
   signal,
 } from '@angular/core';
-import type { PublicMenu, PublicMenuItem } from '@dinecore/contracts';
+import { ALLERGEN_LABELS, type PublicMenu, type PublicMenuItem } from '@dinecore/contracts';
 import { toMinor } from '@dinecore/domain';
 import { IconComponent, ModelViewerComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
 import { CartStore, unitPriceMinor } from '../../state/cart.store';
 import { ConciergeService } from './concierge.service';
 import { TAG_META } from './item-card.component';
+import { DIET_LABEL, DIET_TAGS, dietOf } from './diet';
+import { DietMarkComponent } from './diet-mark.component';
 
 @Component({
   selector: 'dc-item-sheet',
-  imports: [SheetComponent, ModelViewerComponent, MoneyPipe, IconComponent],
+  imports: [SheetComponent, ModelViewerComponent, MoneyPipe, IconComponent, DietMarkComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './item-sheet.component.html',
   styleUrl: './item-sheet.component.scss',
@@ -31,6 +33,17 @@ export class ItemSheetComponent {
   private readonly cart = inject(CartStore);
   private readonly concierge = inject(ConciergeService);
   protected readonly tagMeta = TAG_META;
+  protected readonly dietLabel = DIET_LABEL;
+  protected readonly diet = computed(() => {
+    const it = this.item();
+    return it ? dietOf(it) : null;
+  });
+  /** The diet is shown as the mark line under the title, so the chips show the other tags. */
+  protected readonly chipTags = computed(() => (this.item()?.tags ?? []).filter((t) => !DIET_TAGS.includes(t)));
+  protected readonly allergenNames = computed(() => (this.item()?.allergens ?? []).map((a) => ALLERGEN_LABELS[a]));
+  protected isPopularOption(optionId: string) {
+    return this.item()?.popularAddOnIds.includes(optionId) ?? false;
+  }
 
   protected readonly view = signal<'photo' | '3d'>('photo');
   protected readonly variantId = signal<string | null>(null);

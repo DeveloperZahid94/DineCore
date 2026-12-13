@@ -456,3 +456,16 @@
     transform: scale(1.04);
   }
 }
+
+.diet { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: var(--dc-text-sm); color: var(--dc-text-muted);
+  strong { color: var(--dc-brand-2); } }
+.allergens {
+  display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: start;
+  margin: var(--dc-space-3) 0; padding: 12px 14px; border-radius: var(--dc-radius-md);
+  border: 1px solid color-mix(in oklab, var(--dc-warning) 35%, var(--dc-border)); background: color-mix(in oklab, var(--dc-warning) 7%, transparent);
+  dc-icon { color: var(--dc-warning); grid-row: span 2; margin-top: 2px; }
+  p { margin: 0; font-size: var(--dc-text-sm); }
+  small { color: var(--dc-text-faint); font-size: var(--dc-text-xs); }
+}
+.chip-pop { padding: 1px 7px; border-radius: var(--dc-radius-pill); background: color-mix(in oklab, var(--dc-brand) 20%, transparent);
+  color: var(--dc-brand-2); font-size: 0.65rem; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; }

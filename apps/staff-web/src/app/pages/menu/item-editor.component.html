@@ -100,10 +100,29 @@
           </div>
 
           <fieldset class="tags">
+            <legend>Diet <small class="dc-faint">shown as the veg / non-veg mark and used by the guest filters</small></legend>
+            <button type="button" class="chip" [class.on]="diet() === null" [attr.aria-pressed]="diet() === null" (click)="setDiet(null)">Not marked</button>
+            @for (t of dietTags; track t) {
+              <button type="button" class="chip" [class.on]="diet() === t" [attr.aria-pressed]="diet() === t" (click)="setDiet(t)">
+                <span class="diet-dot" [attr.data-diet]="t" aria-hidden="true"></span>{{ tagLabels[t] }}
+              </button>
+            }
+          </fieldset>
+
+          <fieldset class="tags">
             <legend>Tags</legend>
-            @for (t of tags; track t) {
+            @for (t of otherTags; track t) {
               <button type="button" class="chip" [class.on]="draft.tags.includes(t)" [attr.aria-pressed]="draft.tags.includes(t)" (click)="toggleTag(t)">
                 {{ tagLabels[t] }}
+              </button>
+            }
+          </fieldset>
+
+          <fieldset class="tags">
+            <legend>Allergens <small class="dc-faint">guests can hide dishes that contain them</small></legend>
+            @for (a of allergens; track a) {
+              <button type="button" class="chip" [class.on]="draft.allergens.includes(a)" [attr.aria-pressed]="draft.allergens.includes(a)" (click)="toggleAllergen(a)">
+                {{ allergenLabels[a] }}
               </button>
             }
           </fieldset>

@@ -148,6 +148,11 @@ ok(joinRes.status === 201 && joinRes.body.guestToken, 'guest joins the table ses
 const guest = joinRes.body.guestToken;
 const gmenu = await http('GET', '/public/menu', { guest });
 ok(gmenu.body.items.length === 1 && gmenu.body.restaurant.currency === 'PKR', 'guest sees the live menu');
+ok(Array.isArray(gmenu.body.items[0].allergens) && Array.isArray(gmenu.body.items[0].popularAddOnIds), 'guest menu carries allergens and popular extras');
+const sugg = await http('GET', `/public/suggestions?items=${gmenu.body.items[0].id}`, { guest });
+ok(sugg.status === 200 && Array.isArray(sugg.body.items), '"ordered together" suggestions for the cart');
+ok((await http('GET', '/public/suggestions?items=not-a-uuid', { guest })).status === 400, 'suggestions reject malformed input');
+ok((await http('GET', `/public/suggestions?items=${gmenu.body.items[0].id}`)).status === 401, 'suggestions need a table session');
 
 const guestSocket = io(`${BASE}/guest`, { path: '/realtime', auth: { guestToken: guest }, transports: ['websocket'] });
 await new Promise((r) => guestSocket.on('connect', r));

@@ -6,11 +6,42 @@ test.describe('customer ordering (demo menu)', () => {
     await expect(page.getByRole('heading', { level: 1 })).toContainText(
       'craving',
     );
-    await expect(
-      page
-        .getByRole('navigation', { name: 'Menu categories' })
-        .getByRole('button'),
-    ).toHaveCount(6);
+    const nav = page.getByRole('navigation', { name: 'Menu categories' });
+    // 3 quick filters (Veg, Non-veg, Allergies) + 6 categories
+    await expect(nav.getByRole('group', { name: 'Filters' }).getByRole('button')).toHaveCount(3);
+    await expect(nav.getByRole('button')).toHaveCount(9);
+  });
+
+  test('veg filter and allergy filter hide dishes', async ({ page }) => {
+    await page.goto('/demo');
+    const cards = page.locator('section.category dc-item-card');
+    await expect(cards).toHaveCount(12);
+    const all = 12;
+    await page.getByRole('button', { name: 'Veg', exact: true }).click();
+    await expect(page.getByRole('status')).toContainText('hidden');
+    await expect.poll(() => cards.count()).toBeLessThan(all);
+    await expect.poll(() => cards.count()).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(cards).toHaveCount(all);
+
+    await page.getByRole('button', { name: /Allergies/ }).click();
+    await page.getByRole('button', { name: 'Gluten' }).click();
+    await page.getByRole('button', { name: /^Show \d+ dishes$/ }).click();
+    await expect(page.locator('section.category dc-item-card', { hasText: 'Smash Burger' })).toHaveCount(0);
+  });
+
+  test('cart suggests a popular extra and a drink', async ({ page }) => {
+    await page.goto('/demo');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.locator('#cat-c-mains dc-item-card', { hasText: 'Karahi' }).first().click();
+    await page.getByRole('button', { name: /Add to order/ }).click();
+    await page.locator('.cart-bar').click();
+    const upsell = page.getByRole('region', { name: 'Complete your meal' });
+    await expect(upsell).toContainText('Garlic naan');
+    await expect(upsell).toContainText('Add a drink');
+    await page.getByRole('button', { name: 'Add Garlic naan' }).click();
+    await expect(page.locator('.line .mods')).toContainText('Garlic naan');
   });
 
   test('required options block adding until chosen', async ({ page }) => {

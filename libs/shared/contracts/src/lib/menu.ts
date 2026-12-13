@@ -6,6 +6,8 @@ export const moneySchema = z.string().regex(/^\d{1,10}(\.\d{1,2})?$/);
 export const dietaryTagSchema = z.enum([
   'veg',
   'vegan',
+  'egg',
+  'non_veg',
   'spicy',
   'gluten_free',
   'contains_nuts',
@@ -13,6 +15,23 @@ export const dietaryTagSchema = z.enum([
   'new',
 ]);
 export type DietaryTag = z.infer<typeof dietaryTagSchema>;
+
+/** The 14 major food allergens (EU / UK labelling list). */
+export const ALLERGENS = [
+  'gluten', 'crustaceans', 'eggs', 'fish', 'peanuts', 'soy', 'milk',
+  'tree_nuts', 'celery', 'mustard', 'sesame', 'sulphites', 'lupin', 'molluscs',
+] as const;
+export const allergenSchema = z.enum(ALLERGENS);
+export type Allergen = z.infer<typeof allergenSchema>;
+export const ALLERGEN_LABELS: Record<Allergen, string> = {
+  gluten: 'Gluten', crustaceans: 'Crustaceans', eggs: 'Eggs', fish: 'Fish', peanuts: 'Peanuts', soy: 'Soy',
+  milk: 'Milk', tree_nuts: 'Tree nuts', celery: 'Celery', mustard: 'Mustard', sesame: 'Sesame',
+  sulphites: 'Sulphites', lupin: 'Lupin', molluscs: 'Molluscs',
+};
+
+/** Guest-side "often ordered together" suggestion (aggregate counts only). */
+export const guestSuggestionSchema = z.object({ itemId: z.string(), tables: z.number().int() });
+export type GuestSuggestion = z.infer<typeof guestSuggestionSchema>;
 
 export const menuVariantSchema = z.object({
   id: z.string(),
@@ -44,6 +63,11 @@ export const publicMenuItemSchema = z.object({
   modelUrl: z.string().nullable(),
   basePrice: moneySchema,
   tags: z.array(dietaryTagSchema),
+  allergens: z.array(allergenSchema).default([]),
+  /** 1 = best seller at this branch over the last 30 days; absent when not in the top sellers. */
+  popularRank: z.number().int().nullish(),
+  /** Add-on option ids other guests most often choose with this dish. */
+  popularAddOnIds: z.array(z.string()).default([]),
   prepMinutes: z.number().int().nullable(),
   calories: z.number().int().nullable(),
   variants: z.array(menuVariantSchema),

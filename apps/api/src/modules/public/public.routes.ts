@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { Router, type RequestHandler } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { conciergeSchema, guestRequestSchema, joinSessionSchema, placeOrderSchema, type PublicMenu } from '@dinecore/contracts';
@@ -68,6 +69,14 @@ export function publicRoutes(db: Database, ai: AiService | undefined) {
 
   r.get('/menu', guestAuth, async (req, res) => {
     res.json(await db.guest(G(req), (q) => call(q, 'app.guest_menu')));
+  });
+
+  // "Often ordered together" for the guest's cart: ?items=<uuid>,<uuid>
+  const suggestionQuery = z.object({ items: z.string().max(1200).transform((v) => v.split(',').filter(Boolean)).pipe(z.array(z.uuid()).max(30)) });
+  r.get('/suggestions', guestAuth, async (req, res) => {
+    const { items } = suggestionQuery.parse(req.query);
+    res.setHeader('Cache-Control', 'private, max-age=30');
+    res.json({ items: items.length ? await db.guest(G(req), (q) => call(q, 'app.guest_suggestions', [items])) : [] });
   });
 
   r.get('/session', guestAuth, async (req, res) => {
