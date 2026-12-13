@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, HostListener, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { filter, map } from 'rxjs';
@@ -54,6 +54,13 @@ export class ShellComponent {
   protected readonly tenantInitial = computed(() => (this.auth.user()?.tenantName ?? 'D').charAt(0).toUpperCase());
 
   constructor() {
+    // A guest left a low rating: tell managers right away, while the guest is still nearby.
+    const offReviews = this.realtime.on(['review.created'], (e) => {
+      const p = e.payload as { rating?: number; tableLabel?: string; hasComment?: boolean };
+      if (!this.auth.can('report.read') || (p.rating ?? 5) > 2) return;
+      this.toast.show(`Table ${p.tableLabel ?? '?'} rated their visit ${p.rating}★${p.hasComment ? ' with a comment' : ''} — see Reports → Guest reviews.`, 'error', 9000);
+    });
+    inject(DestroyRef).onDestroy(offReviews);
     this.branches
       .load()
       .catch((err) => this.toast.error(errorMessage(err)))

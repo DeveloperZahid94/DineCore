@@ -57,7 +57,11 @@ export interface GuestSession {
   /** WhatsApp updates: offered when the restaurant has them on; phoneHint is set once this guest opted in. */
   whatsapp?: GuestWhatsApp;
   voice?: GuestVoice;
+  /** This phone's rating of the visit (null until they rate). */
+  review?: GuestReview | null;
 }
+
+export interface GuestReview { rating: number; food: number | null; service: number | null; tags: string[]; comment: string | null }
 
 export interface GuestWhatsApp { enabled: boolean; defaultCountryCode: string; phoneHint: string | null }
 /** The restaurant's spoken messages for this phone (Settings → Kitchen → Guest voice). */
@@ -182,6 +186,12 @@ export class GuestStore {
         return res;
       })
       .finally(() => void this.loadSession().catch(() => undefined));
+  }
+
+  async submitReview(review: GuestReview) {
+    const saved = await firstValueFrom(this.http.post<GuestReview>(`${this.api}/api/v1/public/review`, review, { headers: this.headers() }));
+    this.session.update((s) => (s ? { ...s, review: saved } : s));
+    return saved;
   }
 
   toggleVoice() {

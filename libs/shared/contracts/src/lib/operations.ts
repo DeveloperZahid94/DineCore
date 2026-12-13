@@ -295,6 +295,26 @@ export const guestVoiceSchema = z.object({
   lang: z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/),
 });
 
+// ---------------------------------------------------------------- guest reviews
+export const REVIEW_TAGS = {
+  good: ['tasty_food', 'friendly_staff', 'fast_service', 'great_value', 'nice_ambience', 'clean'],
+  bad: ['slow_service', 'cold_food', 'wrong_order', 'too_pricey', 'noisy', 'small_portions'],
+} as const;
+export type ReviewTag = (typeof REVIEW_TAGS)['good'][number] | (typeof REVIEW_TAGS)['bad'][number];
+export const REVIEW_TAG_LABEL: Record<ReviewTag, string> = {
+  tasty_food: 'Tasty food', friendly_staff: 'Friendly staff', fast_service: 'Fast service', great_value: 'Great value',
+  nice_ambience: 'Nice ambience', clean: 'Clean', slow_service: 'Slow service', cold_food: 'Food was cold',
+  wrong_order: 'Wrong order', too_pricey: 'Too pricey', noisy: 'Too noisy', small_portions: 'Small portions',
+};
+const stars = z.number().int().min(1).max(5);
+export const guestReviewSchema = z.object({
+  rating: stars,
+  food: stars.nullish(),
+  service: stars.nullish(),
+  tags: z.array(z.enum([...REVIEW_TAGS.good, ...REVIEW_TAGS.bad])).max(8).default([]),
+  comment: z.string().trim().max(500).nullish(),
+});
+
 // ---------------------------------------------------------------- billing
 export const paymentSchema = z.object({ amount: money, tendered: money });
 

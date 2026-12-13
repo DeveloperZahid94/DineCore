@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Router, type RequestHandler } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
-import { conciergeSchema, guestRequestSchema, guestWhatsappSchema, joinSessionSchema, placeOrderSchema, whatsappStopSchema, type PublicMenu } from '@dinecore/contracts';
+import { conciergeSchema, guestRequestSchema, guestReviewSchema, guestWhatsappSchema, joinSessionSchema, placeOrderSchema, whatsappStopSchema, type PublicMenu } from '@dinecore/contracts';
 import { validateBody } from '../../common/middleware/validate';
 import { idParam, idempotencyKey, requestMeta } from '../../common/http';
 import { AppError } from '../../common/errors';
@@ -99,6 +99,12 @@ export function publicRoutes(db: Database, ai: AiService | undefined) {
   r.post('/requests', guestAuth, limit(10, 20, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(guestRequestSchema), async (req, res) => {
     const id = await db.guest(G(req), (q) => call<string>(q, 'app.guest_request', [req.body.kind, req.body.note ?? null]));
     res.status(201).json({ id });
+  });
+
+  // Rate the visit (one review per phone per visit; can be changed).
+  r.post('/review', guestAuth, limit(10, 10, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(guestReviewSchema), async (req, res) => {
+    const b = req.body;
+    res.json(await db.guest(G(req), (q) => call(q, 'app.guest_review_submit', [b.rating, b.food ?? null, b.service ?? null, b.tags, b.comment ?? null])));
   });
 
   // ---------------------------------------------------------------- WhatsApp (opt-in only)

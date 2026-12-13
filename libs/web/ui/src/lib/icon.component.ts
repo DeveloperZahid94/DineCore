@@ -19,6 +19,8 @@ export class IconComponent {
   readonly size = input(20);
   readonly stroke = input(1.75);
   readonly label = input<string>('');
+  /** Solid shape (e.g. a filled star) instead of an outline. */
+  readonly filled = input(false);
 
   private readonly el = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly r = inject(Renderer2);
@@ -29,7 +31,7 @@ export class IconComponent {
       this.el.replaceChildren();
       const svg = this.r.createElement('svg', SVG_NS) as SVGElement;
       const attrs: Record<string, string> = {
-        xmlns: SVG_NS, width: String(this.size()), height: String(this.size()), viewBox: '0 0 24 24', fill: 'none',
+        xmlns: SVG_NS, width: String(this.size()), height: String(this.size()), viewBox: '0 0 24 24', fill: this.filled() ? 'currentColor' : 'none',
         stroke: 'currentColor', 'stroke-width': String(this.stroke()), 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
       };
       for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);

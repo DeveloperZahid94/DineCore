@@ -498,6 +498,7 @@ BEGIN
         'tableLabel', (SELECT label FROM core.tables WHERE id = v_s.table_id),
         'whatsapp', app._guest_whatsapp(v_s.id),
         'voice', app._guest_voice(v_s.branch_id),
+        'review', app._guest_review(v_s.id),
         'orders', coalesce((SELECT jsonb_agg(app._order_doc(o.id, false) ORDER BY o.placed_at DESC)
                             FROM core.orders o WHERE o.session_id = v_s.id), '[]'),
         'openRequests', coalesce((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'kind', r.kind, 'status', r.status,

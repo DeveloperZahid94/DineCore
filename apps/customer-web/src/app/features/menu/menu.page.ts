@@ -21,6 +21,7 @@ import { DietMarkComponent } from './diet-mark.component';
 import { DEMO_MENU } from '../../data/demo-menu';
 import { GuestStore } from '../../state/guest.store';
 import { OrdersSheetComponent } from './orders-sheet.component';
+import { ReviewSheetComponent } from './review-sheet.component';
 import { CartStore } from '../../state/cart.store';
 import { CartSheetComponent } from './cart-sheet.component';
 import { ConciergeSheetComponent } from './concierge-sheet.component';
@@ -45,6 +46,7 @@ const PROMPTS = [
     ConciergeSheetComponent,
     CartSheetComponent,
     OrdersSheetComponent,
+    ReviewSheetComponent,
     MoneyPipe,
     AuroraComponent,
     SceneComponent,
@@ -119,6 +121,7 @@ export class MenuPage {
   protected readonly conciergeQuestion = signal<string | null>(null);
   protected readonly cartOpen = signal(false);
   protected readonly ordersOpen = signal(false);
+  protected readonly reviewOpen = signal(false);
   protected readonly promptIndex = signal(0);
   protected readonly cartBump = signal(false);
 
@@ -129,6 +132,23 @@ export class MenuPage {
     effect(() => {
       const brand = this.menu().restaurant.brandColor;
       if (brand) this.doc.documentElement.style.setProperty('--dc-brand', brand);
+    });
+
+    // Once the guest asks for the bill (or it is paid / the table closes), ask once for a rating.
+    effect(() => {
+      const s = this.store.session();
+      if (!s || s.review || this.store.mode() === 'demo') return;
+      const ordered = s.orders.some((o) => o.status !== 'cancelled');
+      const billTime = s.status !== 'open' || s.openRequests.some((r) => r.kind === 'bill') || s.bill?.status === 'paid';
+      const key = `dc.guest.reviewAsked.${s.sessionId}`;
+      if (!ordered || !billTime || sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, '1');
+      setTimeout(() => {
+        if (!this.cartOpen() && !this.selectedItem()) {
+          this.ordersOpen.set(false);
+          this.reviewOpen.set(true);
+        }
+      }, 1500);
     });
 
     let first = true;

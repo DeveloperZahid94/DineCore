@@ -125,3 +125,8 @@
 .voice { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; margin-left: 8px; padding: 0 10px; border-radius: 999px;
   border: 1px solid var(--dc-border); background: none; color: var(--dc-text-muted); font-size: var(--dc-text-xs); font-weight: 800; cursor: pointer;
   &.on { color: var(--dc-success); border-color: color-mix(in oklab, var(--dc-success) 40%, transparent); } }
+
+.rate { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; margin-top: 12px; padding: 0 16px; border-radius: 16px; cursor: pointer;
+  border: 1px solid color-mix(in oklab, var(--dc-warning) 35%, var(--dc-border)); color: var(--dc-text); text-align: left;
+  background: radial-gradient(200px 80px at 0% 50%, color-mix(in oklab, var(--dc-warning) 16%, transparent), transparent 70%), var(--dc-glass);
+  .stars { display: inline-flex; gap: 2px; color: var(--dc-warning); } u { color: var(--dc-text-muted); } }

@@ -205,6 +205,7 @@ export function operationsRoutes(db: Database) {
   r.get('/reports/best-sellers', requirePermission('report.read'), report('app.report_best_sellers', [20]));
   r.get('/reports/payments', requirePermission('report.read'), report('app.report_payments'));
   r.get('/reports/tables', requirePermission('report.read'), report('app.report_tables'));
+  r.get('/reports/reviews', requirePermission('report.read'), report('app.report_reviews'));
 
   return r;
 }

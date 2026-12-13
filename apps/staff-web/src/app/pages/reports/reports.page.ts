@@ -7,6 +7,7 @@ import { BarListComponent, ColumnChartComponent, type BarRow, type ChartPoint } 
 import { TenantInfoService } from '../dashboard/shared/tenant-info.service';
 import { CountUpDirective, IconComponent, RevealDirective, SpotlightDirective } from '@dinecore/ui';
 import { downloadCsv } from '../dashboard/shared/csv';
+import { REVIEW_TAGS, REVIEW_TAG_LABEL, type ReviewTag } from '@dinecore/contracts';
 import { minor, money, todayIn } from '../dashboard/shared/format';
 
 interface SalesDay { day: string; bills: number; subtotal: string; serviceCharge: string; tax: string; total: string }
@@ -18,6 +19,11 @@ interface TablesReport {
   days: number; tables: number; turns: number; avgDiningMinutes: number | null; medianDiningMinutes: number | null;
   turnsPerTablePerDay: number | null; revenuePerTurn: string | null; moves: Record<string, number> | null;
   byTable: TableTurn[]; byHour: { hour: number; turns: number; avgMinutes: number }[];
+}
+interface ReviewRow { id: string; rating: number; food: number | null; service: number | null; tags: ReviewTag[]; comment: string | null; table: string; branch: string; at: string }
+interface ReviewsReport {
+  count: number; average: string | null; food: string | null; service: string | null;
+  stars: Record<string, number>; tags: { tag: ReviewTag; count: number }[]; latest: ReviewRow[];
 }
 interface PaymentDay { day: string; method: string; count: number; amount: string; reversedCount: number; reversedAmount: string }
 
@@ -49,6 +55,9 @@ export class ReportsPage {
   protected readonly best = signal<BestSeller[]>([]);
   protected readonly payments = signal<PaymentDay[]>([]);
   protected readonly tables = signal<TablesReport | null>(null);
+  protected readonly reviews = signal<ReviewsReport | null>(null);
+  protected readonly tagLabel = REVIEW_TAG_LABEL;
+  protected readonly reviewFilter = signal<'all' | 'low' | 'comments'>('all');
   protected readonly range = signal({ from: '', to: '' });
 
   protected readonly fmt = (v: string | number) => money(v, this.tenantInfo.currency(), this.tenantInfo.locale());
@@ -142,14 +151,16 @@ export class ReportsPage {
     if (this.branchId) params = params.set('branchId', this.branchId);
     const get = <T>(path: string) => firstValueFrom(this.http.get<T>(`${this.api}/api/v1/reports/${path}`, { params }));
     try {
-      const [s, o, b, p, t] = await Promise.all([
+      const [s, o, b, p, t, rv] = await Promise.all([
         get<Sales>('sales'), get<OrdersSummary>('orders'), get<BestSeller[]>('best-sellers'), get<PaymentDay[]>('payments'), get<TablesReport>('tables'),
+        get<ReviewsReport>('reviews'),
       ]);
       this.sales.set(s);
       this.orders.set(o);
       this.best.set(b);
       this.payments.set(p);
       this.tables.set(t);
+      this.reviews.set(rv);
       this.range.set({ from: this.from, to: this.to });
     } catch (err) {
       this.error.set(errorMessage(err));
@@ -179,6 +190,32 @@ export class ReportsPage {
     downloadCsv(this.file('tables'), ['Branch', 'Area', 'Table', 'Seats', 'Turns', 'Turns per day', 'Avg. minutes', 'Occupied hours', 'Revenue'],
       (this.tables()?.byTable ?? []).map((t) => [t.branch, t.area, t.label, t.seats, t.turns, t.turnsPerDay, t.avgMinutes ?? '', t.occupiedHours, t.revenue]));
   }
+  /** Star distribution, 5 down to 1, as a share of all reviews. */
+  protected readonly starRows = computed(() => {
+    const r = this.reviews();
+    if (!r) return [];
+    return [5, 4, 3, 2, 1].map((n) => {
+      const c = r.stars[String(n)] ?? 0;
+      return { n, count: c, pct: r.count ? Math.round((c / r.count) * 100) : 0 };
+    });
+  });
+  protected readonly shownReviews = computed(() => {
+    const list = this.reviews()?.latest ?? [];
+    const f = this.reviewFilter();
+    return f === 'low' ? list.filter((x) => x.rating <= 2) : f === 'comments' ? list.filter((x) => !!x.comment) : list;
+  });
+  protected isGood(tag: ReviewTag) {
+    return (REVIEW_TAGS.good as readonly string[]).includes(tag);
+  }
+  protected when(iso: string) {
+    return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+  }
+  protected exportReviews() {
+    downloadCsv(this.file('reviews'), ['When', 'Branch', 'Table', 'Rating', 'Food', 'Service', 'Tags', 'Comment'],
+      (this.reviews()?.latest ?? []).map((r) => [r.at, r.branch, r.table, r.rating, r.food ?? '', r.service ?? '',
+        r.tags.map((t) => REVIEW_TAG_LABEL[t] ?? t).join('; '), r.comment ?? '']));
+  }
+
   protected exportCancels() {
     downloadCsv(this.file('cancellations'), ['Reason', 'Orders'], (this.orders()?.cancelReasons ?? []).map((c) => [c.reason, c.count]));
   }

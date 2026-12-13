@@ -244,4 +244,6 @@
   (ordersRequested)="showOrders()"
   (openItem)="cartOpen.set(false); openItem($event)"
 />
-<dc-orders-sheet [open]="ordersOpen()" [currency]="currency()" [locale]="locale()" (closed)="ordersOpen.set(false)" />
+<dc-orders-sheet [open]="ordersOpen()" [currency]="currency()" [locale]="locale()" (closed)="ordersOpen.set(false)"
+                 (rateVisit)="ordersOpen.set(false); reviewOpen.set(true)" />
+<dc-review-sheet [open]="reviewOpen()" (closed)="reviewOpen.set(false)" />

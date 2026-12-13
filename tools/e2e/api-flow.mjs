@@ -210,6 +210,16 @@ ok((await http('POST', `/sessions/${sessionId}/close`, { token: owner })).status
 await closed;
 ok((await http('POST', '/public/orders', { guest, headers: { 'Idempotency-Key': randomUUID() }, body: { items: [{ menuItemId: item.body.id, variantId: full.id, quantity: 1 }] } })).status === 422, 'closed session cannot order');
 
+// ------------------------------------------------------------------ guest reviews (session closed above: still allowed for 2 h)
+{
+  ok((await http('POST', '/public/review', { guest, body: { rating: 9 } })).status === 400, 'ratings are 1 to 5 stars');
+  ok((await http('POST', '/public/review', { guest, body: { rating: 5, tags: ['hacked'] } })).status === 400, 'only known review tags');
+  const rv = await http('POST', '/public/review', { guest, body: { rating: 4, food: 5, service: 4, tags: ['tasty_food', 'friendly_staff'], comment: 'Lovely karahi' } });
+  ok(rv.status === 200 && rv.body.rating === 4, 'guest rates the visit right after paying');
+  const rv2 = await http('POST', '/public/review', { guest, body: { rating: 5, tags: ['tasty_food'] } });
+  ok(rv2.status === 200 && (await http('GET', '/public/session', { guest })).body.review?.rating === 5, 'guest can change their rating');
+}
+
 // ------------------------------------------------------------------ reports
 const today = new Date().toISOString().slice(0, 10);
 const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
@@ -217,6 +227,9 @@ const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
 const sales = await http('GET', `/reports/sales?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: owner });
 ok(sales.body.days.some((d) => d.total === '4628.40'), 'sales report');
 ok((await http('GET', `/branches/${branchId}/dashboard`, { token: owner })).body.ordersToday === 1, `dashboard (${today})`);
+const revRep = await http('GET', `/reports/reviews?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: owner });
+ok(revRep.status === 200 && revRep.body.count === 1 && Number(revRep.body.average) === 5 && revRep.body.latest[0].tags[0] === 'tasty_food', 'reviews report', revRep.body);
+ok((await http('GET', `/reports/reviews?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: chef })).status === 403, 'a chef cannot read reviews');
 
 // ------------------------------------------------------------------ per-dish tracking
 {

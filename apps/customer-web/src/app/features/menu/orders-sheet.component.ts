@@ -48,6 +48,17 @@ const LABEL: Record<string, string> = {
         </div>
         <dc-whatsapp-optin class="wa-optin" [restaurant]="guest.menu()?.restaurant?.name ?? 'the restaurant'" />
       }
+      @if (canRate()) {
+        <button type="button" class="rate" (click)="rateVisit.emit()">
+          @if (session()?.review; as r) {
+            <span class="stars" aria-hidden="true">@for (n of [1, 2, 3, 4, 5]; track n) { <dc-icon name="star" [size]="16" [filled]="n <= r.rating" /> }</span>
+            <span>Your rating · <u>change</u></span>
+          } @else {
+            <span class="stars" aria-hidden="true"><dc-icon name="star" [size]="18" [filled]="true" /></span>
+            <span><strong>Rate your visit</strong> — it takes 10 seconds</span>
+          }
+        </button>
+      }
       @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
 
       <!-- Once the bill is asked for (or issued) it is what the guest wants to see first. -->
@@ -139,6 +150,10 @@ export class OrdersSheetComponent {
   readonly currency = input.required<string>();
   readonly locale = input('en');
   readonly closed = output<void>();
+  /** The guest wants to rate the visit. */
+  readonly rateVisit = output<void>();
+  /** Rating is offered once something was ordered. */
+  protected readonly canRate = computed(() => this.guest.mode() !== 'demo' && (this.session()?.orders ?? []).some((o) => o.status !== 'cancelled'));
 
   protected readonly guest = inject(GuestStore);
   protected readonly steps = STEPS;

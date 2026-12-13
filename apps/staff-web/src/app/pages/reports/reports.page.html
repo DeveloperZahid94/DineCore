@@ -94,6 +94,70 @@
         }
       </article>
     </div>
+    @if (reviews(); as rv) {
+      <article class="dc-card reviews">
+        <header class="card-head"><span class="dc-icon-tile dc-icon-tile--warning"><dc-icon name="star" [size]="18" /></span>
+          <div><h2>Guest reviews</h2><span class="dc-faint">Rated from guests' phones after the bill</span></div>
+          <button type="button" class="dc-btn dc-btn--sm" (click)="exportReviews()" [disabled]="!rv.count"><dc-icon name="download" [size]="14" />CSV</button></header>
+        @if (!rv.count) {
+          <div class="dc-empty"><span class="icon"><dc-icon name="star" [size]="36" /></span><strong>No reviews yet</strong>
+            <p>Guests are asked to rate their visit when they request or pay the bill.</p></div>
+        } @else {
+          <div class="rv-top">
+            <div class="rv-score">
+              <span class="rv-avg">{{ rv.average }}</span>
+              <span class="rv-stars" [attr.aria-label]="rv.average + ' out of 5'">
+                @for (n of [1, 2, 3, 4, 5]; track n) { <dc-icon name="star" [size]="20" [filled]="n <= +(rv.average ?? 0) + 0.25" /> }
+              </span>
+              <span class="dc-faint">{{ rv.count }} {{ rv.count === 1 ? 'review' : 'reviews' }}</span>
+              <div class="rv-sub">
+                <span>Food <b>{{ rv.food ?? '—' }}</b></span><span>Service <b>{{ rv.service ?? '—' }}</b></span>
+              </div>
+            </div>
+            <ul class="rv-dist" aria-label="Star distribution">
+              @for (s of starRows(); track s.n) {
+                <li><span class="n">{{ s.n }}<dc-icon name="star" [size]="12" [filled]="true" /></span>
+                  <span class="bar"><span [style.width.%]="s.pct" [class.low]="s.n <= 2"></span></span><span class="c">{{ s.count }}</span></li>
+              }
+            </ul>
+            <div class="rv-tags">
+              <h3 class="sub">What guests mention</h3>
+              <div class="chips">
+                @for (t of rv.tags; track t.tag) { <span class="chip" [class.good]="isGood(t.tag)" [class.bad]="!isGood(t.tag)">{{ tagLabel[t.tag] ?? t.tag }} <b>{{ t.count }}</b></span> }
+                @empty { <span class="dc-faint">No tags yet.</span> }
+              </div>
+            </div>
+          </div>
+
+          <div class="dc-tabs rv-filter" role="group" aria-label="Show reviews">
+            <button type="button" [class.on]="reviewFilter() === 'all'" (click)="reviewFilter.set('all')">Latest</button>
+            <button type="button" [class.on]="reviewFilter() === 'low'" (click)="reviewFilter.set('low')">1–2 stars</button>
+            <button type="button" [class.on]="reviewFilter() === 'comments'" (click)="reviewFilter.set('comments')">With comments</button>
+          </div>
+          <ul class="rv-list">
+            @for (r of shownReviews(); track r.id) {
+              <li [class.low]="r.rating <= 2">
+                <div class="rv-head">
+                  <span class="rv-stars sm">@for (n of [1, 2, 3, 4, 5]; track n) { <dc-icon name="star" [size]="15" [filled]="n <= r.rating" /> }</span>
+                  <span class="dc-faint">Table {{ r.table }}@if (!branchId) { · {{ r.branch }} } · {{ when(r.at) }}</span>
+                </div>
+                @if (r.comment) { <p class="rv-comment">“{{ r.comment }}”</p> }
+                @if (r.tags.length || r.food || r.service) {
+                  <div class="chips">
+                    @if (r.food) { <span class="chip">Food {{ r.food }}★</span> }
+                    @if (r.service) { <span class="chip">Service {{ r.service }}★</span> }
+                    @for (t of r.tags; track t) { <span class="chip" [class.good]="isGood(t)" [class.bad]="!isGood(t)">{{ tagLabel[t] ?? t }}</span> }
+                  </div>
+                }
+              </li>
+            } @empty {
+              <li class="dc-faint">Nothing to show for this filter.</li>
+            }
+          </ul>
+        }
+      </article>
+    }
+
     @if (tables(); as tb) {
       <article class="dc-card">
         <header class="card-head"><span class="dc-icon-tile dc-icon-tile--violet"><dc-icon name="chair" [size]="18" /></span>
