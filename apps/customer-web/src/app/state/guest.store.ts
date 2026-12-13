@@ -18,8 +18,23 @@ export interface GuestOrder {
   readyAt: string | null;
   servedAt: string | null;
   cancelReason: string | null;
-  items: { id: string; name: string; variantName: string | null; quantity: number; lineTotal: string; note: string | null;
-           options: { group: string; name: string }[] }[];
+  /** The guest asked for every dish at once (otherwise each dish comes when ready). */
+  serveTogether?: boolean;
+  itemsTotal?: number;
+  itemsReady?: number;
+  itemsServed?: number;
+  /** When the whole order should be ready. */
+  readyBy?: string | null;
+  items: GuestOrderItem[];
+}
+
+export type GuestItemStatus = 'pending' | 'preparing' | 'ready' | 'served' | 'cancelled';
+export interface GuestOrderItem {
+  id: string; name: string; variantName: string | null; quantity: number; lineTotal: string; note: string | null;
+  options: { group: string; name: string }[];
+  status?: GuestItemStatus;
+  readyBy?: string | null;
+  fireAt?: string | null;
 }
 
 export interface BillLine { description: string; quantity: number; unitPrice: string; lineTotal: string }
@@ -39,7 +54,11 @@ export interface GuestSession {
   bill: (BillBreakdown & { billNumber: string; status: string; paid: string; remaining: string; taxRegistration: string | null }) | null;
   /** Until the bill is issued: a live preview calculated by the server with the same rules. */
   estimate?: (BillBreakdown & { pricesIncludeTax: boolean }) | null;
+  /** WhatsApp updates: offered when the restaurant has them on; phoneHint is set once this guest opted in. */
+  whatsapp?: GuestWhatsApp;
 }
+
+export interface GuestWhatsApp { enabled: boolean; defaultCountryCode: string; phoneHint: string | null }
 
 interface Stored { guestToken: string; sessionId: string; qrToken: string }
 const KEY = 'dc.guest.v1';
@@ -148,6 +167,28 @@ export class GuestStore {
     return firstValueFrom(this.http.post(`${this.api}/api/v1/public/orders/${orderId}/cancel`, null, { headers: this.headers() })).finally(
       () => void this.loadSession().catch(() => undefined),
     );
+  }
+
+  /** Opt in to WhatsApp updates. `wording` is exactly what the guest agreed to (kept as proof). */
+  async whatsappOptIn(phone: string, wording: string) {
+    const w = await firstValueFrom(
+      this.http.post<GuestWhatsApp>(`${this.api}/api/v1/public/whatsapp`, { phone, consent: true, wording }, { headers: this.headers() }),
+    );
+    this.session.update((s) => (s ? { ...s, whatsapp: w } : s));
+  }
+
+  async whatsappOptOut() {
+    const w = await firstValueFrom(this.http.delete<GuestWhatsApp>(`${this.api}/api/v1/public/whatsapp`, { headers: this.headers() }));
+    this.session.update((s) => (s ? { ...s, whatsapp: w } : s));
+  }
+
+  /** The "stop these messages" link from a WhatsApp message (no guest session needed). */
+  stopInfo(token: string) {
+    return firstValueFrom(this.http.get<{ restaurant: string; phoneHint: string; optedIn: boolean }>(`${this.api}/api/v1/public/whatsapp/stop/${token}`));
+  }
+
+  stopMessages(token: string) {
+    return firstValueFrom(this.http.post<{ restaurant: string }>(`${this.api}/api/v1/public/whatsapp/stop`, { token }));
   }
 
   request(kind: 'waiter' | 'bill' | 'water' | 'cutlery') {

@@ -93,6 +93,16 @@ export const tableCreateSchema = z.object({
 });
 export const tableUpdateSchema = tableCreateSchema.extend({ version, isActive: z.boolean() });
 
+/** Floor plan: positions are percent of the area's canvas. */
+export const TABLE_SHAPES = ['square', 'round', 'rect'] as const;
+export type TableShape = (typeof TABLE_SHAPES)[number];
+export const floorLayoutSchema = z.object({
+  items: z
+    .array(z.object({ id: z.uuid(), version, x: z.number().min(0).max(100), y: z.number().min(0).max(100), shape: z.enum(TABLE_SHAPES) }))
+    .min(1)
+    .max(500),
+});
+
 export const stationSchema = z.object({
   name: name(40),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#ff8a3d'),
@@ -186,13 +196,81 @@ export const orderLineSchema = z.object({
 export const placeOrderSchema = z.object({
   items: z.array(orderLineSchema).min(1).max(30),
   note: z.string().trim().max(300).nullish(),
+  /** Bring every dish at once: the kitchen staggers start times. Default: each dish as soon as it is ready. */
+  serveTogether: z.boolean().default(false),
 });
 export type PlaceOrder = z.infer<typeof placeOrderSchema>;
 
 export const reasonSchema = z.object({ reason: z.string().trim().min(3).max(300) });
 export const ticketStatusSchema = z.object({ status: z.enum(['accepted', 'preparing', 'ready', 'served']) });
 export const itemReadySchema = z.object({ ready: z.boolean() });
+/** Kitchen moves one dish (and back, to undo a tap). */
+export const itemStatusSchema = z.object({ status: z.enum(['pending', 'preparing', 'ready']) });
+/** Waiter serves a set of ready dishes. */
+export const serveItemsSchema = z.object({ itemIds: z.array(z.uuid()).min(1).max(100) });
 export const requestStatusSchema = z.object({ status: z.enum(['acknowledged', 'resolved']) });
+
+// ---------------------------------------------------------------- table management
+const moveReason = z.string().trim().max(200).nullish();
+/** Move the whole party to a free table. */
+export const tableTransferSchema = z.object({ toTableId: z.uuid(), reason: moveReason });
+/** Join another table to this session (one bill). */
+export const tableMergeSchema = z.object({ tableId: z.uuid(), reason: moveReason });
+export const tableUnmergeSchema = z.object({ reason: moveReason });
+/** Move one order to another table. */
+export const orderMoveSchema = z.object({ toTableId: z.uuid(), reason: moveReason });
+export const dayQuerySchema = z.object({ day: z.iso.date().optional() });
+
+export const reservationSchema = z.object({
+  guestName: z.string().trim().min(1).max(80),
+  guestPhone: z.string().trim().max(30).regex(/^[0-9+()\-\s]*$/, 'Digits, spaces and + ( ) - only').nullish(),
+  partySize: z.number().int().min(1).max(50),
+  startsAt: z.iso.datetime({ offset: true }),
+  durationMinutes: z.number().int().min(15).max(480).default(90),
+  tableId: z.uuid().nullish(),
+  note: z.string().trim().max(200).nullish(),
+  /** The guest agreed to booking messages on WhatsApp, at this number (E.164, from toE164). */
+  whatsappConsent: z.boolean().default(false),
+  whatsappPhone: z.string().regex(/^\+[1-9]\d{7,14}$/, 'Use the international format, e.g. +923001234567').nullish(),
+});
+export type ReservationInput = z.infer<typeof reservationSchema>;
+export const reservationUpdateSchema = reservationSchema.extend({ version });
+export const reservationStatusSchema = z.object({ version, status: z.enum(['booked', 'cancelled', 'no_show']) });
+export const reservationSeatSchema = z.object({ tableId: z.uuid().nullish() });
+
+// ---------------------------------------------------------------- WhatsApp notifications
+/** E.164, as produced by toE164() from @dinecore/domain. */
+export const e164Schema = z.string().regex(/^\+[1-9]\d{7,14}$/, 'Enter the number with its country code');
+export const WHATSAPP_PROVIDERS = ['meta', 'twilio', 'dev'] as const;
+export const WHATSAPP_KINDS = ['order_confirmed', 'order_ready', 'order_cancelled', 'receipt', 'reservation_confirmed', 'reservation_cancelled'] as const;
+export type WhatsAppKind = (typeof WHATSAPP_KINDS)[number];
+const templateId = z.string().trim().max(80).regex(/^[A-Za-z0-9_.-]*$/, 'Letters, digits, _ . - only');
+export const whatsappSettingsSchema = z.object({
+  version: z.number().int().min(0),
+  provider: z.enum(WHATSAPP_PROVIDERS),
+  enabled: z.boolean(),
+  /** Meta: phone number ID. Twilio: the WhatsApp sender number (+E.164). */
+  senderId: z.string().trim().max(64).regex(/^[0-9A-Za-z+:_-]*$/).nullish(),
+  /** Twilio Account SID. */
+  accountId: z.string().trim().max(64).regex(/^[0-9A-Za-z_-]*$/).nullish(),
+  /** Write-only: Meta access token / Twilio auth token. Omit to keep the stored one. */
+  secret: z.string().trim().min(8).max(1000).optional(),
+  defaultCountryCode: z.string().regex(/^[1-9]\d{0,3}$/, 'Digits only, e.g. 92'),
+  templateLanguage: z.string().regex(/^[a-z]{2}(_[A-Z]{2})?$/, 'e.g. en or en_US'),
+  sendOrderUpdates: z.boolean(),
+  sendReceipts: z.boolean(),
+  sendReservations: z.boolean(),
+  templates: z.partialRecord(z.enum(WHATSAPP_KINDS), templateId).default({}),
+});
+export type WhatsAppSettingsInput = z.infer<typeof whatsappSettingsSchema>;
+export const whatsappTestSchema = z.object({ phone: e164Schema });
+/** Guest opt-in: the box must be ticked; the wording shown is stored as evidence. */
+export const guestWhatsappSchema = z.object({
+  phone: e164Schema,
+  consent: z.literal(true),
+  wording: z.string().trim().min(20).max(400),
+});
+export const whatsappStopSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/) });
 
 // ---------------------------------------------------------------- billing
 export const paymentSchema = z.object({ amount: money, tendered: money });

@@ -289,3 +289,14 @@
   background: var(--dc-gradient); color: var(--dc-brand-ink); box-shadow: 0 8px 20px -10px var(--dc-brand);
   &:active { transform: scale(0.94); }
 }
+
+.together {
+  display: flex; align-items: flex-start; gap: 12px; margin: 0 var(--dc-gutter) var(--dc-space-4); padding: 14px 16px;
+  border-radius: var(--dc-radius-md); border: 1px solid var(--dc-border); background: var(--dc-surface); cursor: pointer;
+  input { width: 22px; height: 22px; margin-top: 2px; accent-color: var(--dc-brand); flex: none; }
+  span { display: flex; flex-direction: column; gap: 2px; }
+  strong { font-size: var(--dc-text-sm); }
+  small { color: var(--dc-text-muted); font-size: var(--dc-text-xs); }
+}
+
+.placed .wa { align-self: stretch; width: 100%; text-align: left; }

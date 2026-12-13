@@ -1,0 +1,130 @@
+<div class="bar">
+  <div class="day" role="group" aria-label="Day">
+    <button type="button" class="dc-btn dc-btn--ghost dc-btn--icon" (click)="shiftDay(-1)" aria-label="Previous day"><dc-icon name="chevronDown" [size]="18" class="left" /></button>
+    <input class="dc-input" type="date" [ngModel]="day()" (ngModelChange)="pickDay($event)" aria-label="Show bookings for" />
+    <button type="button" class="dc-btn dc-btn--ghost dc-btn--icon" (click)="shiftDay(1)" aria-label="Next day"><dc-icon name="chevronDown" [size]="18" class="right" /></button>
+  </div>
+  <p class="dc-faint sum">{{ upcoming().length }} to come · {{ covers() }} guests{{ isToday() ? ' today' : '' }}</p>
+  <button type="button" class="dc-btn dc-btn--primary" (click)="openNew()"><dc-icon name="calendarPlus" [size]="16" />New booking</button>
+</div>
+
+@if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
+
+@if (!items()) {
+  <div class="list">@for (i of [1, 2, 3]; track i) { <div class="dc-skeleton" style="height: 120px"></div> }</div>
+} @else {
+  <ul class="list" aria-live="polite">
+    @for (r of upcoming(); track r.id; let i = $index) {
+      <li class="dc-card res" dcSpotlight dcReveal [dcRevealIndex]="i" [class.late]="late(r)">
+        <div class="r-head">
+          <span class="when"><strong>{{ time(r.startsAt) }}</strong>@if (until(r)) { <span class="dc-badge" [class.dc-badge--warning]="late(r)">{{ until(r) }}</span> }</span>
+          <span class="dc-badge {{ status[r.status].badge }}">{{ status[r.status].label }}</span>
+        </div>
+        <p class="who"><dc-icon name="user" [size]="15" />{{ r.guestName }} <span class="dc-faint">· {{ r.partySize }} {{ r.partySize === 1 ? 'guest' : 'guests' }} · {{ r.durationMinutes }} min</span></p>
+        <p class="where dc-faint">
+          <dc-icon name="chair" [size]="14" />{{ r.tableLabel ? 'Table ' + r.tableLabel : 'Any table' }}
+          @if (r.tableSeats && r.tableSeats < r.partySize) { <span class="dc-badge dc-badge--warning">{{ r.tableSeats }} seats</span> }
+          @if (r.guestPhone) { · <a class="tel" [href]="'tel:' + r.guestPhone"><dc-icon name="phone" [size]="13" />{{ r.guestPhone }}</a> }
+          @if (r.whatsapp) { <span class="dc-badge dc-badge--success" title="Confirmation sent on WhatsApp"><dc-icon name="send" [size]="12" />WhatsApp</span> }
+        </p>
+        @if (r.note) { <p class="note">“{{ r.note }}”</p> }
+        <div class="row">
+          <button type="button" class="dc-btn dc-btn--primary" [disabled]="busy() === r.id" (click)="startSeat(r)"><dc-icon name="users" [size]="16" />Seat</button>
+          <button type="button" class="dc-btn" (click)="openEdit(r)"><dc-icon name="edit" [size]="15" />Edit</button>
+          @if (late(r)) {
+            <button type="button" class="dc-btn dc-btn--ghost" [disabled]="busy() === r.id" (click)="setStatus(r, 'no_show')"><dc-icon name="ban" [size]="15" />No-show</button>
+          } @else {
+            <button type="button" class="dc-btn dc-btn--ghost" [disabled]="busy() === r.id" (click)="setStatus(r, 'cancelled')"><dc-icon name="close" [size]="15" />Cancel</button>
+          }
+        </div>
+      </li>
+    } @empty {
+      <li class="dc-empty"><span class="icon"><dc-icon name="calendar" [size]="40" /></span><strong>No bookings to come</strong><p>Add one when a guest calls — the table shows as reserved an hour before.</p></li>
+    }
+  </ul>
+
+  @if (done().length) {
+    <h3 class="sub">Seated &amp; closed</h3>
+    <ul class="list done">
+      @for (r of done(); track r.id) {
+        <li class="dc-card res small-res">
+          <div class="r-head">
+            <span class="when"><strong>{{ time(r.startsAt) }}</strong> {{ r.guestName }} <span class="dc-faint">· {{ r.partySize }}</span></span>
+            <span class="dc-badge {{ status[r.status].badge }}">{{ status[r.status].label }}@if (r.status === 'seated' && r.tableLabel) { · {{ r.tableLabel }} }</span>
+          </div>
+          @if (r.status === 'cancelled' || r.status === 'no_show') {
+            <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" [disabled]="busy() === r.id" (click)="setStatus(r, 'booked')"><dc-icon name="undo" [size]="14" />Restore</button>
+          }
+        </li>
+      }
+    </ul>
+  }
+}
+
+<dc-sheet [open]="!!editing()" [label]="editing() === 'new' ? 'New booking' : 'Edit booking'" (closed)="editing.set(null)">
+  <form class="form" (ngSubmit)="save()">
+    <h2>{{ editing() === 'new' ? 'New booking' : 'Edit booking' }}</h2>
+    <label class="dc-field"><span>Guest name</span><input class="dc-input" name="guestName" [(ngModel)]="draft.guestName" maxlength="80" required autocomplete="off" /></label>
+    <div class="dc-form-grid">
+      <label class="dc-field"><span>Phone <small class="dc-faint">(optional)</small></span><input class="dc-input" type="tel" name="guestPhone" [(ngModel)]="draft.guestPhone" maxlength="30" inputmode="tel" /></label>
+      <label class="dc-field"><span>Guests</span><input class="dc-input" type="number" min="1" max="50" name="partySize" [(ngModel)]="draft.partySize" required /></label>
+    </div>
+    <div class="dc-form-grid">
+      <label class="dc-field"><span>Date</span><input class="dc-input" type="date" name="date" [(ngModel)]="draft.date" required /></label>
+      <label class="dc-field"><span>Time</span><input class="dc-input" type="time" name="time" [(ngModel)]="draft.time" step="300" required /></label>
+    </div>
+    <div class="dc-form-grid">
+      <label class="dc-field"><span>Stay</span>
+        <select class="dc-select" name="duration" [(ngModel)]="draft.durationMinutes">
+          @for (m of [45, 60, 90, 120, 150, 180]; track m) { <option [ngValue]="m">{{ m < 60 ? m + ' min' : m / 60 + ' h' }}</option> }
+        </select>
+      </label>
+      <label class="dc-field"><span>Table</span>
+        <select class="dc-select" name="tableId" [(ngModel)]="draft.tableId">
+          <option value="">Any table (decide on arrival)</option>
+          @for (t of tables(); track t.id) { <option [value]="t.id">{{ t.label }} · {{ t.seats }} seats · {{ t.area }}{{ fits(t) ? '' : ' (small)' }}</option> }
+        </select>
+      </label>
+    </div>
+    @if (whatsapp().enabled) {
+      <div class="wa" [class.on]="draft.whatsapp">
+        <label class="dc-check"><input type="checkbox" name="wa" [(ngModel)]="draft.whatsapp" [disabled]="!draft.guestPhone.trim()" />
+          Guest agreed to get the confirmation on WhatsApp</label>
+        <small class="dc-faint">
+          @if (!draft.guestPhone.trim()) { Add their phone number first. }
+          @else if (draft.whatsapp && waPreview()) { Sent to {{ waPreview() }}. Ask before ticking — it's recorded as their consent. }
+          @else if (draft.whatsapp) { This doesn't look like a valid number. }
+          @else { Only tick this if they said yes. }
+        </small>
+      </div>
+    }
+    <label class="dc-field"><span>Note <small class="dc-faint">(optional)</small></span><input class="dc-input" name="note" [(ngModel)]="draft.note" maxlength="200" placeholder="Birthday, high chair, window seat…" /></label>
+    <p class="dc-faint privacy"><dc-icon name="lock" [size]="13" />Names and phone numbers are visible to staff who handle bookings only.</p>
+    <div class="actions">
+      <button type="button" class="dc-btn" (click)="editing.set(null)">Cancel</button>
+      <button type="submit" class="dc-btn dc-btn--primary" [disabled]="busy() === 'save' || !draft.guestName.trim()">{{ editing() === 'new' ? 'Book' : 'Save' }}</button>
+    </div>
+  </form>
+</dc-sheet>
+
+<dc-sheet [open]="!!seating()" label="Choose a table" (closed)="seating.set(null)">
+  @if (seating(); as r) {
+    <div class="form">
+      <h2>Seat {{ r.guestName }}'s party</h2>
+      <p class="dc-muted">{{ r.partySize }} guests@if (r.tableLabel) { · table {{ r.tableLabel }} is busy }. Pick a free table:</p>
+      <div class="pick" role="radiogroup" aria-label="Free tables">
+        @for (t of freeTables(); track t.id) {
+          <button type="button" role="radio" class="chip" [attr.aria-checked]="seatTable === t.id" [class.small-t]="t.seats < r.partySize" (click)="seatTable = t.id">
+            <strong>{{ t.label }}</strong><span>{{ t.seats }} seats</span>
+          </button>
+        } @empty {
+          <p class="dc-faint">No table is free right now.</p>
+        }
+      </div>
+      <div class="actions">
+        <button type="button" class="dc-btn" (click)="seating.set(null)">Cancel</button>
+        <button type="button" class="dc-btn dc-btn--primary" [disabled]="!seatTable || busy() === r.id" (click)="seat(r, seatTable)"><dc-icon name="users" [size]="16" />Seat here</button>
+      </div>
+    </div>
+  }
+</dc-sheet>

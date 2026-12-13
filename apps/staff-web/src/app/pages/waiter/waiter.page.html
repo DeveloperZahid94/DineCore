@@ -4,7 +4,12 @@
       <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="serve" [size]="24" /></span>
       <div>
         <h1>Floor</h1>
-        <p><span class="live-dot"></span>{{ counts().occupied }} seated · {{ counts().free }} free</p>
+        <p><span class="live-dot"></span>{{ counts().occupied }} seated · {{ counts().free }} free
+          @if (stats(); as st) {
+            @if (st.avgDiningMinutes) { <span class="dc-faint">· avg. stay {{ st.avgDiningMinutes }} min</span> }
+            <span class="dc-faint">· {{ st.turnsToday }} turned today</span>
+          }
+        </p>
       </div>
     </div>
     <div class="dc-tabs" role="tablist" aria-label="Floor views">
@@ -15,6 +20,12 @@
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'requests'" (click)="tab.set('requests')">
         <dc-icon name="concierge" [size]="16" />Requests @if (counts().requests) { <span class="pill req">{{ counts().requests }}</span> }
       </button>
+      @if (auth.can('reservation.manage')) {
+        <button type="button" role="tab" [attr.aria-selected]="tab() === 'bookings'" (click)="tab.set('bookings')">
+          <dc-icon name="calendar" [size]="16" />Bookings @if (stats()?.reservationsToday) { <span class="pill book">{{ stats()?.reservationsToday }}</span> }
+        </button>
+      }
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'history'" (click)="tab.set('history')"><dc-icon name="history" [size]="16" />Moves</button>
     </div>
   </header>
 
@@ -31,11 +42,27 @@
   } @else {
     @switch (tab()) {
       @case ('tables') {
-        <div class="legend" aria-hidden="true">
-          @for (s of ['free', 'occupied', 'confirm', 'ready', 'bill']; track s) {
-            <span [attr.data-state]="s"><i></i>{{ stateText(s) }}</span>
-          }
+        <div class="tools">
+          <div class="legend" aria-hidden="true">
+            @for (s of legendStates; track s) {
+              <span [attr.data-state]="s"><i></i>{{ stateText(s) }}</span>
+            }
+          </div>
+          <div class="dc-tabs view-switch" role="group" aria-label="Layout">
+            <button type="button" [class.on]="view() === 'plan'" [attr.aria-pressed]="view() === 'plan'" (click)="setView('plan')"><dc-icon name="floorPlan" [size]="15" />Plan</button>
+            <button type="button" [class.on]="view() === 'grid'" [attr.aria-pressed]="view() === 'grid'" (click)="setView('grid')"><dc-icon name="grid" [size]="15" />Cards</button>
+          </div>
         </div>
+        @if (view() === 'plan') {
+          @for (a of planAreas(); track a.id) {
+            <section class="area" [attr.aria-label]="a.name">
+              <h2><dc-icon name="pin" [size]="18" />{{ a.name }} <span class="dc-faint">{{ a.tables.length }}</span></h2>
+              <dc-floor-plan [tables]="a.plan" [label]="a.name + ' floor plan'" [selectedId]="selectedId()" (picked)="pickOnPlan($event)" />
+            </section>
+          } @empty {
+            <div class="dc-empty"><span class="icon"><dc-icon name="grid" [size]="40" /></span><strong>No tables yet</strong><p>Ask a manager to add tables for this branch.</p></div>
+          }
+        } @else {
         @for (a of areas(); track a.id) {
           <section class="area" [attr.aria-label]="a.name">
             <h2><dc-icon name="pin" [size]="18" />{{ a.name }} <span class="dc-faint">{{ a.tables.length }}</span></h2>
@@ -45,18 +72,23 @@
                         [attr.aria-label]="'Table ' + t.label + ', ' + stateLabel[state(t)]">
                   <span class="t-top">
                     <span class="label">{{ t.label }}</span>
-                    <span class="t-ico"><dc-icon [name]="state(t) === 'free' ? 'chair' : state(t) === 'ready' ? 'serve' : state(t) === 'bill' ? 'receipt' : state(t) === 'confirm' ? 'alert' : 'users'" [size]="18" /></span>
+                    <span class="t-ico"><dc-icon [name]="stateIcon[state(t)]" [size]="18" /></span>
                   </span>
                   <span class="st"><i></i>{{ stateLabel[state(t)] }}</span>
                   @if (t.session; as s) {
                     <span class="meta"><dc-icon name="clock" [size]="13" />{{ wait(s.openedAt) }} · {{ minor(s.subtotal) | money: fmt.currency() : fmt.locale() }}</span>
                     <span class="badges">
+                      @if (longStay(t)) { <span class="dc-badge dc-badge--warning">Long stay</span> }
+                      @if (s.linkedTables.length) { <span class="dc-badge dc-badge--plain"><dc-icon name="merge" [size]="12" />+{{ s.linkedTables.length }}</span> }
                       @if (s.awaitingConfirmation) { <span class="dc-badge dc-badge--warning">{{ s.awaitingConfirmation }} to confirm</span> }
                       @if (s.readyOrders) { <span class="dc-badge dc-badge--success">{{ s.readyOrders }} ready</span> }
                       @for (r of s.openRequests; track r) { <span class="dc-badge dc-badge--info dc-badge--plain req-badge" [attr.aria-label]="requestText(r)"><dc-icon [name]="requestIcon(r)" [size]="13" /></span> }
                     </span>
+                  } @else if (t.linkedTo) {
+                    <span class="meta"><dc-icon name="merge" [size]="13" />With table {{ t.linkedTo.label }}</span>
                   } @else {
                     <span class="meta"><dc-icon name="users" [size]="13" />{{ t.seats }} seats</span>
+                    @if (t.reservation; as r) { <span class="meta resv"><dc-icon name="calendarClock" [size]="13" />{{ time(r.startsAt) }} · {{ r.partySize }} guests</span> }
                   }
                 </button>
               }
@@ -65,6 +97,40 @@
         } @empty {
           <div class="dc-empty"><span class="icon"><dc-icon name="grid" [size]="40" /></span><strong>No tables yet</strong><p>Ask a manager to add tables for this branch.</p></div>
         }
+        }
+      }
+
+      @case ('bookings') {
+        <dc-reservations [branchId]="branches.currentId() ?? ''" [timeZone]="branches.current()?.timezone ?? 'UTC'" [locale]="fmt.locale()"
+                         [tables]="bookable()" [now]="now()" (seated)="onSeated($event)" />
+      }
+
+      @case ('history') {
+        <ul class="cards" aria-live="polite">
+          @for (m of moves() ?? []; track m.id; let i = $index) {
+            <li class="dc-card card move" dcReveal [dcRevealIndex]="i" [attr.data-kind]="m.kind">
+              <div class="c-head">
+                <span class="big"><span class="dc-icon-tile dc-icon-tile--violet"><dc-icon [name]="m.kind === 'merge' ? 'merge' : m.kind === 'split' ? 'split' : m.kind === 'order_move' ? 'move' : 'transfer'" [size]="18" /></span>{{ moveLabel[m.kind] }}</span>
+                <span class="dc-faint">{{ time(m.at) }}</span>
+              </div>
+              <p class="summary">
+                @switch (m.kind) {
+                  @case ('transfer') { Guests from table <strong>{{ m.fromTable }}</strong> → table <strong>{{ m.toTable }}</strong> }
+                  @case ('merge') { Table <strong>{{ m.fromTable }}</strong> joined table <strong>{{ m.toTable }}</strong> }
+                  @case ('split') { Table <strong>{{ m.toTable }}</strong> separated from table <strong>{{ m.fromTable }}</strong> }
+                  @default { Order <strong>#{{ m.orderNumber }}</strong>: table <strong>{{ m.fromTable }}</strong> → table <strong>{{ m.toTable }}</strong> }
+                }
+              </p>
+              <p class="dc-faint small">{{ m.movedBy ?? 'Staff' }}@if (m.reason) { · “{{ m.reason }}” }</p>
+            </li>
+          } @empty {
+            @if (moves()) {
+              <li class="dc-empty"><span class="icon"><dc-icon name="history" [size]="40" /></span><strong>No moves today</strong><p>Transfers, merges and moved orders are recorded here with who did them and why.</p></li>
+            } @else {
+              @for (i of [1, 2]; track i) { <li class="dc-skeleton" style="height: 110px"></li> }
+            }
+          }
+        </ul>
       }
 
       @case ('ready') {
@@ -73,11 +139,16 @@
             <li class="dc-card card ready-card" dcSpotlight dcReveal [dcRevealIndex]="i">
               <div class="c-head">
                 <span class="big"><span class="dc-icon-tile dc-icon-tile--success"><dc-icon name="serve" [size]="18" /></span>Table {{ o.tableLabel }}</span>
-                <span class="dc-badge dc-badge--success">#{{ o.orderNumber }} ready {{ wait(o.readyAt) }} ago</span>
+                <span class="dc-badge dc-badge--success">#{{ o.orderNumber }} · {{ wait(readySince(o)) }} at the pass</span>
               </div>
-              <p class="summary">{{ itemSummary(o) }}</p>
+              <p class="summary"><strong>Ready:</strong> {{ readySummary(o) }}</p>
+              @if (cookingSummary(o)) {
+                <p class="dc-faint small">Still cooking: {{ cookingSummary(o) }}</p>
+              }
+              @if (o.serveTogether) { <p class="dc-faint small"><dc-icon name="layers" [size]="13" /> Guest asked for everything together</p> }
               <button type="button" class="dc-btn dc-btn--primary dc-btn--lg dc-btn--block" [disabled]="busy().has(o.id)" (click)="serve(o)">
-                <dc-icon name="checkAll" [size]="18" />{{ busy().has(o.id) ? 'Serving…' : 'Mark served' }}
+                <dc-icon name="checkAll" [size]="18" />{{ busy().has(o.id) ? 'Serving…'
+                  : cookingSummary(o) ? 'Serve ' + readyCount(o) + ' ready dish' + (readyCount(o) === 1 ? '' : 'es') : 'Mark served' }}
               </button>
             </li>
           } @empty {
@@ -119,17 +190,72 @@
         <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="chair" [size]="24" /></span>
         <div>
           <h2>Table {{ t.label }}</h2>
-          <p class="dc-muted">{{ t.seats }} seats · {{ stateLabel[state(t)] }}</p>
+          <p class="dc-muted">{{ t.seats }} seats · {{ stateLabel[state(t)] }}@if (t.session?.linkedTables?.length) { · with {{ linkedNames(t) }} }</p>
         </div>
       </header>
 
-      @if (!picking()) {
-        @if (t.session; as s) {
+      @if (moving(); as mv) {
+        <div class="move-pick">
+          <h3 class="sub">{{ moveTitle() }}</h3>
+          <p class="dc-faint small">{{ moveHint() }}</p>
+          <div class="pick" role="radiogroup" [attr.aria-label]="moveTitle()">
+            @for (c of moveCandidates(); track c.id) {
+              <button type="button" role="radio" class="chip" [attr.data-state]="state(c)" [attr.aria-checked]="moveTarget() === c.id" (click)="moveTarget.set(c.id)">
+                <strong>{{ c.label }}</strong><span>{{ c.seats }} seats · {{ candidateState(c) }}</span>
+              </button>
+            } @empty {
+              <p class="dc-faint">No table can take this right now.</p>
+            }
+          </div>
+          <label class="dc-field"><span>Reason <small class="dc-faint">(optional, kept in the history)</small></span>
+            <input class="dc-input" maxlength="200" [ngModel]="moveReason()" (ngModelChange)="moveReason.set($event)" placeholder="e.g. Guests asked for the window" />
+          </label>
+          <div class="row">
+            <button type="button" class="dc-btn" (click)="moving.set(null)">Back</button>
+            <button type="button" class="dc-btn dc-btn--primary grow" [disabled]="!moveTarget() || busy().has('move-' + t.id)" (click)="confirmMove()">
+              <dc-icon [name]="mv.kind === 'merge' ? 'merge' : mv.kind === 'order' ? 'move' : 'transfer'" [size]="16" />{{ mv.kind === 'merge' ? 'Merge tables' : 'Move' }}
+            </button>
+          </div>
+        </div>
+      } @else if (!picking()) {
+        @if (t.linkedTo; as l) {
+          <div class="dc-alert dc-alert--info linked">
+            <span><dc-icon name="merge" [size]="16" /> This table is joined to <strong>table {{ l.label }}</strong> — one bill. Guests scanning its QR code join table {{ l.label }}.</span>
+            <div class="row">
+              <button type="button" class="dc-btn" (click)="openById(l.tableId)"><dc-icon name="arrowRight" [size]="16" />Open table {{ l.label }}</button>
+              @if (auth.can('table.move')) {
+                <button type="button" class="dc-btn dc-btn--ghost" [disabled]="busy().has('split-' + t.id)" (click)="unmerge(t.id, t.label)"><dc-icon name="split" [size]="16" />Separate</button>
+              }
+            </div>
+          </div>
+        } @else if (t.session; as s) {
           <div class="stats">
-            <div class="dc-stat"><span class="label">Seated</span><span class="value small-v">{{ time(s.openedAt) }}</span></div>
-            <div class="dc-stat"><span class="label">Guests</span><span class="value small-v">{{ s.guests }}</span></div>
+            <div class="dc-stat"><span class="label">Seated</span><span class="value small-v">{{ time(s.openedAt) }}</span>
+              <span class="dc-faint small" [class.warn]="longStay(t)">{{ wait(s.openedAt) }}@if (stats()?.avgDiningMinutes) { · usual {{ stats()?.avgDiningMinutes }} min }</span></div>
+            <div class="dc-stat"><span class="label">Guests</span><span class="value small-v">{{ s.partySize ?? s.guests }}</span>
+              @if (s.partySize) { <span class="dc-faint small">booked party</span> } @else { <span class="dc-faint small">phones joined</span> }</div>
             <div class="dc-stat"><span class="label">Running total</span><span class="value small-v">{{ minor(s.subtotal) | money: fmt.currency() : fmt.locale() }}</span></div>
           </div>
+
+          @if (s.linkedTables.length) {
+            <div class="links-row">
+              <span class="dc-faint small"><dc-icon name="merge" [size]="14" />Joined tables:</span>
+              @for (l of s.linkedTables; track l.tableId) {
+                <span class="dc-badge dc-badge--plain">{{ l.label }}
+                  @if (auth.can('table.move')) {
+                    <button type="button" class="x" [attr.aria-label]="'Separate table ' + l.label" [disabled]="busy().has('split-' + l.tableId)" (click)="unmerge(l.tableId, l.label)"><dc-icon name="close" [size]="12" /></button>
+                  }
+                </span>
+              }
+            </div>
+          }
+
+          @if (auth.can('table.move')) {
+            <div class="row move-actions">
+              <button type="button" class="dc-btn" (click)="startMove('transfer')"><dc-icon name="transfer" [size]="16" />Move guests</button>
+              <button type="button" class="dc-btn" (click)="startMove('merge')"><dc-icon name="merge" [size]="16" />Merge a table</button>
+            </div>
+          }
 
           @if (s.awaitingConfirmation) {
             <div class="dc-alert dc-alert--info confirm">
@@ -144,6 +270,7 @@
               <li class="order">
                 <div class="o-head">
                   <strong>#{{ o.orderNumber }}</strong>
+                  @if (o.tableLabel !== t.label) { <span class="dc-badge dc-badge--plain">to {{ o.tableLabel }}</span> }
                   <span class="dc-badge {{ orderStatus[o.status].badge }}">{{ orderStatus[o.status].label }}</span>
                   <span class="dc-faint">{{ time(o.placedAt) }}</span>
                 </div>
@@ -160,8 +287,11 @@
                   @if (o.status === 'awaiting_confirmation' && auth.can('order.manage')) {
                     <button type="button" class="dc-btn dc-btn--sm" [disabled]="busy().has(o.id)" (click)="confirmOrder(o)">Confirm</button>
                   }
-                  @if (o.status === 'ready') {
-                    <button type="button" class="dc-btn dc-btn--primary dc-btn--sm" [disabled]="busy().has(o.id)" (click)="serve(o)">Mark served</button>
+                  @if (readyCount(o) > 0) {
+                    <button type="button" class="dc-btn dc-btn--primary dc-btn--sm" [disabled]="busy().has(o.id)" (click)="serve(o)">Serve {{ readyCount(o) }} ready</button>
+                  }
+                  @if (auth.can('table.move')) {
+                    <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="startMove('order', o)"><dc-icon name="move" [size]="14" />Move</button>
                   }
                 </div>
               </li>
@@ -170,11 +300,20 @@
             }
           </ul>
         } @else {
-          <p class="dc-muted">This table is free.</p>
-          <button type="button" class="dc-btn dc-btn--lg dc-btn--block" [disabled]="busy().has(t.id) || !t.isActive" (click)="openTable(t)"><dc-icon name="users" [size]="18" />Seat guests</button>
+          @if (t.reservation; as r) {
+            <div class="dc-alert dc-alert--info resv-box">
+              <span><dc-icon name="calendarClock" [size]="16" /> Booked for <strong>{{ time(r.startsAt) }}</strong> · {{ r.partySize }} guests@if (r.guestName) { · {{ r.guestName }} }</span>
+              @if (auth.can('reservation.manage')) {
+                <button type="button" class="dc-btn dc-btn--primary" [disabled]="busy().has('seat-' + r.id)" (click)="seatReservation(t)"><dc-icon name="users" [size]="16" />Seat this booking</button>
+              }
+            </div>
+          } @else {
+            <p class="dc-muted">This table is free.</p>
+          }
+          <button type="button" class="dc-btn dc-btn--lg dc-btn--block" [disabled]="busy().has(t.id) || !t.isActive" (click)="openTable(t)"><dc-icon name="users" [size]="18" />{{ t.reservation ? 'Seat walk-in guests' : 'Seat guests' }}</button>
         }
 
-        @if (auth.can('order.manage') && t.isActive) {
+        @if (auth.can('order.manage') && t.isActive && !t.linkedTo) {
           <button type="button" class="dc-btn dc-btn--primary dc-btn--lg dc-btn--block place" (click)="startPicking()"><dc-icon name="plus" [size]="18" />Take an order</button>
         }
       } @else {
@@ -199,6 +338,8 @@
               <li class="dc-faint">Pick dishes above.</li>
             }
           </ul>
+          <label class="dc-check together"><input type="checkbox" [ngModel]="together()" (ngModelChange)="together.set($event)" />
+            Bring everything together <span class="dc-faint">(otherwise each dish goes out when ready)</span></label>
           <label class="dc-field"><span>Order note</span>
             <input class="dc-input" maxlength="300" [ngModel]="orderNote()" (ngModelChange)="orderNote.set($event)" placeholder="Allergies, timing…" />
           </label>

@@ -1,9 +1,10 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
 import { errorMessage } from '@dinecore/web-core';
-import { GuestStore, type GuestOrder } from '../../state/guest.store';
+import { GuestStore, type GuestOrder, type GuestOrderItem } from '../../state/guest.store';
+import { WhatsAppOptInComponent } from './whatsapp-optin.component';
 
 const STEPS = ['Sent', 'Accepted', 'Preparing', 'Ready', 'Served'] as const;
 const STEP_INDEX: Record<string, number> = {
@@ -16,7 +17,7 @@ const LABEL: Record<string, string> = {
 
 @Component({
   selector: 'dc-orders-sheet',
-  imports: [SheetComponent, MoneyPipe, DatePipe, IconComponent, NgTemplateOutlet],
+  imports: [SheetComponent, MoneyPipe, DatePipe, IconComponent, NgTemplateOutlet, WhatsAppOptInComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <dc-sheet [open]="open()" label="My orders" (closed)="closed.emit()">
@@ -38,6 +39,7 @@ const LABEL: Record<string, string> = {
             <dc-icon name="receipt" [size]="22" />{{ has('bill') ? 'Bill requested' : 'Request bill' }}
           </button>
         </div>
+        <dc-whatsapp-optin class="wa-optin" [restaurant]="guest.menu()?.restaurant?.name ?? 'the restaurant'" />
       }
       @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
 
@@ -56,6 +58,14 @@ const LABEL: Record<string, string> = {
               <span class="time">{{ o.placedAt | date: 'shortTime' }}</span>
             </div>
             <p class="status">{{ label(o.status) }}</p>
+            @if (o.status !== 'cancelled' && o.status !== 'served' && o.status !== 'completed' && o.readyBy) {
+              <p class="eta">
+                <dc-icon name="clock" [size]="14" />
+                {{ o.serveTogether ? 'Arriving together' : 'Everything ready' }} by about {{ o.readyBy | date: 'shortTime' }}
+                @if (minutesUntil(o.readyBy) > 0) { · {{ minutesUntil(o.readyBy) }} min }
+                @if ((o.itemsServed ?? 0) > 0) { · {{ o.itemsServed }} of {{ o.itemsTotal }} served }
+              </p>
+            }
             @if (o.status !== 'cancelled') {
               <div class="progress" [style.--p]="progress(o)" aria-hidden="true">
                 @for (s of steps; track s; let i = $index) {
@@ -67,8 +77,11 @@ const LABEL: Record<string, string> = {
             }
             <ul class="items">
               @for (it of o.items; track it.id) {
-                <li>
-                  <span>{{ it.quantity }}× {{ it.name }}@if (it.variantName) { · {{ it.variantName }} }</span>
+                <li [attr.data-s]="it.status">
+                  <span class="dish">
+                    <span class="name">{{ it.quantity }}× {{ it.name }}@if (it.variantName) { · {{ it.variantName }} }</span>
+                    @if (it.status && o.status !== 'cancelled') { <span class="state"><span class="dot" aria-hidden="true"></span>{{ itemLabel(it, o) }}</span> }
+                  </span>
                   <span>{{ minor(it.lineTotal) | money: currency() : locale() }}</span>
                 </li>
               }
@@ -123,6 +136,34 @@ export class OrdersSheetComponent {
   protected readonly guest = inject(GuestStore);
   protected readonly steps = STEPS;
   protected readonly minor = toMinor;
+  /** Re-evaluated every 20 s so "about N min" counts down while the sheet is open. */
+  private readonly now = signal(Date.now());
+
+  constructor() {
+    const t = setInterval(() => this.now.set(Date.now()), 20_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(t));
+  }
+
+  protected minutesUntil(iso: string | null | undefined) {
+    return iso ? Math.max(0, Math.ceil((new Date(iso).getTime() - this.now()) / 60_000)) : 0;
+  }
+
+  /** One line per dish: where it is and when to expect it. */
+  protected itemLabel(it: GuestOrderItem, o: GuestOrder) {
+    const mins = this.minutesUntil(it.readyBy);
+    switch (it.status) {
+      case 'served': return 'Served';
+      case 'ready': return o.serveTogether ? 'Ready · coming with the rest' : 'Ready · on its way to you';
+      case 'preparing': return mins > 0 ? `Cooking · about ${mins} min` : 'Almost ready';
+      case 'cancelled': return 'Cancelled';
+      default: {
+        const start = this.minutesUntil(it.fireAt);
+        if (o.status === 'awaiting_confirmation') return 'Waiting for the waiter to confirm';
+        if (start > 0) return `Starts in ${start} min · ready with the rest`;
+        return mins > 0 ? `In the queue · ready in about ${mins} min` : 'In the queue';
+      }
+    }
+  }
   protected readonly busy = signal(false);
   protected readonly error = signal('');
 

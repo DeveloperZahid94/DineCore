@@ -118,6 +118,55 @@ These shortcuts appear only when running with `npm run dev`. Production builds r
 
 ---
 
+### Dishes that take different times
+
+Every dish in an order is tracked separately.
+- **By default, each dish goes out as soon as it's ready.** When the fries are done, the waiter's **Ready** tab shows "Table 5 · Ready: 1× Fries · Still cooking: Burger, Steak" with **Serve 1 ready dish**. The rest follow when they're done.
+- **Kitchen:** tap a dish once to start it and again when it's ready. Each dish shows the time left, and turns red when late.
+- **Guests:** **My orders** shows every dish, for example "Ready · on its way to you", "Cooking · about 6 min" or "In the queue · ready in about 12 min", plus when everything should be ready.
+- **"Bring everything together"** is an optional checkbox in the guest's cart (and in the waiter's order screen), unticked by default. When ticked:
+  - the longest dish starts first;
+  - the others show **Start in m:ss** on the kitchen screen, so all the dishes finish at the same time;
+  - the order reaches the waiter's **Ready** tab only when every dish is ready.
+
+Times start from each dish's **prep time** in the menu. Once a branch has a few days of orders, DineCore uses how long each dish really takes there.
+
+### Running the floor
+
+**Draw your room once.** In **Tables & QR**, choose **Arrange floor**. Drag each table to where it stands, or select it and use the arrow keys (Shift moves it further). Pick its shape: **Square**, **Round** or **Long**. Then choose **Save floor plan**.
+
+**Floor** then shows the room live, with each table coloured by state:
+- **Free**, **Reserved** (a booking starts within the hour), **Seated**, **Confirm order**, **Food ready**, **Bill requested**, and **Merged** (joined to another table).
+- Each seated table shows how long the guests have been there. Tables seated much longer than usual pulse and show **Long stay**.
+- The header shows the **average stay** over the last 30 days and how many tables **turned today**.
+- **Cards** switches back to the card view. Each device remembers your choice.
+
+Tap a seated table for these actions. They need the **Transfer and merge tables** permission, which waiters and managers have.
+- **Move guests:** the whole party moves to a free table. Their orders, requests and bill go with them.
+- **Merge a table:** another table joins this one on one bill. If that table already had guests, their orders, phones and requests move to this bill. A guest who scans the merged table's QR code joins the main table. To split the tables again, tap the **×** next to the table's name, or open the merged table and choose **Separate**. Orders already placed stay on the main bill.
+- **Move** (on an order): the order goes to another table. If that table is free, it is opened. Unpaid bills on both tables are recalculated. Once payment has started on a bill, its orders can't be moved.
+
+Every move is recorded in the **Moves** tab with who made it, when, and the optional reason. Each order's own history also shows where it went. Moves can't be edited or deleted.
+
+**Bookings** (waiters and managers):
+- Choose **New booking** and enter the name, phone (optional), party size, time, length of stay and table (optional).
+- A table can't be double-booked for overlapping times.
+- An hour before the booking, the table shows as **Reserved** on the floor.
+- When the guests arrive, tap **Seat**. If no table was booked, or the booked one is busy, pick a free table. You can also tap the reserved table on the floor and choose **Seat this booking**.
+- Late bookings get a **No-show** button. You can **Restore** a cancelled booking or a no-show.
+- Guest names and phone numbers are visible only to staff who handle bookings. They never appear in the audit log.
+
+**Reports → Tables & turnover** shows, for any date range:
+- tables turned;
+- average and median dining time;
+- turns per table per day;
+- revenue per turn;
+- the number of moves;
+- when tables are seated (by hour);
+- the busiest tables.
+
+You can download the per-table figures as a CSV file.
+
 ## 6. Set up your own restaurant
 
 1. Open http://localhost:4201 and choose **Create your restaurant**.
@@ -144,6 +193,25 @@ The example bill on the right shows the result as you type. These settings apply
 - **Complete your meal** in the cart offers a popular extra for a dish already in the cart, dishes other tables ordered together with it, and a drink or dessert if the order has none.
 
 With a brand-new menu there's no order history yet, so these appear after a few days of orders. **Chef's pick** (a tag you set) remains your own recommendation.
+
+**WhatsApp notifications (optional).** In **Settings → WhatsApp**, choose how messages are sent:
+- **Developer preview:** nothing leaves your computer. Messages appear in the **Message log** and the API console. Use it to try the flow. It isn't available on a production server.
+- **Meta Cloud API:** enter your WhatsApp Business **phone number ID** and a permanent **access token**.
+- **Twilio:** enter the **Account SID**, your WhatsApp **sender number** and the **auth token**.
+
+Tokens are stored encrypted and never shown again. Next, set your **country code**, so local numbers like 0300… become +92 300…. Then pick which messages to send:
+- order updates (received, ready and cancelled);
+- receipts;
+- booking confirmations and cancellations.
+
+WhatsApp delivers messages a business starts only from **approved templates**. Create one template per message in Meta WhatsApp Manager or Twilio's Content Template Builder, using the variables listed on the settings screen ({{1}}, {{2}}, …). Then enter each template's name (Meta) or Content SID (Twilio). Use **Send test** to check the setup.
+
+Nobody gets messages without saying yes:
+- **Guests:** **My orders** offers **Get updates on WhatsApp**. The guest enters their number and ticks the box, which is never pre-ticked. The sentence they agreed to is kept as proof. They get order updates and the receipt for that visit, and can switch it off with **Stop**.
+- **Bookings:** tick **Guest agreed to get the confirmation on WhatsApp** only after asking. The confirmation goes out straight away, and a cancellation is sent if the booking is cancelled.
+- **Every message** ends with a **Stop these messages** link. After that, the number gets nothing more from your restaurant.
+
+Phone numbers are cleared a day after the visit, and from the message log after 30 days.
 
 **Guests see their bill on the phone.** In **My orders**, guests see an itemised bill with every tax and charge, marked **Preview**. Once the cashier generates the bill, it shows the bill number and becomes final.
 

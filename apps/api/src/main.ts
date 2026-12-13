@@ -11,6 +11,7 @@ import { MediaStore } from './infrastructure/storage/media-store';
 import { AiService } from './infrastructure/ai/ai.service';
 import { Realtime } from './infrastructure/realtime/realtime';
 import { OutboxDispatcher } from './infrastructure/realtime/outbox-dispatcher';
+import { WhatsAppDispatcher } from './infrastructure/whatsapp/dispatcher';
 import { createApp } from './app';
 
 async function main() {
@@ -44,6 +45,12 @@ async function main() {
     logger.info(`DineCore API listening on :${env.API_PORT} (AI ${ai ? 'on' : 'off'}, platform ${env.PLATFORM_MFA_KEY ? 'on' : 'off'})`);
   });
   await dispatcher.start();
+  // WhatsApp notifications queued by the database (with consent) are delivered here.
+  const whatsapp = new WhatsAppDispatcher(db, logger, {
+    secretsKey: env.PLATFORM_MFA_KEY ? deriveKey(env.PLATFORM_MFA_KEY, 'whatsapp-secrets') : null,
+    publicOrderUrl: env.PUBLIC_ORDER_URL,
+  });
+  whatsapp.start();
 
   // Membership housekeeping: end "cancel at period end" memberships, flag overdue members.
   const housekeeping = setInterval(() => {
@@ -61,6 +68,7 @@ async function main() {
     setTimeout(() => process.exit(1), 10_000).unref();
     void (async () => {
       clearInterval(housekeeping);
+      whatsapp.stop();
       await dispatcher.stop();
       await realtime.close();
       server.close(async () => {

@@ -73,7 +73,12 @@ BEGIN
         RAISE EXCEPTION 'This table is not accepting orders right now' USING ERRCODE = 'DC422', HINT = v_reason;
     END IF;
 
-    SELECT id INTO v_session FROM core.table_sessions WHERE table_id = v_t.id AND status <> 'closed';
+    -- Serialise with merges/transfers; a merged table's QR joins the main session.
+    PERFORM 1 FROM core.tables WHERE id = v_t.id FOR SHARE;
+    SELECT coalesce(
+        (SELECT id FROM core.table_sessions WHERE table_id = v_t.id AND status <> 'closed'),
+        (SELECT session_id FROM core.session_tables WHERE table_id = v_t.id AND released_at IS NULL))
+      INTO v_session;
     IF v_session IS NULL THEN
         BEGIN
             INSERT INTO core.table_sessions (tenant_id, branch_id, table_id)
@@ -94,7 +99,9 @@ BEGIN
         VALUES (v_t.tenant_id, v_t.branch_id, v_session, 'table.session.opened',
                 jsonb_build_object('sessionId', v_session, 'tableId', v_t.id, 'tableLabel', v_t.label));
     END IF;
-    RETURN jsonb_build_object('sessionId', v_session, 'tableLabel', v_t.label);
+    RETURN jsonb_build_object('sessionId', v_session,
+                              'tableLabel', (SELECT t.label FROM core.table_sessions s JOIN core.tables t ON t.id = s.table_id
+                                              WHERE s.id = v_session));
 END $$;
 
 -- Guest token -> context. Returns no row for unknown tokens.

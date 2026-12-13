@@ -23,13 +23,15 @@ DineCore holds the data of many independent restaurants, so tenant isolation and
 | Temporary passwords leak | Generated server-side from a CSPRNG (~92 bits), shown once, stored only as Argon2id. They expire after 72 h and unlock **only** the change-password endpoint: the API, the socket server and the staff app all refuse other access (`password_change_required`). Changing it signs out every other session | `T003` #6, API e2e (temporary password unlocks nothing else) |
 | Restaurant email-provider keys stolen from the DB | Brevo/SendGrid API keys and SMTP passwords are encrypted by the API (AES-256-GCM) with a key **derived by HKDF from `PLATFORM_MFA_KEY`** for this purpose only, so the database never holds them in clear text. They are write-only: no endpoint returns them, only the last 4 characters. Platform tables are unreachable for the API role | `T003` #1, API e2e (secret never returned) |
 | Cancelled restaurant keeps working | Closing a restaurant (cancellation or status "closed") revokes all staff sessions; sign-in and refresh are refused (`membership_ended`) | API e2e (cancelled restaurant cannot sign in) |
+| WhatsApp messages without consent / spam | A message is queued only inside the business transaction, only when the restaurant switched that kind on **and** the number has an active opt-in; consent is checked again at send time. Guests tick an unticked box (the exact wording is stored, append-only, in `consent_events`); staff tick "guest agreed" for bookings and are recorded as the actor. Every message carries a stop link (GET shows a page, only POST unsubscribes, so link previews can't). At most 8 numbers per table; opt-in rate-limited. Transactional only: no marketing | `T006` #6–8, #14–22, API e2e (WhatsApp) |
+| WhatsApp tokens stolen from the DB / phone numbers leaked | Meta / Twilio tokens are encrypted by the API (AES-256-GCM, HKDF key for `whatsapp-secrets`), write-only, last 4 shown. Logs and screens show `…1234` only. Numbers are cleared from tables a day after the visit, from bookings 7 days after, and from the message log after 30 days | `T006` #2, #9; API e2e (token never returned) |
 | AI misuse / prompt injection | Key held server-side only. Guest text is treated as data. Structured output validated by Zod. Recommendations filtered to real, available menu ids. Per-guest rate limits | `ai.service.ts` |
 
 ## Operational rules
 
 * Never log credentials: headers are not logged at all, and error bodies never contain SQL or stack traces.
 * Platform-admin creation is a CLI action on a trusted machine (`tools/platform/create-admin.mjs`). The API role cannot create admins.
-* Rotating `PLATFORM_MFA_KEY` makes stored TOTP secrets **and** restaurant email keys unreadable: re-enrol admins and re-enter provider keys after a rotation.
+* Rotating `PLATFORM_MFA_KEY` makes stored TOTP secrets, restaurant email keys **and** WhatsApp tokens unreadable: re-enrol admins and re-enter provider keys after a rotation.
 * Only platform admins (MFA) can set a restaurant's SMTP host. In production, restrict the API's outbound traffic to the email providers you use.
 * Secrets come from environment variables or a secret manager. `.env` is git-ignored and CI scans for secrets (gitleaks).
 * Dependencies: `npm audit --omit=dev --audit-level=high` runs in CI. npm install scripts are deny-by-default (`allowScripts` in `package.json`).
@@ -38,6 +40,7 @@ DineCore holds the data of many independent restaurants, so tenant isolation and
 
 * MFA for restaurant owners (TOTP, optional) is not built yet; platform admins already require it.
 * Kitchen screens sign in as a chef. Paired, revocable device tokens are planned for v1.1.
+* WhatsApp: replying "STOP" in WhatsApp is not processed yet (needs an inbound webhook); guests stop via the link in every message or the guest app. Delivery receipts (delivered / read) are not tracked yet.
 * Access tokens stay valid for up to 15 minutes after a user is disabled. Refresh is blocked immediately.
 * Single-item cancellation (whole orders only today).
 * Platform billing records payments you received manually; there is no card gateway yet (planned: Stripe). Invoices are full-payment only.

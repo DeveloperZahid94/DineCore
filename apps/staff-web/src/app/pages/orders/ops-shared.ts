@@ -7,7 +7,21 @@ import { API_URL, errorCode, errorMessage } from '@dinecore/web-core';
 export interface OrderOption { group: string; name: string; price: string }
 export interface OrderItem {
   id: string; name: string; variantName: string | null; quantity: number; unitPrice: string; lineTotal: string;
-  note: string | null; status: 'pending' | 'ready' | 'cancelled'; ticketId: string; options: OrderOption[];
+  note: string | null; status: OrderItemStatus; ticketId: string; options: OrderOption[];
+  prepMinutes?: number; startedAt?: string | null; readyAt?: string | null; servedAt?: string | null;
+  fireAt?: string | null; readyBy?: string | null;
+}
+export type OrderItemStatus = 'pending' | 'preparing' | 'ready' | 'served' | 'cancelled';
+
+/** Dishes waiting at the pass for this order (ready, not yet served). */
+export const readyItems = (o: { items: OrderItem[] }) => o.items.filter((i) => i.status === 'ready');
+/**
+ * Should the waiter pick this order up now? Default: as soon as any dish is ready.
+ * "Together" orders: only when every dish is ready.
+ */
+export function isPickupReady(o: { items: OrderItem[]; serveTogether?: boolean }): boolean {
+  if (!o.items.some((i) => i.status === 'ready')) return false;
+  return !o.serveTogether || o.items.every((i) => i.status === 'ready' || i.status === 'served' || i.status === 'cancelled');
 }
 export interface OrderTicket { id: string; stationId: string | null; stationName: string | null; status: string }
 export interface OrderEvent { from: string | null; to: string; actorType: string; actorName: string | null; note: string | null; at: string }
@@ -16,6 +30,7 @@ export interface OrderDoc {
   acceptedAt: string | null; readyAt: string | null; servedAt: string | null; cancelledAt: string | null;
   cancelReason: string | null; tableLabel: string; sessionId: string; version: number; placedByStaff: boolean;
   items: OrderItem[]; tickets: OrderTicket[] | null; events: OrderEvent[] | null;
+  serveTogether?: boolean; itemsTotal?: number; itemsReady?: number; itemsServed?: number; readyBy?: string | null;
 }
 export type OrderStatus =
   | 'awaiting_confirmation' | 'pending' | 'accepted' | 'preparing' | 'ready' | 'served' | 'completed' | 'cancelled';

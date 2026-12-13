@@ -57,3 +57,10 @@
     img { width: 80mm; max-width: none; }
   }
 }
+
+// Floor layout editor
+.arrange-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dc-space-3); justify-content: space-between;
+  p { display: flex; gap: 8px; align-items: center; color: var(--dc-text-muted); flex: 1 1 320px; } }
+.shape-pick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; .dc-btn { min-height: 44px; } }
+.area-plan { margin-top: var(--dc-space-4);
+  h2 { display: flex; align-items: center; gap: 10px; font-size: var(--dc-text-lg); margin-bottom: var(--dc-space-3); dc-icon { color: var(--dc-brand-2); } } }

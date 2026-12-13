@@ -19,6 +19,9 @@
 \i db/migrations/V007__memberships_email.sql
 \i db/migrations/V008__taxes_charges.sql
 \i db/migrations/V009__diet_allergens.sql
+\i db/migrations/V010__item_tracking.sql
+\i db/migrations/V011__floor_management.sql
+\i db/migrations/V012__whatsapp.sql
 
 \echo '== functions =='
 \i db/functions/R__10_core_authz.sql
@@ -31,8 +34,10 @@
 \i db/functions/R__40_sys_guest.sql
 \i db/functions/R__41_app_ordering.sql
 \i db/functions/R__42_app_suggestions.sql
+\i db/functions/R__43_app_floor.sql
 \i db/functions/R__50_app_billing.sql
 \i db/functions/R__51_app_taxes.sql
+\i db/functions/R__52_app_whatsapp.sql
 \i db/functions/R__60_app_reports.sql
 \i db/functions/R__70_platform.sql
 \i db/functions/R__71_platform_memberships.sql

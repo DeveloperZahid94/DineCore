@@ -69,6 +69,7 @@
               <header class="t-head">
                 <div class="t-id">
                   <span class="num">#{{ t.orderNumber }}</span>
+                  @if (t.serveTogether) { <span class="together" title="Guest wants every dish at once: follow the Start countdowns"><dc-icon name="layers" [size]="13" />Together</span> }
                   <span class="table"><dc-icon name="chair" [size]="15" />Table {{ t.tableLabel }}</span>
                 </div>
                 <span class="timer" [attr.aria-label]="'Waiting ' + elapsed(t)">
@@ -81,16 +82,21 @@
               <ul class="items">
                 @for (i of t.items; track i.id) {
                   <li>
-                    <button type="button" class="item" [class.done]="i.status === 'ready'" [disabled]="!canOperate || busy().has(i.id)"
+                    <button type="button" class="item" [class.done]="i.status === 'ready'" [attr.data-s]="i.status" [disabled]="!canOperate || busy().has(i.id)"
                             [attr.aria-pressed]="i.status === 'ready'" (click)="toggleItem(t, i)"
-                            [attr.aria-label]="(i.status === 'ready' ? 'Mark not ready: ' : 'Mark ready: ') + i.quantity + ' × ' + i.name">
+                            [attr.aria-label]="itemAction(i) + ': ' + i.quantity + ' × ' + i.name + ' (' + itemCue(i).text + ')'">
                       <span class="qty">{{ i.quantity }}×</span>
                       <span class="what">
                         <span class="name">{{ i.name }}@if (i.variantName) { <em> · {{ i.variantName }}</em> }</span>
                         @if (i.options.length) { <span class="opts">{{ i.options.join(', ') }}</span> }
                         @if (i.note) { <span class="note"><dc-icon name="alert" [size]="14" />{{ i.note }}</span> }
+                        <span class="cue" [attr.data-tone]="itemCue(i).tone" aria-hidden="true">
+                          @if (i.status === 'ready') { <dc-icon name="check" [size]="14" [stroke]="3" /> }
+                          @else if (i.status === 'preparing') { <dc-icon name="flame" [size]="13" /> }
+                          @else { <dc-icon name="timer" [size]="13" /> }
+                          {{ itemCue(i).text }}
+                        </span>
                       </span>
-                      <span class="tick" aria-hidden="true">@if (i.status === 'ready') { <dc-icon name="check" [size]="18" [stroke]="3" /> }</span>
                     </button>
                   </li>
                 }

@@ -6,9 +6,10 @@ import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage,
 import { IconComponent, RevealDirective, SheetComponent } from '@dinecore/ui';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { TenantInfoService, type TenantInfo } from '../dashboard/shared/tenant-info.service';
+import { WhatsAppSettingsComponent } from './whatsapp-settings.component';
 import { TaxSettingsComponent } from './tax-settings.component';
 
-type Tab = 'restaurant' | 'taxes' | 'branch' | 'billing' | 'branches';
+type Tab = 'restaurant' | 'taxes' | 'whatsapp' | 'branch' | 'billing' | 'branches';
 
 interface BranchFull {
   id: string; name: string; phone: string | null; addressLine: string | null; city: string | null; country: string | null;
@@ -21,7 +22,7 @@ const LOCALES = ['en', 'en-PK', 'en-US', 'en-GB', 'en-AE', 'en-IN', 'ur-PK', 'ar
 
 @Component({
   selector: 'dc-settings-page',
-  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, TaxSettingsComponent],
+  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, TaxSettingsComponent, WhatsAppSettingsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './settings.page.html',
   styleUrl: './settings.page.scss',

@@ -77,6 +77,7 @@
                   <strong>{{ i.name }}@if (i.variantName) { · {{ i.variantName }} }</strong>
                   @if (i.options.length) { <small>{{ optionNames(i) }}</small> }
                   @if (i.note) { <em>“{{ i.note }}”</em> }
+                  @if (i.status !== 'cancelled') { <small class="istat" [attr.data-s]="i.status">{{ itemStatusLabel[i.status] }}</small> }
                 </span>
                 <span class="amt">{{ minor(i.lineTotal) | money: fmt.currency() : fmt.locale() }}</span>
               </li>
@@ -127,7 +128,7 @@
             <button type="button" class="dc-btn dc-btn--primary" [disabled]="busy()" (click)="confirm()"><dc-icon name="send" [size]="16" />Confirm &amp; send to kitchen</button>
           }
           @if (canServe(o)) {
-            <button type="button" class="dc-btn dc-btn--primary" [disabled]="busy()" (click)="serve()"><dc-icon name="checkAll" [size]="16" />Mark served</button>
+            <button type="button" class="dc-btn dc-btn--primary" [disabled]="busy()" (click)="serve()"><dc-icon name="checkAll" [size]="16" />Serve {{ readyCount(o) }} ready</button>
           }
           @if (canCancel(o)) {
             <button type="button" class="dc-btn dc-btn--danger" (click)="cancelling.set(true)"><dc-icon name="ban" [size]="16" />Cancel order</button>

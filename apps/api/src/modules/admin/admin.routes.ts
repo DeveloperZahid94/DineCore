@@ -10,6 +10,7 @@ import {
   branchSettingsSchema,
   categorySchema,
   categoryUpdateSchema,
+  floorLayoutSchema,
   menuItemSchema,
   menuItemUpdateSchema,
   staffInviteSchema,
@@ -191,6 +192,10 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     const b = req.body;
     const v = await db.tenant(T(req), (q) => call<number>(q, 'app.table_update', [idParam(req), b.version, b.areaId, b.label, b.seats, b.isActive]));
     res.json({ version: v });
+  });
+  r.put('/branches/:id/floor-layout', requirePermission('table.manage'), validateBody(floorLayoutSchema), async (req, res) => {
+    const saved = await db.tenant(T(req), (q) => call<number>(q, 'app.floor_layout_save', [idParam(req), JSON.stringify(req.body.items)]));
+    res.json({ saved });
   });
   r.post('/tables/:id/archive', requirePermission('table.manage'), async (req, res) => {
     await db.tenant(T(req), (q) => call(q, 'app.table_archive', [idParam(req), Number(req.body?.version)]));

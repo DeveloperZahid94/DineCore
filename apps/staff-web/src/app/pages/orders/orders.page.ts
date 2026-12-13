@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService } from '@dinecore/web-core';
-import { ORDER_STATUS, TICKET_STATUS, TenantFormat, debounce, opsError, timeIn, waitLabel, type OrderDoc } from './ops-shared';
+import { ORDER_STATUS, TICKET_STATUS, TenantFormat, debounce, opsError, timeIn, waitLabel, type OrderDoc, readyItems } from './ops-shared';
 
 type Scope = 'active' | 'today' | 'all';
 
@@ -121,8 +121,16 @@ export class OrdersPage {
   }
 
   protected canServe(o: OrderDoc) {
-    return this.auth.can('service.operate') && (o.tickets ?? []).some((t) => t.status === 'ready');
+    return this.auth.can('service.operate') && readyItems(o).length > 0;
   }
+
+  protected readyCount(o: OrderDoc) {
+    return readyItems(o).length;
+  }
+
+  protected readonly itemStatusLabel: Record<string, string> = {
+    pending: 'Waiting', preparing: 'Cooking', ready: 'Ready at the pass', served: 'Served', cancelled: 'Cancelled',
+  };
 
   protected canCancel(o: OrderDoc) {
     return this.auth.can('order.cancel') && !['served', 'completed', 'cancelled'].includes(o.status);

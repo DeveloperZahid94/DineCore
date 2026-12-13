@@ -83,9 +83,13 @@ RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
+DECLARE v_tz text; v_start timestamptz; v_names boolean;
 BEGIN
     PERFORM core.assert_permission('table.read');
     PERFORM core.assert_branch(p_branch_id);
+    SELECT timezone INTO v_tz FROM core.branches WHERE id = p_branch_id;
+    v_start := (now() AT TIME ZONE v_tz)::date::timestamp AT TIME ZONE v_tz;
+    v_names := core.has_permission('reservation.manage');   -- guest names only for those who handle bookings
     RETURN jsonb_build_object(
         'areas', coalesce((
             SELECT jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'sortOrder', a.sort_order, 'version', a.version)
@@ -94,8 +98,20 @@ BEGIN
         'tables', coalesce((
             SELECT jsonb_agg(jsonb_build_object(
                 'id', t.id, 'areaId', t.area_id, 'label', t.label, 'seats', t.seats, 'isActive', t.is_active,
-                'version', t.version,
+                'version', t.version, 'posX', t.pos_x, 'posY', t.pos_y, 'shape', t.shape,
                 'qrToken', (SELECT q.token FROM core.table_qr_tokens q WHERE q.table_id = t.id AND q.revoked_at IS NULL),
+                -- Merged into another table's session (one bill).
+                'linkedTo', (SELECT jsonb_build_object('sessionId', l.session_id, 'tableId', mt.id, 'label', mt.label)
+                             FROM core.session_tables l JOIN core.table_sessions ms ON ms.id = l.session_id
+                             JOIN core.tables mt ON mt.id = ms.table_id
+                             WHERE l.table_id = t.id AND l.released_at IS NULL),
+                -- Next booking within three hours (or up to 30 minutes late).
+                'reservation', (SELECT jsonb_build_object('id', r.id, 'startsAt', r.starts_at, 'partySize', r.party_size,
+                                                          'guestName', CASE WHEN v_names THEN r.guest_name END)
+                                FROM core.reservations r
+                                WHERE r.table_id = t.id AND r.status = 'booked'
+                                  AND r.starts_at BETWEEN now() - interval '30 minutes' AND now() + interval '3 hours'
+                                ORDER BY r.starts_at LIMIT 1),
                 'session', (
                     SELECT jsonb_build_object(
                         'id', s.id, 'status', s.status, 'confirmed', s.confirmed, 'openedAt', s.opened_at,
@@ -110,10 +126,27 @@ BEGIN
                         'subtotal', (SELECT coalesce(sum(oi.line_total), 0)::text FROM core.order_items oi
                                      JOIN core.orders o ON o.id = oi.order_id
                                      WHERE o.session_id = s.id AND oi.status <> 'cancelled'),
-                        'billStatus', (SELECT b.status FROM core.bills b WHERE b.session_id = s.id AND b.status <> 'void'))
+                        'billStatus', (SELECT b.status FROM core.bills b WHERE b.session_id = s.id AND b.status <> 'void'),
+                        'linkedTables', (SELECT coalesce(jsonb_agg(jsonb_build_object('tableId', lt.id, 'label', lt.label) ORDER BY lt.label), '[]')
+                                         FROM core.session_tables l JOIN core.tables lt ON lt.id = l.table_id
+                                         WHERE l.session_id = s.id AND l.released_at IS NULL),
+                        'partySize', (SELECT r.party_size FROM core.reservations r WHERE r.id = s.reservation_id))
                     FROM core.table_sessions s WHERE s.table_id = t.id AND s.status <> 'closed'))
                 ORDER BY t.label)
-            FROM core.tables t WHERE t.branch_id = p_branch_id AND t.archived_at IS NULL), '[]'));
+            FROM core.tables t WHERE t.branch_id = p_branch_id AND t.archived_at IS NULL), '[]'),
+        -- Dining time and turnover (sessions with at least one order).
+        'stats', (
+            SELECT jsonb_build_object(
+                'avgDiningMinutes', round(avg(extract(epoch FROM s.closed_at - s.opened_at) / 60)
+                                          FILTER (WHERE s.closed_at > now() - interval '30 days')::numeric, 0),
+                'turnsToday', count(*) FILTER (WHERE s.opened_at >= v_start),
+                'reservationsToday', (SELECT count(*) FROM core.reservations r WHERE r.branch_id = p_branch_id
+                                       AND r.status IN ('booked', 'seated')
+                                       AND r.starts_at >= v_start AND r.starts_at < v_start + interval '1 day'))
+            FROM core.table_sessions s
+            WHERE s.branch_id = p_branch_id AND s.status = 'closed' AND s.merged_into IS NULL
+              AND s.closed_at > least(now() - interval '30 days', v_start)
+              AND EXISTS (SELECT 1 FROM core.orders o WHERE o.session_id = s.id AND o.status <> 'cancelled')));
 END $$;
 
 CREATE OR REPLACE FUNCTION app.table_create(

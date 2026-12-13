@@ -94,6 +94,32 @@
         }
       </article>
     </div>
+    @if (tables(); as tb) {
+      <article class="dc-card">
+        <header class="card-head"><span class="dc-icon-tile dc-icon-tile--violet"><dc-icon name="chair" [size]="18" /></span>
+          <div><h2>Tables &amp; turnover</h2><span class="dc-faint">Seated parties with at least one order</span></div>
+          <button type="button" class="dc-btn dc-btn--sm" (click)="exportTables()" [disabled]="!tb.byTable.length"><dc-icon name="download" [size]="14" />CSV</button></header>
+        <dl class="facts facts--wide">
+          <div><dt>Tables turned</dt><dd>{{ tb.turns }}</dd></div>
+          <div><dt>Avg. dining time</dt><dd>{{ tb.avgDiningMinutes ?? '—' }}@if (tb.avgDiningMinutes !== null) { <small class="dc-faint"> min</small> }</dd></div>
+          <div><dt>Median dining time</dt><dd>{{ tb.medianDiningMinutes ?? '—' }}@if (tb.medianDiningMinutes !== null) { <small class="dc-faint"> min</small> }</dd></div>
+          <div><dt>Turns per table / day</dt><dd>{{ tb.turnsPerTablePerDay ?? '—' }}</dd></div>
+          <div><dt>Revenue per turn</dt><dd>{{ tb.revenuePerTurn ? fmt(tb.revenuePerTurn) : '—' }}</dd></div>
+          <div><dt>Moves</dt><dd class="moves">{{ moveCount().transfer }} <small class="dc-faint">transfers</small> · {{ moveCount().merge }} <small class="dc-faint">merges</small> · {{ moveCount().order }} <small class="dc-faint">orders</small></dd></div>
+        </dl>
+        <div class="grid2 turn-grid">
+          <div>
+            <h3 class="sub">When tables are seated</h3>
+            <dc-column-chart [points]="hourPoints()" ariaLabel="Tables seated per hour of day" labelHeader="Hour" valueHeader="Tables seated"
+                             emptyText="No tables turned in this period." [height]="220" />
+          </div>
+          <div>
+            <h3 class="sub">Busiest tables</h3>
+            <dc-bar-list [rows]="tableRows()" ariaLabel="Turns per table" emptyText="No tables turned in this period." />
+          </div>
+        </div>
+      </article>
+    }
   } @else if (!error()) {
     <div class="kpis">@for (i of [1, 2, 3, 4]; track i) { <div class="dc-skeleton" style="height: 110px"></div> }</div>
     <div class="dc-skeleton" style="height: 320px"></div>

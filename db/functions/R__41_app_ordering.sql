@@ -15,6 +15,11 @@
 BEGIN;
 SET LOCAL ROLE dinecore_exec;
 
+-- V010 added "serve together": these gained a parameter.
+DROP FUNCTION IF EXISTS app._place_order(uuid, uuid, uuid, uuid, jsonb, text);
+DROP FUNCTION IF EXISTS app.guest_place_order(uuid, jsonb, text);
+DROP FUNCTION IF EXISTS app.staff_place_order(uuid, uuid, jsonb, text);
+
 -- -----------------------------------------------------------------------------
 -- Guest context
 -- -----------------------------------------------------------------------------
@@ -191,7 +196,8 @@ REVOKE EXECUTE ON FUNCTION app._invalidate_bill(uuid, text) FROM dinecore_app;
 -- p_items: [{ menuItemId, variantId?, optionIds?: [], quantity, note? }]
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION app._place_order(
-    p_session_id uuid, p_guest_id uuid, p_user_id uuid, p_idem uuid, p_items jsonb, p_note text
+    p_session_id uuid, p_guest_id uuid, p_user_id uuid, p_idem uuid, p_items jsonb, p_note text,
+    p_serve_together boolean
 )
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
@@ -223,6 +229,8 @@ DECLARE
     v_grp      record;
     v_l        jsonb;
     v_o        record;
+    v_prep     int;
+    v_max_prep int := 1;
 BEGIN
     -- Idempotency: the same key always yields the same order.
     SELECT * INTO v_existing FROM core.orders WHERE idempotency_key = p_idem;
@@ -313,10 +321,21 @@ BEGIN
         SELECT s.id, s.name INTO v_station, v_sname FROM core.kitchen_stations s
          WHERE s.id = v_item.station_id AND s.archived_at IS NULL;
 
+        -- Expected cooking time: this branch's median over the last 30 days once it
+        -- has 3+ finished samples, otherwise the menu's prep time, otherwise 10 min.
+        SELECT round(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM oi.ready_at - oi.started_at) / 60))::int
+          INTO v_prep
+          FROM core.order_items oi JOIN core.orders o ON o.id = oi.order_id
+         WHERE oi.tenant_id = v_s.tenant_id AND oi.menu_item_id = v_item.id AND o.branch_id = v_s.branch_id
+           AND oi.ready_at > now() - interval '30 days' AND oi.started_at IS NOT NULL AND oi.ready_at > oi.started_at
+        HAVING count(*) >= 3;
+        v_prep := least(greatest(coalesce(v_prep, v_item.prep_minutes, 10), 1), 240);
+        v_max_prep := greatest(v_max_prep, v_prep);
+
         v_lines := v_lines || jsonb_build_object(
             'itemId', v_item.id, 'name', v_item.name, 'variantId', v_variant.id, 'variantName', v_variant.name,
             'unit', v_unit, 'qty', v_qty, 'note', left(nullif(trim(v_line->>'note'), ''), 200),
-            'stationId', v_station, 'stationName', v_sname, 'optionIds', to_jsonb(v_opt_ids));
+            'stationId', v_station, 'stationName', v_sname, 'optionIds', to_jsonb(v_opt_ids), 'prep', v_prep);
         v_subtotal := v_subtotal + v_unit * v_qty;
         v_station := NULL; v_sname := NULL;
     END LOOP;
@@ -330,10 +349,10 @@ BEGIN
     v_held := p_user_id IS NULL AND v_b.require_order_confirmation AND NOT v_s.confirmed;
 
     INSERT INTO core.orders (tenant_id, branch_id, session_id, table_id, guest_id, placed_by_user, order_day, order_number,
-                             status, idempotency_key, note, subtotal)
+                             status, idempotency_key, note, subtotal, serve_together)
     VALUES (v_s.tenant_id, v_s.branch_id, v_s.id, v_s.table_id, p_guest_id, p_user_id, v_day, v_number,
             CASE WHEN v_held THEN 'awaiting_confirmation' ELSE 'pending' END, p_idem,
-            left(nullif(trim(p_note), ''), 300), v_subtotal)
+            left(nullif(trim(p_note), ''), 300), v_subtotal, coalesce(p_serve_together, false))
     RETURNING id INTO v_order;
 
     -- One ticket per station; then its items and option snapshots.
@@ -347,10 +366,12 @@ BEGIN
 
         FOR v_l IN SELECT l FROM jsonb_array_elements(v_lines) l WHERE (l->>'stationId') IS NOT DISTINCT FROM v_o.station_id LOOP
             INSERT INTO core.order_items (tenant_id, order_id, ticket_id, menu_item_id, name, variant_id, variant_name,
-                                          unit_price, quantity, line_total, note)
+                                          unit_price, quantity, line_total, note, prep_minutes, fire_after_seconds)
             VALUES (v_s.tenant_id, v_order, v_ticket, (v_l->>'itemId')::uuid, v_l->>'name', (v_l->>'variantId')::uuid,
                     v_l->>'variantName', (v_l->>'unit')::numeric, (v_l->>'qty')::int,
-                    (v_l->>'unit')::numeric * (v_l->>'qty')::int, v_l->>'note')
+                    (v_l->>'unit')::numeric * (v_l->>'qty')::int, v_l->>'note', (v_l->>'prep')::int,
+                    -- Together: the longest dish starts now, shorter ones start later to finish at the same time.
+                    CASE WHEN coalesce(p_serve_together, false) THEN (v_max_prep - (v_l->>'prep')::int) * 60 ELSE 0 END)
             RETURNING id INTO v_oi;
 
             INSERT INTO core.order_item_options (tenant_id, order_item_id, option_id, group_name, option_name, price)
@@ -374,9 +395,30 @@ BEGIN
 
     RETURN jsonb_build_object('orderId', v_order, 'orderNumber', v_number,
                               'status', CASE WHEN v_held THEN 'awaiting_confirmation' ELSE 'pending' END,
-                              'subtotal', v_subtotal::text, 'duplicate', false);
+                              'subtotal', v_subtotal::text, 'duplicate', false, 'serveTogether', coalesce(p_serve_together, false),
+                              'readyInMinutes', v_max_prep);
 END $$;
-REVOKE EXECUTE ON FUNCTION app._place_order(uuid, uuid, uuid, uuid, jsonb, text) FROM dinecore_app;
+REVOKE EXECUTE ON FUNCTION app._place_order(uuid, uuid, uuid, uuid, jsonb, text, boolean) FROM dinecore_app;
+
+-- Per-dish timing helpers.
+--   fire at  : when the kitchen should start it (released + delay for "together"), NULL while held
+--   ready by : finished time if ready, else started + prep, else max(now, fire at) + prep
+CREATE OR REPLACE FUNCTION app._item_fire_at(oi core.order_items, k core.kitchen_tickets) RETURNS timestamptz
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp
+AS $$ SELECT k.released_at + make_interval(secs => oi.fire_after_seconds) $$;
+REVOKE EXECUTE ON FUNCTION app._item_fire_at(core.order_items, core.kitchen_tickets) FROM dinecore_app;
+
+CREATE OR REPLACE FUNCTION app._item_ready_by(oi core.order_items, k core.kitchen_tickets) RETURNS timestamptz
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT CASE
+        WHEN oi.status IN ('ready', 'served') THEN oi.ready_at
+        WHEN oi.status = 'cancelled' OR k.released_at IS NULL THEN NULL
+        WHEN oi.started_at IS NOT NULL THEN oi.started_at + make_interval(mins => oi.prep_minutes)
+        ELSE greatest(now(), k.released_at + make_interval(secs => oi.fire_after_seconds)) + make_interval(mins => oi.prep_minutes)
+    END
+$$;
+REVOKE EXECUTE ON FUNCTION app._item_ready_by(core.order_items, core.kitchen_tickets) FROM dinecore_app;
 
 -- Order detail document (shared by guest & staff views).
 CREATE OR REPLACE FUNCTION app._order_doc(p_order_id uuid, p_staff boolean) RETURNS jsonb
@@ -389,16 +431,25 @@ AS $$
         'readyAt', o.ready_at, 'servedAt', o.served_at, 'cancelledAt', o.cancelled_at, 'cancelReason', o.cancel_reason,
         'tableLabel', t.label, 'sessionId', o.session_id, 'version', o.version,
         'placedByStaff', o.placed_by_user IS NOT NULL,
+        'serveTogether', o.serve_together,
+        'itemsTotal', (SELECT count(*) FROM core.order_items x WHERE x.order_id = o.id AND x.status <> 'cancelled'),
+        'itemsReady', (SELECT count(*) FROM core.order_items x WHERE x.order_id = o.id AND x.status IN ('ready', 'served')),
+        'itemsServed', (SELECT count(*) FROM core.order_items x WHERE x.order_id = o.id AND x.status = 'served'),
+        -- When the whole order should be ready (latest dish estimate).
+        'readyBy', (SELECT max(app._item_ready_by(x, k2)) FROM core.order_items x JOIN core.kitchen_tickets k2 ON k2.id = x.ticket_id
+                     WHERE x.order_id = o.id AND x.status <> 'cancelled'),
         'items', coalesce((
             SELECT jsonb_agg(jsonb_build_object(
                 'id', oi.id, 'name', oi.name, 'variantName', oi.variant_name, 'quantity', oi.quantity,
                 'unitPrice', oi.unit_price::text, 'lineTotal', oi.line_total::text, 'note', oi.note,
                 'status', oi.status, 'ticketId', oi.ticket_id,
+                'prepMinutes', oi.prep_minutes, 'startedAt', oi.started_at, 'readyAt', oi.ready_at, 'servedAt', oi.served_at,
+                'fireAt', app._item_fire_at(oi, ki), 'readyBy', app._item_ready_by(oi, ki),
                 'options', coalesce((SELECT jsonb_agg(jsonb_build_object('group', x.group_name, 'name', x.option_name,
                                                                          'price', x.price::text))
                                      FROM core.order_item_options x WHERE x.order_item_id = oi.id), '[]'))
                 ORDER BY oi.name)
-            FROM core.order_items oi WHERE oi.order_id = o.id), '[]'),
+            FROM core.order_items oi JOIN core.kitchen_tickets ki ON ki.id = oi.ticket_id WHERE oi.order_id = o.id), '[]'),
         'tickets', CASE WHEN p_staff THEN coalesce((
             SELECT jsonb_agg(jsonb_build_object('id', k.id, 'stationId', k.station_id, 'stationName', k.station_name,
                                                 'status', k.status, 'releasedAt', k.released_at, 'acceptedAt', k.accepted_at,
@@ -420,7 +471,7 @@ REVOKE EXECUTE ON FUNCTION app._order_doc(uuid, boolean) FROM dinecore_app;
 -- -----------------------------------------------------------------------------
 -- Guest API
 -- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION app.guest_place_order(p_idem uuid, p_items jsonb, p_note text)
+CREATE OR REPLACE FUNCTION app.guest_place_order(p_idem uuid, p_items jsonb, p_note text, p_serve_together boolean DEFAULT false)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -428,7 +479,7 @@ AS $$
 DECLARE v_s core.table_sessions;
 BEGIN
     v_s := app._require_guest(true);
-    RETURN app._place_order(v_s.id, core.ctx_guest_id(), NULL, p_idem, p_items, p_note);
+    RETURN app._place_order(v_s.id, core.ctx_guest_id(), NULL, p_idem, p_items, p_note, p_serve_together);
 END $$;
 
 CREATE OR REPLACE FUNCTION app.guest_session()
@@ -445,6 +496,7 @@ BEGIN
     RETURN jsonb_build_object(
         'sessionId', v_s.id, 'status', v_s.status, 'openedAt', v_s.opened_at, 'closedAt', v_s.closed_at,
         'tableLabel', (SELECT label FROM core.tables WHERE id = v_s.table_id),
+        'whatsapp', app._guest_whatsapp(v_s.id),
         'orders', coalesce((SELECT jsonb_agg(app._order_doc(o.id, false) ORDER BY o.placed_at DESC)
                             FROM core.orders o WHERE o.session_id = v_s.id), '[]'),
         'openRequests', coalesce((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'kind', r.kind, 'status', r.status,
@@ -535,7 +587,10 @@ BEGIN
     PERFORM core.require_tenant();
     SELECT * INTO v_t FROM core.tables WHERE id = p_table_id AND archived_at IS NULL;
     PERFORM core.assert_branch(v_t.branch_id);
-    SELECT id INTO v_id FROM core.table_sessions WHERE table_id = p_table_id AND status <> 'closed';
+    -- Serialise with merges/transfers on this table, then use its own session or
+    -- the one it is merged into.
+    PERFORM 1 FROM core.tables WHERE id = p_table_id FOR SHARE;
+    v_id := app._table_session(p_table_id);
     IF v_id IS NULL THEN
         INSERT INTO core.table_sessions (tenant_id, branch_id, table_id, confirmed)
         VALUES (core.ctx_tenant_id(), v_t.branch_id, p_table_id, true) RETURNING id INTO v_id;
@@ -586,7 +641,8 @@ BEGIN
 END $$;
 
 -- Waiter places an order for a table (opens the session if needed).
-CREATE OR REPLACE FUNCTION app.staff_place_order(p_table_id uuid, p_idem uuid, p_items jsonb, p_note text)
+CREATE OR REPLACE FUNCTION app.staff_place_order(p_table_id uuid, p_idem uuid, p_items jsonb, p_note text,
+                                                  p_serve_together boolean DEFAULT false)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -595,7 +651,7 @@ DECLARE v_session uuid;
 BEGIN
     PERFORM core.assert_permission('order.manage');
     v_session := app.session_open(p_table_id);
-    RETURN app._place_order(v_session, NULL, core.ctx_user_id(), p_idem, p_items, p_note);
+    RETURN app._place_order(v_session, NULL, core.ctx_user_id(), p_idem, p_items, p_note, p_serve_together);
 END $$;
 
 CREATE OR REPLACE FUNCTION app.orders_list(p_branch_id uuid, p_scope text DEFAULT 'active', p_limit int DEFAULT 200)
@@ -680,13 +736,14 @@ BEGIN
             'id', k.id, 'orderId', o.id, 'orderNumber', o.order_number, 'tableLabel', t.label,
             'stationId', k.station_id, 'stationName', k.station_name, 'status', k.status, 'orderNote', o.note,
             'createdAt', coalesce(k.released_at, k.created_at), 'acceptedAt', k.accepted_at, 'startedAt', k.started_at,
-            'readyAt', k.ready_at, 'version', k.version,
+            'readyAt', k.ready_at, 'version', k.version, 'serveTogether', o.serve_together,
             'items', (SELECT jsonb_agg(jsonb_build_object(
                           'id', oi.id, 'name', oi.name, 'variantName', oi.variant_name, 'quantity', oi.quantity,
-                          'note', oi.note, 'status', oi.status,
+                          'note', oi.note, 'status', oi.status, 'prepMinutes', oi.prep_minutes,
+                          'startedAt', oi.started_at, 'fireAt', app._item_fire_at(oi, k), 'readyBy', app._item_ready_by(oi, k),
                           'options', coalesce((SELECT jsonb_agg(x.option_name) FROM core.order_item_options x
                                                WHERE x.order_item_id = oi.id), '[]')) ORDER BY oi.name)
-                      FROM core.order_items oi WHERE oi.ticket_id = k.id AND oi.status <> 'cancelled'))
+                      FROM core.order_items oi WHERE oi.ticket_id = k.id AND oi.status NOT IN ('cancelled', 'served')))
             ORDER BY coalesce(k.released_at, k.created_at))
         FROM core.kitchen_tickets k
         JOIN core.orders o ON o.id = k.order_id
@@ -727,10 +784,16 @@ BEGIN
            ready_at    = CASE WHEN p_status = 'ready' THEN now() WHEN p_status = 'preparing' THEN NULL ELSE ready_at END,
            served_at   = CASE WHEN p_status = 'served' THEN now() ELSE served_at END
      WHERE id = p_ticket_id;
-    IF p_status = 'ready' THEN
-        UPDATE core.order_items SET status = 'ready' WHERE ticket_id = p_ticket_id AND status = 'pending';
-    ELSIF p_status = 'preparing' AND v_k.status = 'ready' THEN
-        UPDATE core.order_items SET status = 'pending' WHERE ticket_id = p_ticket_id AND status = 'ready';
+    -- Dishes follow a whole-ticket action.
+    IF p_status = 'preparing' AND v_k.status = 'ready' THEN          -- recall
+        UPDATE core.order_items SET status = 'preparing', ready_at = NULL WHERE ticket_id = p_ticket_id AND status = 'ready';
+    ELSIF p_status = 'preparing' THEN                                -- "Start all"
+        UPDATE core.order_items SET status = 'preparing', started_at = now() WHERE ticket_id = p_ticket_id AND status = 'pending';
+    ELSIF p_status = 'ready' THEN
+        UPDATE core.order_items SET status = 'ready', started_at = coalesce(started_at, now()), ready_at = now()
+         WHERE ticket_id = p_ticket_id AND status IN ('pending', 'preparing');
+    ELSIF p_status = 'served' THEN
+        UPDATE core.order_items SET status = 'served', served_at = now() WHERE ticket_id = p_ticket_id AND status = 'ready';
     END IF;
 
     INSERT INTO core.order_events (tenant_id, order_id, ticket_id, from_status, to_status, actor_type, actor_id)
@@ -742,35 +805,123 @@ BEGIN
     RETURN p_status;
 END $$;
 
--- Partial readiness: tick individual items; the ticket follows.
-CREATE OR REPLACE FUNCTION app.ticket_item_set_ready(p_item_id uuid, p_ready boolean)
+-- -----------------------------------------------------------------------------
+-- Per-dish actions. The station ticket follows its dishes:
+--   all served -> served, all ready/served -> ready, any started -> preparing.
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION app._sync_ticket(p_ticket_id uuid)
 RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 #variable_conflict use_column
-DECLARE v_i core.order_items%ROWTYPE; v_k core.kitchen_tickets%ROWTYPE; v_pending int;
+DECLARE v_k core.kitchen_tickets%ROWTYPE; v_total int; v_served int; v_ready int; v_active int; v_new text;
+BEGIN
+    SELECT * INTO v_k FROM core.kitchen_tickets WHERE id = p_ticket_id FOR UPDATE;
+    SELECT count(*) FILTER (WHERE status <> 'cancelled'),
+           count(*) FILTER (WHERE status = 'served'),
+           count(*) FILTER (WHERE status IN ('ready', 'served')),
+           count(*) FILTER (WHERE status IN ('preparing', 'ready', 'served'))
+      INTO v_total, v_served, v_ready, v_active
+      FROM core.order_items WHERE ticket_id = p_ticket_id;
+    v_new := CASE
+        WHEN v_k.status IN ('held', 'cancelled') OR v_total = 0 THEN v_k.status
+        WHEN v_served = v_total THEN 'served'
+        WHEN v_ready = v_total  THEN 'ready'
+        WHEN v_active > 0       THEN 'preparing'
+        WHEN v_k.status IN ('preparing', 'ready') THEN 'accepted'
+        ELSE v_k.status END;
+    IF v_new <> v_k.status THEN
+        UPDATE core.kitchen_tickets SET status = v_new,
+               accepted_at = CASE WHEN v_new IN ('accepted','preparing','ready','served') THEN coalesce(accepted_at, now()) ELSE accepted_at END,
+               started_at  = CASE WHEN v_new IN ('preparing','ready','served') THEN coalesce(started_at, now()) ELSE started_at END,
+               ready_at    = CASE WHEN v_new IN ('ready','served') THEN coalesce(ready_at, now()) ELSE NULL END,
+               served_at   = CASE WHEN v_new = 'served' THEN now() ELSE served_at END
+         WHERE id = p_ticket_id;
+        INSERT INTO core.order_events (tenant_id, order_id, ticket_id, from_status, to_status, actor_type, actor_id)
+        VALUES (v_k.tenant_id, v_k.order_id, p_ticket_id, v_k.status, v_new, 'user', core.ctx_user_id());
+    END IF;
+    PERFORM core.emit('kitchen.ticket.updated', v_k.branch_id, NULL,
+                      jsonb_build_object('ticketId', p_ticket_id, 'orderId', v_k.order_id, 'status', v_new, 'stationId', v_k.station_id));
+    PERFORM app._recompute_order(v_k.order_id);
+    RETURN v_new;
+END $$;
+REVOKE EXECUTE ON FUNCTION app._sync_ticket(uuid) FROM dinecore_app;
+
+-- Kitchen moves ONE dish: pending -> preparing -> ready (and back, to undo a tap).
+CREATE OR REPLACE FUNCTION app.order_item_set_status(p_item_id uuid, p_status text)
+RETURNS text
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE v_i core.order_items%ROWTYPE; v_k core.kitchen_tickets%ROWTYPE; v_o core.orders%ROWTYPE;
 BEGIN
     PERFORM core.assert_permission('kitchen.operate');
-    SELECT * INTO v_i FROM core.order_items WHERE id = p_item_id AND status <> 'cancelled' FOR UPDATE;
-    IF NOT FOUND THEN RAISE EXCEPTION 'Item not found' USING ERRCODE = 'DC404'; END IF;
-    SELECT * INTO v_k FROM core.kitchen_tickets WHERE id = v_i.ticket_id FOR UPDATE;
+    SELECT * INTO v_i FROM core.order_items WHERE id = p_item_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Dish not found' USING ERRCODE = 'DC404'; END IF;
+    SELECT * INTO v_k FROM core.kitchen_tickets WHERE id = v_i.ticket_id;
     PERFORM core.assert_branch(v_k.branch_id);
     IF v_k.status NOT IN ('new', 'accepted', 'preparing', 'ready') THEN
         RAISE EXCEPTION 'This ticket is no longer in the kitchen' USING ERRCODE = 'DC422', HINT = 'invalid_transition';
     END IF;
-    UPDATE core.order_items SET status = CASE WHEN p_ready THEN 'ready' ELSE 'pending' END WHERE id = p_item_id;
-    SELECT count(*) INTO v_pending FROM core.order_items WHERE ticket_id = v_k.id AND status = 'pending';
-    IF v_pending = 0 AND v_k.status <> 'ready' THEN
-        RETURN app.ticket_set_status(v_k.id, 'ready');
-    ELSIF v_pending > 0 AND v_k.status = 'ready' THEN
-        RETURN app.ticket_set_status(v_k.id, 'preparing');
-    ELSIF p_ready AND v_k.status IN ('new', 'accepted') THEN
-        RETURN app.ticket_set_status(v_k.id, 'preparing');
+    IF NOT (v_i.status, p_status) IN (('pending','preparing'), ('pending','ready'), ('preparing','ready'),
+                                       ('ready','preparing'), ('preparing','pending')) THEN
+        RAISE EXCEPTION 'Cannot move a % dish to %', v_i.status, p_status USING ERRCODE = 'DC422', HINT = 'invalid_transition';
     END IF;
-    PERFORM core.emit('kitchen.ticket.updated', v_k.branch_id, NULL,
-                      jsonb_build_object('ticketId', v_k.id, 'orderId', v_k.order_id, 'status', v_k.status));
-    RETURN v_k.status;
+    UPDATE core.order_items
+       SET status = p_status,
+           started_at = CASE WHEN p_status = 'pending' THEN NULL ELSE coalesce(started_at, now()) END,
+           ready_at   = CASE WHEN p_status = 'ready' THEN now() ELSE NULL END
+     WHERE id = p_item_id;
+    PERFORM app._sync_ticket(v_k.id);
+    -- The guest's tracker follows each dish.
+    SELECT * INTO v_o FROM core.orders WHERE id = v_i.order_id;
+    PERFORM core.emit('order.updated', v_o.branch_id, v_o.session_id,
+                      jsonb_build_object('orderId', v_o.id, 'orderNumber', v_o.order_number, 'status', v_o.status,
+                                         'itemId', p_item_id, 'itemStatus', p_status));
+    RETURN p_status;
+END $$;
+
+-- Kept for older clients: tick a dish ready / not ready.
+CREATE OR REPLACE FUNCTION app.ticket_item_set_ready(p_item_id uuid, p_ready boolean)
+RETURNS text
+LANGUAGE sql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$ SELECT app.order_item_set_status(p_item_id, CASE WHEN p_ready THEN 'ready' ELSE 'preparing' END) $$;
+
+-- Waiter serves dishes that are ready (any subset: "deliver what is ready").
+CREATE OR REPLACE FUNCTION app.order_items_serve(p_item_ids uuid[])
+RETURNS int
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE v_t uuid; v_n int; v_b uuid; v_o record;
+BEGIN
+    PERFORM core.assert_permission('service.operate');
+    IF p_item_ids IS NULL OR cardinality(p_item_ids) = 0 OR cardinality(p_item_ids) > 100 THEN
+        RAISE EXCEPTION 'Choose the dishes to serve' USING ERRCODE = 'DC400', HINT = 'items';
+    END IF;
+    FOR v_b IN SELECT DISTINCT k.branch_id FROM core.order_items oi JOIN core.kitchen_tickets k ON k.id = oi.ticket_id
+                WHERE oi.id = ANY (p_item_ids) LOOP
+        PERFORM core.assert_branch(v_b);
+    END LOOP;
+    UPDATE core.order_items SET status = 'served', served_at = now()
+     WHERE id = ANY (p_item_ids) AND status = 'ready';
+    GET DIAGNOSTICS v_n = ROW_COUNT;
+    IF v_n = 0 THEN
+        RAISE EXCEPTION 'Nothing is ready to serve' USING ERRCODE = 'DC422', HINT = 'nothing_ready';
+    END IF;
+    FOR v_t IN SELECT DISTINCT ticket_id FROM core.order_items WHERE id = ANY (p_item_ids) LOOP
+        PERFORM app._sync_ticket(v_t);
+    END LOOP;
+    FOR v_o IN SELECT DISTINCT o.id, o.branch_id, o.session_id, o.order_number, o.status
+                 FROM core.orders o JOIN core.order_items oi ON oi.order_id = o.id WHERE oi.id = ANY (p_item_ids) LOOP
+        PERFORM core.emit('order.updated', v_o.branch_id, v_o.session_id,
+                          jsonb_build_object('orderId', v_o.id, 'orderNumber', v_o.order_number, 'status', v_o.status, 'served', v_n));
+    END LOOP;
+    RETURN v_n;
 END $$;
 
 -- Waiter serves everything that is ready for an order.
@@ -779,19 +930,16 @@ RETURNS text
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-#variable_conflict use_column
-DECLARE v_k uuid; v_branch uuid; v_n int := 0;
+DECLARE v_ids uuid[]; v_branch uuid;
 BEGIN
     PERFORM core.assert_permission('service.operate');
     SELECT branch_id INTO v_branch FROM core.orders WHERE id = p_order_id;
     PERFORM core.assert_branch(v_branch);
-    FOR v_k IN SELECT id FROM core.kitchen_tickets WHERE order_id = p_order_id AND status = 'ready' LOOP
-        PERFORM app.ticket_set_status(v_k, 'served');
-        v_n := v_n + 1;
-    END LOOP;
-    IF v_n = 0 THEN
+    SELECT array_agg(id) INTO v_ids FROM core.order_items WHERE order_id = p_order_id AND status = 'ready';
+    IF v_ids IS NULL THEN
         RAISE EXCEPTION 'Nothing is ready to serve for this order' USING ERRCODE = 'DC422', HINT = 'nothing_ready';
     END IF;
+    PERFORM app.order_items_serve(v_ids);
     RETURN (SELECT status FROM core.orders WHERE id = p_order_id);
 END $$;
 

@@ -218,6 +218,29 @@ const sales = await http('GET', `/reports/sales?branchId=${branchId}&from=${yest
 ok(sales.body.days.some((d) => d.total === '4628.40'), 'sales report');
 ok((await http('GET', `/branches/${branchId}/dashboard`, { token: owner })).body.ordersToday === 1, `dashboard (${today})`);
 
+// ------------------------------------------------------------------ per-dish tracking
+{
+  const g2 = (await http('POST', '/public/sessions', { body: { qrToken } })).body.guestToken;
+  const dish = (await http('GET', '/public/menu', { guest: g2 })).body.items[0];
+  const line = (note) => ({ menuItemId: dish.id, variantId: dish.variants[0]?.id ?? null, optionIds: [], quantity: 1, note });
+  const two = await http('POST', '/public/orders', { guest: g2, headers: { 'Idempotency-Key': randomUUID() },
+    body: { items: [line('first'), line('second')] } });
+  ok(two.status === 201 && two.body.serveTogether === false, 'orders default to "each dish when ready"');
+  const tog = await http('POST', '/public/orders', { guest: g2, headers: { 'Idempotency-Key': randomUUID() },
+    body: { items: [line('a')], serveTogether: true } });
+  ok(tog.status === 201 && tog.body.serveTogether === true, 'guest can ask for everything together');
+  const doc = (await http('GET', `/orders/${two.body.orderId}`, { token: owner })).body;
+  ok(doc.items.length === 2 && doc.items.every((i) => i.prepMinutes > 0 && i.readyBy), 'each dish has its own estimate');
+  const [d1, d2] = doc.items;
+  ok((await http('POST', `/order-items/${d1.id}/status`, { token: owner, body: { status: 'ready' } })).status === 200, 'kitchen finishes one dish');
+  ok((await http('POST', '/order-items/serve', { token: owner, body: { itemIds: [d2.id] } })).status === 422, 'a dish that is not ready cannot be served');
+  const served = await http('POST', '/order-items/serve', { token: owner, body: { itemIds: [d1.id] } });
+  ok(served.status === 200 && served.body.served === 1, 'waiter serves the ready dish while the other cooks');
+  const mine = (await http('GET', '/public/session', { guest: g2 })).body.orders.find((o) => o.id === two.body.orderId);
+  ok(mine.itemsServed === 1 && mine.items.some((i) => i.status === 'served') && mine.items.some((i) => i.status === 'pending'),
+     'guest sees each dish separately');
+}
+
 // ------------------------------------------------------------------ isolation
 const other = await http('POST', '/auth/register', {
   body: { restaurantName: `Other ${run}`, slug: `other-${run}`, currency: 'USD', ownerName: 'B', email: `b-${run}@e2e.test`, password: 'correct-horse-battery', branchName: 'Downtown', timezone: 'UTC' },
@@ -228,6 +251,110 @@ ok((await http('GET', `/bills/${bill.body.id}`, { token: b })).status === 404, '
 ok((await http('GET', `/branches/${branchId}/kitchen`, { token: b })).status === 404, 'tenant B cannot read tenant A kitchen');
 ok((await http('GET', `/orders/${order.body.orderId}`, { token: b })).status === 404, 'tenant B cannot read tenant A order');
 ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401, 'forged guest token rejected');
+
+// ------------------------------------------------------------------ table management
+{
+  const mk = async (label, seats) => (await http('POST', `/branches/${branchId}/tables`, { token: owner, body: { areaId: area.body.id, label, seats } })).body.id;
+  const t2 = await mk('T2', 4);
+  const t3 = await mk('T3', 8);
+  const t4 = await mk('T4', 2);
+  let fl = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body;
+  const byLabel = (f, l) => f.tables.find((t) => t.label === l);
+  const layout = await http('PUT', `/branches/${branchId}/floor-layout`, { token: owner,
+    body: { items: fl.tables.map((t, i) => ({ id: t.id, version: t.version, x: 20 + i * 15, y: 50, shape: i % 2 ? 'round' : 'square' })) } });
+  ok(layout.status === 200 && layout.body.saved === fl.tables.length, 'floor plan positions saved');
+  fl = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body;
+  ok(byLabel(fl, 'T2').posX === 35 && byLabel(fl, 'T2').shape === 'round' && typeof fl.stats.turnsToday === 'number', 'floor returns positions, shapes and dining stats');
+
+  const main = byLabel(fl, 'T1').session.id;
+  await http('POST', `/tables/${t2}/session`, { token: owner });
+  const merged = await http('POST', `/sessions/${main}/merge`, { token: owner, body: { tableId: t2, reason: 'Big party' } });
+  ok(merged.status === 200, 'tables merged into one bill');
+  const g3 = (await http('POST', '/public/sessions', { body: { qrToken: byLabel(fl, 'T2').qrToken } })).body;
+  ok(g3.sessionId === main, 'scanning a merged table joins the main table', g3);
+  ok((await http('POST', `/sessions/${main}/transfer`, { token: owner, body: { toTableId: t2 } })).status === 409, 'cannot move guests onto a busy table');
+  ok((await http('POST', `/sessions/${main}/transfer`, { token: owner, body: { toTableId: t3, reason: 'Needs more room' } })).status === 200, 'guests moved to a bigger table');
+  fl = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body;
+  ok(byLabel(fl, 'T3').session?.id === main && !byLabel(fl, 'T1').session && !byLabel(fl, 'T2').linkedTo, 'old tables are free after the move');
+
+  const dish = menu.body.items[0];
+  const staffOrder = await http('POST', `/tables/${t4}/orders`, { token: owner, headers: { 'Idempotency-Key': randomUUID() },
+    body: { items: [{ menuItemId: dish.id, variantId: full.id, optionIds: [], quantity: 1 }] } });
+  const moved = await http('POST', `/orders/${staffOrder.body.orderId}/move`, { token: owner, body: { toTableId: t3, reason: 'Wrong table' } });
+  ok(moved.status === 200 && moved.body.sessionId === main, 'an order moves to another table');
+  const movedDoc = (await http('GET', `/orders/${staffOrder.body.orderId}`, { token: owner })).body;
+  ok(movedDoc.tableLabel === 'T3' && movedDoc.events.some((e) => e.note === 'Moved from table T4 to table T3 — Wrong table'), 'the order keeps a history of the move');
+  const history = (await http('GET', `/branches/${branchId}/table-moves`, { token: owner })).body.items;
+  ok(history.length === 3 && history[0].kind === 'order_move' && history[0].movedBy, 'move history lists who moved what', history);
+
+  const at = new Date(Date.now() + 2 * 3600e3).toISOString();
+  const res = await http('POST', `/branches/${branchId}/reservations`, { token: owner, body: { guestName: 'Ayesha', guestPhone: '+92 300 0000000', partySize: 2, startsAt: at, tableId: t4 } });
+  ok(res.status === 201 && res.body.status === 'booked' && res.body.tableLabel === 'T4', 'reservation booked on a table');
+  ok((await http('POST', `/branches/${branchId}/reservations`, { token: owner, body: { guestName: 'Bilal', partySize: 2, startsAt: at, tableId: t4 } })).status === 409, 'double booking refused');
+  ok((await http('GET', `/branches/${branchId}/reservations`, { token: owner })).body.items.length === 1, 'today\'s bookings listed');
+  ok((await http('POST', `/reservations/${res.body.id}/status`, { token: owner, body: { version: res.body.version, status: 'cancelled' } })).body.status === 'cancelled', 'booking cancelled');
+  const turn = await http('GET', `/reports/tables?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: owner });
+  ok(turn.status === 200 && turn.body.turns >= 1 && turn.body.byTable.length === 4 && turn.body.moves.merge === 1, 'table turnover report', turn.body);
+
+  ok((await http('POST', `/sessions/${main}/transfer`, { token: b, body: { toTableId: t2 } })).status === 404, 'tenant B cannot move tenant A guests');
+  ok((await http('POST', `/orders/${staffOrder.body.orderId}/move`, { token: b, body: { toTableId: t2 } })).status === 404, 'tenant B cannot move tenant A orders');
+  ok((await http('GET', `/branches/${branchId}/reservations`, { token: b })).status === 404, 'tenant B cannot read tenant A bookings');
+  ok((await http('POST', `/sessions/${main}/merge`, { token: chef, body: { tableId: t4 } })).status === 403, 'a chef cannot merge tables');
+}
+
+// ------------------------------------------------------------------ WhatsApp notifications (developer provider)
+{
+  const wa0 = (await http('GET', '/whatsapp-settings', { token: owner })).body;
+  ok(wa0.configured === false && wa0.templateVariables.receipt.vars.length === 4, 'WhatsApp starts switched off, with template variables listed');
+  ok((await http('GET', '/whatsapp-settings', { token: chef })).status === 403, 'a chef cannot see WhatsApp settings');
+  const waOn = await http('PUT', '/whatsapp-settings', { token: owner, body: {
+    version: 0, provider: 'dev', enabled: true, defaultCountryCode: '92', templateLanguage: 'en',
+    sendOrderUpdates: true, sendReceipts: true, sendReservations: true, templates: {} } });
+  ok(waOn.status === 200 && waOn.body.enabled === true, 'WhatsApp switched on (developer preview)', waOn.body);
+  const metaNoToken = await http('PUT', '/whatsapp-settings', { token: owner, body: { ...waOn.body, provider: 'meta', senderId: '106540352242922', enabled: true } });
+  ok(metaNoToken.status === 422, 'Meta cannot be switched on without an access token');
+  const metaSaved = await http('PUT', '/whatsapp-settings', { token: owner, body: {
+    ...waOn.body, provider: 'meta', senderId: '106540352242922', enabled: false, secret: 'EAAG-super-secret-token-1234' } });
+  ok(metaSaved.status === 200 && metaSaved.body.secretHint === '1234' && !JSON.stringify(metaSaved.body).includes('super-secret'), 'the token is stored encrypted and never returned');
+  const back = await http('PUT', '/whatsapp-settings', { token: owner, body: { ...metaSaved.body, provider: 'dev', enabled: true } });
+  ok(back.status === 200 && back.body.provider === 'dev', 'back to the developer preview');
+  const test = await http('POST', '/whatsapp-settings/test', { token: owner, body: { phone: '+923001112233' } });
+  ok(test.status === 200 && test.body.ok === true, 'test message logged');
+
+  const tables = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body.tables;
+  const freeQr = tables.find((t) => !t.session && !t.linkedTo).qrToken;
+  const g = (await http('POST', '/public/sessions', { body: { qrToken: freeQr } })).body.guestToken;
+  const offer = (await http('GET', '/public/session', { guest: g })).body.whatsapp;
+  ok(offer.enabled === true && offer.phoneHint === null, 'guests are offered WhatsApp updates (off until they agree)');
+  ok((await http('POST', '/public/whatsapp', { guest: g, body: { phone: '+923001112233', consent: false, wording: 'I agree to receive order updates on WhatsApp.' } })).status === 400, 'opt-in needs the consent box ticked');
+  const optin = await http('POST', '/public/whatsapp', { guest: g, body: { phone: '+923001112233', consent: true, wording: 'I agree to receive order updates and my receipt from E2E Bistro on WhatsApp for this visit.' } });
+  ok(optin.status === 200 && optin.body.phoneHint === '…2233', 'guest opts in to WhatsApp updates');
+  const placed = await http('POST', '/public/orders', { guest: g, headers: { 'Idempotency-Key': randomUUID() },
+    body: { items: [{ menuItemId: item.body.id, variantId: full.id, quantity: 1 }] } });
+  ok(placed.status === 201, 'opted-in guest orders');
+  let log = [];
+  for (let i = 0; i < 20 && !log.some((m) => m.kind === 'order_confirmed' && m.status === 'sent'); i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    log = (await http('GET', '/whatsapp-messages', { token: owner })).body.items;
+  }
+  ok(log.some((m) => m.kind === 'order_confirmed' && m.status === 'sent' && m.to === '…2233'), 'order confirmation delivered by the background sender', log);
+  ok(!JSON.stringify(log).includes('3001112233'), 'the message log never shows full numbers');
+
+  const at = new Date(Date.now() + 26 * 3600e3).toISOString();
+  const bk = await http('POST', `/branches/${branchId}/reservations`, { token: owner,
+    body: { guestName: 'Hina', guestPhone: '0300 4445566', partySize: 2, startsAt: at, whatsappConsent: true, whatsappPhone: '+923004445566' } });
+  ok(bk.status === 201 && bk.body.whatsapp === true, 'booking with the guest\'s WhatsApp consent');
+  const bk2 = await http('POST', `/branches/${branchId}/reservations`, { token: owner,
+    body: { guestName: 'No', guestPhone: '0300 4445567', partySize: 2, startsAt: at } });
+  ok(bk2.status === 201 && bk2.body.whatsapp === false, 'booking without consent sends nothing');
+  log = (await http('GET', '/whatsapp-messages', { token: owner })).body.items;
+  ok(log.filter((m) => m.kind === 'reservation_confirmed').length === 1, 'exactly one booking confirmation queued', log);
+
+  const out = await http('DELETE', '/public/whatsapp', { guest: g });
+  ok(out.status === 200 && out.body.phoneHint === null, 'guest turns WhatsApp updates off');
+  ok((await http('POST', '/public/whatsapp/stop', { body: { token: '0'.repeat(64) } })).status === 404, 'unknown stop links are rejected');
+  ok((await http('GET', '/whatsapp-messages', { token: b })).body.items.length === 0, 'tenant B sees none of tenant A\'s messages');
+}
 
 // ------------------------------------------------------------------ platform (MFA) & suspension
 if (process.env.PLATFORM_MFA_KEY) {

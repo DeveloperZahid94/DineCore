@@ -5,26 +5,46 @@ import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe, RevealDirective, SheetComponent, SpotlightDirective, type IconName } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService, newIdempotencyKey } from '@dinecore/web-core';
-import { ORDER_STATUS, TenantFormat, debounce, opsError, timeIn, waitLabel, type OrderDoc } from '../orders/ops-shared';
+import { ORDER_STATUS, TenantFormat, debounce, isPickupReady, opsError, readyItems, timeIn, waitLabel, type OrderDoc } from '../orders/ops-shared';
 import { MenuPickerComponent, type AdminMenu, type PickedLine } from './menu-picker.component';
+import { FloorPlanComponent, type PlanShape, type PlanTable } from './floor-plan.component';
+import { ReservationsComponent, type BookableTable } from './reservations.component';
+import { MOVE_LABEL, isLongStay, isReservedSoon, type TableMove } from './floor-shared';
 
 interface FloorSession {
   id: string; status: 'open' | 'bill_requested'; confirmed: boolean; openedAt: string; guests: number;
   activeOrders: number; readyOrders: number; awaitingConfirmation: number; openRequests: string[];
   subtotal: string; billStatus: string | null;
+  linkedTables: { tableId: string; label: string }[]; partySize: number | null;
 }
-interface FloorTable { id: string; areaId: string; label: string; seats: number; isActive: boolean; session: FloorSession | null }
-interface Floor { areas: { id: string; name: string }[]; tables: FloorTable[] }
+interface FloorTable {
+  id: string; areaId: string; label: string; seats: number; isActive: boolean;
+  posX: number | null; posY: number | null; shape: PlanShape;
+  session: FloorSession | null;
+  /** Merged into another table's session (one bill). */
+  linkedTo: { sessionId: string; tableId: string; label: string } | null;
+  /** Next booking within three hours. */
+  reservation: { id: string; startsAt: string; partySize: number; guestName: string | null } | null;
+}
+interface Floor {
+  areas: { id: string; name: string }[]; tables: FloorTable[];
+  stats: { avgDiningMinutes: number | null; turnsToday: number; reservationsToday: number };
+}
+type MoveKind = 'transfer' | 'merge' | 'order';
 interface ServiceRequest {
   id: string; kind: 'waiter' | 'bill' | 'water' | 'cutlery'; note: string | null; status: 'open' | 'acknowledged';
   tableLabel: string; tableId: string; sessionId: string; createdAt: string; acknowledgedAt: string | null; acknowledgedBy: string | null;
 }
-type TableState = 'free' | 'occupied' | 'confirm' | 'ready' | 'bill';
-type Tab = 'tables' | 'ready' | 'requests';
+type TableState = 'free' | 'reserved' | 'linked' | 'occupied' | 'confirm' | 'ready' | 'bill';
+type Tab = 'tables' | 'ready' | 'requests' | 'bookings' | 'history';
 
 const STATE_LABEL: Record<TableState, string> = {
-  free: 'Free', occupied: 'Seated', confirm: 'Confirm order', ready: 'Food ready', bill: 'Bill requested',
+  free: 'Free', reserved: 'Reserved', linked: 'Merged', occupied: 'Seated', confirm: 'Confirm order', ready: 'Food ready', bill: 'Bill requested',
 };
+const STATE_ICON: Record<TableState, IconName> = {
+  free: 'chair', reserved: 'calendarClock', linked: 'merge', occupied: 'users', confirm: 'alert', ready: 'serve', bill: 'receipt',
+};
+const VIEW_KEY = 'dc.floor.view';
 const REQUEST_LABEL: Record<ServiceRequest['kind'], { label: string; icon: IconName }> = {
   waiter: { label: 'Needs a waiter', icon: 'hand' },
   bill: { label: 'Asked for the bill', icon: 'receipt' },
@@ -34,7 +54,7 @@ const REQUEST_LABEL: Record<ServiceRequest['kind'], { label: string; icon: IconN
 
 @Component({
   selector: 'dc-waiter-page',
-  imports: [FormsModule, MoneyPipe, SheetComponent, MenuPickerComponent, IconComponent, SpotlightDirective, RevealDirective],
+  imports: [FormsModule, MoneyPipe, SheetComponent, MenuPickerComponent, IconComponent, SpotlightDirective, RevealDirective, FloorPlanComponent, ReservationsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './waiter.page.html',
   styleUrl: './waiter.page.scss',
@@ -52,8 +72,14 @@ export class WaiterPage {
   protected readonly orderStatus = ORDER_STATUS;
   protected readonly stateLabel = STATE_LABEL;
   protected readonly requestLabel = REQUEST_LABEL;
+  protected readonly stateIcon = STATE_ICON;
+  protected readonly moveLabel = MOVE_LABEL;
+  protected readonly legendStates: TableState[] = ['free', 'reserved', 'occupied', 'confirm', 'ready', 'bill', 'linked'];
 
   protected readonly tab = signal<Tab>('tables');
+  /** Tables view: the drawn room (default) or the card grid. */
+  protected readonly view = signal<'plan' | 'grid'>(readView());
+  protected readonly moves = signal<TableMove[] | null>(null);
   protected readonly floor = signal<Floor | null>(null);
   protected readonly orders = signal<OrderDoc[]>([]);
   protected readonly requests = signal<ServiceRequest[]>([]);
@@ -68,7 +94,14 @@ export class WaiterPage {
   protected readonly menu = signal<AdminMenu | null>(null);
   protected readonly cart = signal<PickedLine[]>([]);
   protected readonly orderNote = signal('');
+  /** Optional, off by default: bring every dish of this order at once. */
+  protected readonly together = signal(false);
   private orderKey: string | null = null;
+
+  // Moving guests / orders between tables
+  protected readonly moving = signal<{ kind: MoveKind; order?: OrderDoc } | null>(null);
+  protected readonly moveTarget = signal<string | null>(null);
+  protected readonly moveReason = signal('');
 
   protected readonly selected = computed(() => this.floor()?.tables.find((t) => t.id === this.selectedId()) ?? null);
   protected readonly selectedOrders = computed(() => {
@@ -82,13 +115,53 @@ export class WaiterPage {
       .map((a) => ({ ...a, tables: f.tables.filter((t) => t.areaId === a.id) }))
       .filter((a) => a.tables.length);
   });
-  protected readonly readyOrders = computed(() => this.orders().filter((o) => o.status === 'ready'));
+  protected readonly stats = computed(() => this.floor()?.stats ?? null);
+  /** The same tables, drawn where they stand in the room. */
+  protected readonly planAreas = computed(() => {
+    this.now();
+    return this.areas().map((a) => ({
+      ...a,
+      plan: a.tables.map<PlanTable>((t) => {
+        const st = this.state(t);
+        return {
+          id: t.id, label: t.label, seats: t.seats, shape: t.shape ?? 'square', x: t.posX, y: t.posY, state: st,
+          meta: this.planMeta(t, st), linkedToId: t.linkedTo?.tableId ?? null, inactive: !t.isActive, alert: this.longStay(t),
+          ariaLabel: `Table ${t.label}, ${STATE_LABEL[st]}${t.session ? ', seated ' + this.wait(t.session.openedAt) : ''}`,
+        };
+      }),
+    }));
+  });
+  /** Tables offered when booking or seating a reservation. */
+  protected readonly bookable = computed<BookableTable[]>(() => {
+    const f = this.floor();
+    if (!f) return [];
+    const area = new Map(f.areas.map((a) => [a.id, a.name]));
+    return f.tables
+      .filter((t) => t.isActive)
+      .map((t) => ({ id: t.id, label: t.label, seats: t.seats, area: area.get(t.areaId) ?? '', free: !t.session && !t.linkedTo }));
+  });
+  /** Tables a party, a merge or an order can go to. */
+  protected readonly moveCandidates = computed(() => {
+    const m = this.moving();
+    const t = this.selected();
+    if (!m || !t) return [];
+    const linked = new Set(t.session?.linkedTables.map((l) => l.tableId) ?? []);
+    return (this.floor()?.tables ?? []).filter((c) => {
+      if (!c.isActive) return false;
+      if (m.kind === 'order') return c.label !== m.order?.tableLabel; // anywhere else, incl. tables merged with this one
+      if (c.id === t.id) return false;
+      if (m.kind === 'transfer') return !c.session && !c.linkedTo;
+      return !c.linkedTo && !linked.has(c.id); // merge
+    });
+  });
+  /** Orders with food at the pass: any ready dish (default), or all of them for "together" orders. */
+  protected readonly readyOrders = computed(() => this.orders().filter((o) => isPickupReady(o)));
   protected readonly heldOrders = computed(() => this.orders().filter((o) => o.status === 'awaiting_confirmation'));
   protected readonly counts = computed(() => {
     const tables = this.floor()?.tables ?? [];
     return {
-      occupied: tables.filter((t) => t.session).length,
-      free: tables.filter((t) => !t.session && t.isActive).length,
+      occupied: tables.filter((t) => t.session || t.linkedTo).length,
+      free: tables.filter((t) => !t.session && !t.linkedTo && t.isActive).length,
       ready: this.readyOrders().length,
       requests: this.requests().length,
     };
@@ -119,9 +192,33 @@ export class WaiterPage {
         this.firstLoad = true;
         this.loading.set(true);
         this.selectedId.set(null);
+        this.moves.set(null);
         void this.load();
       });
     });
+    effect(() => {
+      if (this.tab() === 'history') untracked(() => void this.loadMoves());
+    });
+  }
+
+  protected setView(v: 'plan' | 'grid') {
+    this.view.set(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {
+      /* private mode */
+    }
+  }
+
+  async loadMoves() {
+    const b = this.branches.currentId();
+    if (!b) return;
+    try {
+      const res = await firstValueFrom(this.http.get<{ items: TableMove[] }>(`${this.api}/api/v1/branches/${b}/table-moves`));
+      this.moves.set(res.items);
+    } catch (err) {
+      this.toast.error(opsError(err));
+    }
   }
 
   // ---------------------------------------------------------------- data
@@ -136,9 +233,11 @@ export class WaiterPage {
         firstValueFrom(this.http.get<{ items: ServiceRequest[] }>(`${this.api}/api/v1/branches/${b}/requests`)),
       ]);
       if (seq !== this.seq) return;
-      const newReady = orders.items.filter((o) => o.status === 'ready' && !this.seenReady.has(o.id));
+      // Alert once per batch of dishes that reach the pass.
+      const readyKey = (o: OrderDoc) => `${o.id}:${readyItems(o).map((i) => i.id).join(',')}`;
+      const newReady = orders.items.filter((o) => isPickupReady(o) && !this.seenReady.has(readyKey(o)));
       const newReq = requests.items.filter((r) => !this.seenRequests.has(r.id));
-      orders.items.filter((o) => o.status === 'ready').forEach((o) => this.seenReady.add(o.id));
+      orders.items.filter((o) => isPickupReady(o)).forEach((o) => this.seenReady.add(readyKey(o)));
       requests.items.forEach((r) => this.seenRequests.add(r.id));
       if (!this.firstLoad && (newReady.length || newReq.length)) {
         navigator.vibrate?.([120, 60, 120]);
@@ -152,6 +251,7 @@ export class WaiterPage {
       this.orders.set(orders.items);
       this.requests.set(requests.items);
       this.error.set('');
+      if (this.tab() === 'history') void this.loadMoves();
     } catch (err) {
       if (seq === this.seq) this.error.set(opsError(err));
     } finally {
@@ -162,7 +262,10 @@ export class WaiterPage {
   // ---------------------------------------------------------------- view helpers
   protected state(t: FloorTable): TableState {
     const s = t.session;
-    if (!s) return 'free';
+    if (!s) {
+      if (t.linkedTo) return 'linked';
+      return isReservedSoon(t.reservation?.startsAt, this.now()) ? 'reserved' : 'free';
+    }
     if (s.awaitingConfirmation > 0) return 'confirm';
     if (s.status === 'bill_requested' || s.openRequests.includes('bill')) return 'bill';
     if (s.readyOrders > 0) return 'ready';
@@ -171,6 +274,26 @@ export class WaiterPage {
 
   protected wait(iso: string | null) {
     return waitLabel(iso, this.now());
+  }
+
+  /** Seated longer than usual here (based on the last 30 days). */
+  protected longStay(t: FloorTable) {
+    return !!t.session && isLongStay(t.session.openedAt, this.stats()?.avgDiningMinutes, this.now());
+  }
+
+  private planMeta(t: FloorTable, st: TableState): string {
+    if (t.session) {
+      const m = Math.max(0, Math.floor((this.now() - new Date(t.session.openedAt).getTime()) / 60_000));
+      return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+    }
+    if (st === 'linked') return `+${t.linkedTo?.label}`;
+    if (t.reservation) return this.time(t.reservation.startsAt);
+    return `${t.seats} seats`;
+  }
+
+  protected pickOnPlan(id: string) {
+    const t = this.floor()?.tables.find((x) => x.id === id);
+    if (t) this.openSheet(t);
   }
 
   protected time(iso: string | null) {
@@ -195,6 +318,25 @@ export class WaiterPage {
 
   protected itemSummary(o: OrderDoc) {
     return o.items.filter((i) => i.status !== 'cancelled').map((i) => `${i.quantity}× ${i.name}`).join(', ');
+  }
+
+  protected readySummary(o: OrderDoc) {
+    return readyItems(o).map((i) => `${i.quantity}× ${i.name}`).join(', ');
+  }
+
+  /** Dishes still in the kitchen, with the time the last one should be ready. */
+  protected cookingSummary(o: OrderDoc) {
+    const cooking = o.items.filter((i) => i.status === 'pending' || i.status === 'preparing');
+    return cooking.map((i) => `${i.quantity}× ${i.name}`).join(', ');
+  }
+
+  protected readyCount(o: OrderDoc) {
+    return readyItems(o).length;
+  }
+
+  /** When the first dish of this pickup reached the pass. */
+  protected readySince(o: OrderDoc) {
+    return readyItems(o).map((i) => i.readyAt).filter((x): x is string => !!x).sort()[0] ?? o.readyAt;
   }
 
   // ---------------------------------------------------------------- actions
@@ -242,17 +384,94 @@ export class WaiterPage {
   protected openSheet(t: FloorTable) {
     this.selectedId.set(t.id);
     this.picking.set(false);
+    this.moving.set(null);
+  }
+
+  protected openById(id: string) {
+    this.selectedId.set(id);
+    this.picking.set(false);
+    this.moving.set(null);
   }
 
   protected closeSheet() {
     this.selectedId.set(null);
     this.picking.set(false);
+    this.moving.set(null);
+  }
+
+  // ---------------------------------------------------------------- move, merge, split
+  protected startMove(kind: MoveKind, order?: OrderDoc) {
+    this.moving.set({ kind, order });
+    this.moveTarget.set(null);
+    this.moveReason.set('');
+  }
+
+  protected moveTitle(): string {
+    const m = this.moving();
+    const t = this.selected();
+    if (!m || !t) return '';
+    if (m.kind === 'transfer') return `Move table ${t.label}'s guests to…`;
+    if (m.kind === 'merge') return `Join a table to table ${t.label}`;
+    return `Move order #${m.order?.orderNumber} to…`;
+  }
+
+  protected moveHint(): string {
+    const m = this.moving();
+    if (!m) return '';
+    if (m.kind === 'transfer') return 'Orders, requests and the bill go with them. Only free tables are shown.';
+    if (m.kind === 'merge') return 'The tables share one bill. If the other table already has guests, their orders join this bill.';
+    return 'The order goes on the other table\'s bill (a free table is opened). Unpaid bills on both tables are recalculated.';
+  }
+
+  protected linkedNames(t: FloorTable) {
+    return (t.session?.linkedTables ?? []).map((l) => l.label).join(', ');
+  }
+
+  protected candidateState(t: FloorTable) {
+    return STATE_LABEL[this.state(t)];
+  }
+
+  protected async confirmMove() {
+    const m = this.moving();
+    const t = this.selected();
+    const target = this.moveTarget();
+    if (!m || !t || !target) return;
+    const reason = this.moveReason().trim() || null;
+    const to = this.floor()?.tables.find((x) => x.id === target);
+    await this.run(`move-${t.id}`, async () => {
+      if (m.kind === 'transfer' && t.session) {
+        await firstValueFrom(this.http.post(`${this.api}/api/v1/sessions/${t.session.id}/transfer`, { toTableId: target, reason }));
+        this.selectedId.set(target); // follow the party
+      } else if (m.kind === 'merge' && t.session) {
+        await firstValueFrom(this.http.post(`${this.api}/api/v1/sessions/${t.session.id}/merge`, { tableId: target, reason }));
+      } else if (m.kind === 'order' && m.order) {
+        await firstValueFrom(this.http.post(`${this.api}/api/v1/orders/${m.order.id}/move`, { toTableId: target, reason }));
+      }
+      this.moving.set(null);
+    }, m.kind === 'transfer' ? `Guests moved to table ${to?.label}` : m.kind === 'merge' ? `Table ${to?.label} joined table ${t.label}` : `Order #${m.order?.orderNumber} moved to table ${to?.label}`);
+  }
+
+  protected unmerge(tableId: string, label: string) {
+    return this.run(`split-${tableId}`, () => firstValueFrom(this.http.post(`${this.api}/api/v1/tables/${tableId}/unmerge`, {})), `Table ${label} is separate again`);
+  }
+
+  protected seatReservation(t: FloorTable) {
+    const r = t.reservation;
+    if (!r) return;
+    return this.run(`seat-${r.id}`, () => firstValueFrom(this.http.post(`${this.api}/api/v1/reservations/${r.id}/seat`, { tableId: t.id })),
+      `${r.guestName ?? 'Booking'} seated at table ${t.label}`);
+  }
+
+  protected onSeated(tableId: string) {
+    this.tab.set('tables');
+    void this.load().then(() => this.openById(tableId));
   }
 
   protected async startPicking() {
     this.picking.set(true);
     this.cart.set([]);
     this.orderNote.set('');
+    this.together.set(false);
     this.orderKey = null;
     if (!this.menu()) {
       try {
@@ -295,6 +514,7 @@ export class WaiterPage {
                 menuItemId: l.menuItemId, variantId: l.variantId, optionIds: l.optionIds, quantity: l.quantity, note: l.note || null,
               })),
               note: this.orderNote().trim() || null,
+              serveTogether: this.together(),
             },
             { headers: { 'Idempotency-Key': key } },
           ),
@@ -305,5 +525,13 @@ export class WaiterPage {
       },
       `Order sent for table ${t.label}`,
     );
+  }
+}
+
+function readView(): 'plan' | 'grid' {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'plan';
+  } catch {
+    return 'plan';
   }
 }

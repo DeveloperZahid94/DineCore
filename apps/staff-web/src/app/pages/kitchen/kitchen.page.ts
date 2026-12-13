@@ -7,14 +7,20 @@ import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService } from '
 import { debounce, elapsedLabel, minutesSince, opsError, timeIn } from '../orders/ops-shared';
 import { IconComponent, type IconName } from '@dinecore/ui';
 
+type KdsItemStatus = 'pending' | 'preparing' | 'ready';
 interface KdsItem {
   id: string; name: string; variantName: string | null; quantity: number; note: string | null;
-  status: 'pending' | 'ready'; options: string[];
+  status: KdsItemStatus; options: string[];
+  prepMinutes?: number; startedAt?: string | null; fireAt?: string | null; readyBy?: string | null;
 }
+/** Tap cycle on the kitchen screen: waiting -> cooking -> ready, and ready -> cooking to undo. */
+const NEXT_ITEM: Record<KdsItemStatus, KdsItemStatus> = { pending: 'preparing', preparing: 'ready', ready: 'preparing' };
 interface KdsTicket {
   id: string; orderId: string; orderNumber: number; tableLabel: string; stationId: string | null;
   stationName: string | null; status: KdsStatus; orderNote: string | null; createdAt: string;
   acceptedAt: string | null; startedAt: string | null; readyAt: string | null; version: number; items: KdsItem[] | null;
+  /** The guest wants every dish at once: follow the "Start in" countdowns. */
+  serveTogether?: boolean;
 }
 type KdsStatus = 'new' | 'accepted' | 'preparing' | 'ready';
 interface Station { id: string; name: string; color: string }
@@ -190,23 +196,20 @@ export class KitchenPage {
 
   protected async toggleItem(t: KdsTicket, item: KdsItem) {
     if (this.busy().has(item.id)) return;
-    const ready = item.status !== 'ready';
+    const next = NEXT_ITEM[item.status] ?? 'ready';
     const snapshot = this.tickets();
     this.mark(item.id, true);
+    const startedAt = item.startedAt ?? new Date().toISOString();
     this.tickets.update((list) =>
       list.map((x) =>
         x.id === t.id
-          ? { ...x, items: (x.items ?? []).map((i) => (i.id === item.id ? { ...i, status: ready ? 'ready' : 'pending' } : i)) }
+          ? { ...x, items: (x.items ?? []).map((i) => (i.id === item.id ? { ...i, status: next, startedAt } : i)) }
           : x,
       ),
     );
     try {
-      const res = await firstValueFrom(
-        this.http.post<{ ticketStatus: KdsStatus | 'served' }>(`${this.api}/api/v1/order-items/${item.id}/ready`, { ready }),
-      );
-      this.tickets.update((list) =>
-        list.map((x) => (x.id === t.id && res.ticketStatus !== 'served' ? { ...x, status: res.ticketStatus } : x)),
-      );
+      await firstValueFrom(this.http.post(`${this.api}/api/v1/order-items/${item.id}/status`, { status: next }));
+      await this.load(); // ticket status and estimates follow the dish
     } catch (err) {
       this.tickets.set(snapshot);
       this.toast.error(opsError(err));
@@ -225,6 +228,29 @@ export class KitchenPage {
   }
 
   // ---------------------------------------------------------------- view helpers
+  /** Right-hand cue for a dish: countdown to start, time left, late, or done. */
+  protected itemCue(i: KdsItem): { text: string; tone: 'wait' | 'start' | 'cook' | 'late' | 'done' } {
+    const now = this.now();
+    if (i.status === 'ready') return { text: 'Ready', tone: 'done' };
+    if (i.status === 'pending') {
+      const start = i.fireAt ? new Date(i.fireAt).getTime() - now : 0;
+      return start > 0 ? { text: `Start in ${this.clock(start)}`, tone: 'wait' } : { text: 'Start', tone: 'start' };
+    }
+    if (!i.readyBy) return { text: 'Cooking', tone: 'cook' };
+    const left = new Date(i.readyBy).getTime() - now;
+    return left >= 0 ? { text: `${this.clock(left)} left`, tone: 'cook' } : { text: `+${this.clock(-left)} late`, tone: 'late' };
+  }
+
+  private clock(ms: number) {
+    const s = Math.round(ms / 1000);
+    if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  protected itemAction(i: KdsItem) {
+    return i.status === 'pending' ? 'Start' : i.status === 'preparing' ? 'Mark ready' : 'Undo ready';
+  }
+
   protected pickStation(id: string | null) {
     this.stationId.set(id);
     if (id) localStorage.setItem(STATION_KEY, id);

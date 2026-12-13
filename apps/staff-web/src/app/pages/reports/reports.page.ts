@@ -13,6 +13,12 @@ interface SalesDay { day: string; bills: number; subtotal: string; serviceCharge
 interface Sales { days: SalesDay[]; byBranch: { branchId: string; branchName: string; bills: number; total: string }[] }
 interface OrdersSummary { total: number; completed: number; cancelled: number; inProgress: number; avgPrepMinutes: number | null; cancelReasons: { reason: string; count: number }[] }
 interface BestSeller { menuItemId: string; name: string; quantity: number; revenue: string; orders: number }
+interface TableTurn { tableId: string; label: string; area: string; branch: string; seats: number; turns: number; turnsPerDay: number; avgMinutes: number | null; occupiedHours: number; revenue: string }
+interface TablesReport {
+  days: number; tables: number; turns: number; avgDiningMinutes: number | null; medianDiningMinutes: number | null;
+  turnsPerTablePerDay: number | null; revenuePerTurn: string | null; moves: Record<string, number> | null;
+  byTable: TableTurn[]; byHour: { hour: number; turns: number; avgMinutes: number }[];
+}
 interface PaymentDay { day: string; method: string; count: number; amount: string; reversedCount: number; reversedAmount: string }
 
 type Preset = 'today' | '7d' | '30d' | 'month' | 'custom';
@@ -42,6 +48,7 @@ export class ReportsPage {
   protected readonly orders = signal<OrdersSummary | null>(null);
   protected readonly best = signal<BestSeller[]>([]);
   protected readonly payments = signal<PaymentDay[]>([]);
+  protected readonly tables = signal<TablesReport | null>(null);
   protected readonly range = signal({ from: '', to: '' });
 
   protected readonly fmt = (v: string | number) => money(v, this.tenantInfo.currency(), this.tenantInfo.locale());
@@ -78,6 +85,31 @@ export class ReportsPage {
   protected readonly branchRows = computed<BarRow[]>(() =>
     (this.sales()?.byBranch ?? []).map((b) => ({ label: b.branchName, value: minor(b.total), display: this.fmt(b.total), detail: `${b.bills} bills` })),
   );
+  /** Guests seated per hour of the day: when tables turn over. */
+  protected readonly hourPoints = computed<ChartPoint[]>(() => {
+    const t = this.tables();
+    if (!t?.byHour.length) return [];
+    const by = new Map(t.byHour.map((h) => [h.hour, h]));
+    const first = Math.min(...t.byHour.map((h) => h.hour));
+    const last = Math.max(...t.byHour.map((h) => h.hour));
+    const out: ChartPoint[] = [];
+    for (let h = first; h <= last; h++) {
+      const row = by.get(h);
+      out.push({ label: `${String(h).padStart(2, '0')}:00`, value: row?.turns ?? 0, title: `${String(h).padStart(2, '0')}:00–${String(h + 1).padStart(2, '0')}:00`,
+        detail: row ? `${row.turns} tables seated · avg. ${row.avgMinutes} min` : 'No tables seated' });
+    }
+    return out;
+  });
+  protected readonly tableRows = computed<BarRow[]>(() =>
+    (this.tables()?.byTable ?? []).slice(0, 12).map((t) => ({
+      label: `Table ${t.label}`, value: t.turns, display: `${t.turns}`,
+      detail: `${t.area}${t.avgMinutes != null ? ' · avg. ' + t.avgMinutes + ' min' : ''} · ${this.fmt(t.revenue)}`,
+    })),
+  );
+  protected readonly moveCount = computed(() => {
+    const m = this.tables()?.moves ?? {};
+    return { transfer: m['transfer'] ?? 0, merge: m['merge'] ?? 0, order: m['order_move'] ?? 0 };
+  });
   protected readonly cancelRate = computed(() => {
     const o = this.orders();
     return o && o.total ? Math.round((o.cancelled / o.total) * 1000) / 10 : 0;
@@ -110,11 +142,14 @@ export class ReportsPage {
     if (this.branchId) params = params.set('branchId', this.branchId);
     const get = <T>(path: string) => firstValueFrom(this.http.get<T>(`${this.api}/api/v1/reports/${path}`, { params }));
     try {
-      const [s, o, b, p] = await Promise.all([get<Sales>('sales'), get<OrdersSummary>('orders'), get<BestSeller[]>('best-sellers'), get<PaymentDay[]>('payments')]);
+      const [s, o, b, p, t] = await Promise.all([
+        get<Sales>('sales'), get<OrdersSummary>('orders'), get<BestSeller[]>('best-sellers'), get<PaymentDay[]>('payments'), get<TablesReport>('tables'),
+      ]);
       this.sales.set(s);
       this.orders.set(o);
       this.best.set(b);
       this.payments.set(p);
+      this.tables.set(t);
       this.range.set({ from: this.from, to: this.to });
     } catch (err) {
       this.error.set(errorMessage(err));
@@ -139,6 +174,10 @@ export class ReportsPage {
   }
   protected exportBranches() {
     downloadCsv(this.file('branches'), ['Branch', 'Bills', 'Total'], (this.sales()?.byBranch ?? []).map((b) => [b.branchName, b.bills, b.total]));
+  }
+  protected exportTables() {
+    downloadCsv(this.file('tables'), ['Branch', 'Area', 'Table', 'Seats', 'Turns', 'Turns per day', 'Avg. minutes', 'Occupied hours', 'Revenue'],
+      (this.tables()?.byTable ?? []).map((t) => [t.branch, t.area, t.label, t.seats, t.turns, t.turnsPerDay, t.avgMinutes ?? '', t.occupiedHours, t.revenue]));
   }
   protected exportCancels() {
     downloadCsv(this.file('cancellations'), ['Reason', 'Orders'], (this.orders()?.cancelReasons ?? []).map((c) => [c.reason, c.count]));

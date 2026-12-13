@@ -15,6 +15,8 @@ INSERT INTO core.permissions (code, module, description) VALUES
     ('staff.manage',      'staff',    'Invite, edit, disable staff and assign roles/branches'),
     ('table.read',        'table',    'View dining areas, tables and sessions'),
     ('table.manage',      'table',    'Manage dining areas, tables and QR codes'),
+    ('table.move',        'table',    'Transfer and merge tables, move orders between tables'),
+    ('reservation.manage','table',    'Book, seat and cancel reservations'),
     ('menu.read',         'menu',     'View the menu'),
     ('menu.manage',       'menu',     'Manage categories, items, variants and add-ons'),
     ('order.read',        'order',    'View orders'),
@@ -52,6 +54,7 @@ UNION ALL
 SELECT r, p FROM (VALUES
     ('branch_manager', 'branch.read'), ('branch_manager', 'staff.read'), ('branch_manager', 'staff.manage'),
     ('branch_manager', 'table.read'),  ('branch_manager', 'table.manage'),
+    ('branch_manager', 'table.move'),  ('branch_manager', 'reservation.manage'),
     ('branch_manager', 'menu.read'),   ('branch_manager', 'menu.manage'),
     ('branch_manager', 'order.read'),  ('branch_manager', 'order.manage'), ('branch_manager', 'order.cancel'),
     ('branch_manager', 'kitchen.operate'), ('branch_manager', 'kitchen.manage'),
@@ -68,7 +71,7 @@ SELECT r, p FROM (VALUES
     ('cashier', 'bill.manage'), ('cashier', 'payment.record'),
 
     ('waiter', 'branch.read'), ('waiter', 'table.read'), ('waiter', 'menu.read'), ('waiter', 'order.read'),
-    ('waiter', 'order.manage'), ('waiter', 'service.operate'),
+    ('waiter', 'order.manage'), ('waiter', 'service.operate'), ('waiter', 'table.move'), ('waiter', 'reservation.manage'),
 
     ('auditor', 'branch.all'), ('auditor', 'branch.read'), ('auditor', 'staff.read'), ('auditor', 'table.read'),
     ('auditor', 'menu.read'), ('auditor', 'order.read'), ('auditor', 'report.read'), ('auditor', 'audit.read')

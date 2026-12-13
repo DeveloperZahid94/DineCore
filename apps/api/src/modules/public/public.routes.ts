@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Router, type RequestHandler } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
-import { conciergeSchema, guestRequestSchema, joinSessionSchema, placeOrderSchema, type PublicMenu } from '@dinecore/contracts';
+import { conciergeSchema, guestRequestSchema, guestWhatsappSchema, joinSessionSchema, placeOrderSchema, whatsappStopSchema, type PublicMenu } from '@dinecore/contracts';
 import { validateBody } from '../../common/middleware/validate';
 import { idParam, idempotencyKey, requestMeta } from '../../common/http';
 import { AppError } from '../../common/errors';
@@ -86,7 +86,7 @@ export function publicRoutes(db: Database, ai: AiService | undefined) {
   r.post('/orders', guestAuth, limit(10, 20, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(placeOrderSchema), async (req, res) => {
     const key = idempotencyKey(req);
     const result = await db.guest(G(req), (q) =>
-      call<{ duplicate: boolean }>(q, 'app.guest_place_order', [key, JSON.stringify(req.body.items), req.body.note ?? null]),
+      call<{ duplicate: boolean }>(q, 'app.guest_place_order', [key, JSON.stringify(req.body.items), req.body.note ?? null, req.body.serveTogether]),
     );
     res.status(result.duplicate ? 200 : 201).json(result);
   });
@@ -99,6 +99,28 @@ export function publicRoutes(db: Database, ai: AiService | undefined) {
   r.post('/requests', guestAuth, limit(10, 20, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(guestRequestSchema), async (req, res) => {
     const id = await db.guest(G(req), (q) => call<string>(q, 'app.guest_request', [req.body.kind, req.body.note ?? null]));
     res.status(201).json({ id });
+  });
+
+  // ---------------------------------------------------------------- WhatsApp (opt-in only)
+  // The guest ticks a consent box; the exact wording they saw is stored as evidence.
+  r.post('/whatsapp', guestAuth, limit(10, 6, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(guestWhatsappSchema), async (req, res) => {
+    res.json(await db.guest(G(req), (q) => call(q, 'app.guest_whatsapp_optin', [req.body.phone, req.body.wording])));
+  });
+  r.delete('/whatsapp', guestAuth, async (req, res) => {
+    res.json(await db.guest(G(req), (q) => call(q, 'app.guest_whatsapp_optout')));
+  });
+  // "Stop these messages" link. GET only describes it (link previews must not unsubscribe anyone); POST stops.
+  r.get('/whatsapp/stop/:token', limit(10, 60), async (req, res) => {
+    const { token } = whatsappStopSchema.parse({ token: req.params['token'] });
+    const [row] = await db.system(requestMeta(req), (q) =>
+      q<{ restaurant: string; phone_hint: string; opted_in: boolean }>('SELECT * FROM sys.whatsapp_stop_info($1)', [token]));
+    if (!row) throw new AppError(404, 'stop_invalid', 'This link is not valid.');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ restaurant: row.restaurant, phoneHint: row.phone_hint, optedIn: row.opted_in });
+  });
+  r.post('/whatsapp/stop', limit(10, 20), validateBody(whatsappStopSchema), async (req, res) => {
+    const restaurant = await db.system(requestMeta(req), (q) => call<string>(q, 'sys.whatsapp_stop', [req.body.token]));
+    res.json({ restaurant, optedIn: false });
   });
 
   r.post('/ai/concierge', guestAuth, limit(10, 12, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(conciergeSchema), async (req, res) => {

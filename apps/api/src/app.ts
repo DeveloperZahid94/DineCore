@@ -19,6 +19,8 @@ import { AuthService } from './modules/auth/auth.service';
 import { authRoutes } from './modules/auth/auth.routes';
 import { branchRoutes } from './modules/branches/branches.routes';
 import { adminRoutes } from './modules/admin/admin.routes';
+import { deriveKey } from './common/security/secrets';
+import { whatsappRoutes } from './modules/whatsapp/whatsapp.routes';
 import { operationsRoutes } from './modules/operations/operations.routes';
 import { publicRoutes } from './modules/public/public.routes';
 import { platformRoutes } from './modules/platform/platform.routes';
@@ -120,6 +122,11 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai }: AppDep
     exposeDevLinks: !production,
   }));
   api.use(operationsRoutes(db));
+  api.use(whatsappRoutes({
+    db, logger,
+    secretsKey: env.PLATFORM_MFA_KEY ? deriveKey(env.PLATFORM_MFA_KEY, 'whatsapp-secrets') : null,
+    allowDevProvider: !production,
+  }));
 
   app.use('/api/v1', api);
   app.use(notFoundHandler);

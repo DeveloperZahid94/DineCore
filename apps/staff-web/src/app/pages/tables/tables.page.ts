@@ -7,13 +7,16 @@ import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage 
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { PrintIsolationComponent } from './print-isolation.component';
 import { TenantInfoService } from '../dashboard/shared/tenant-info.service';
+import { FloorPlanComponent, autoPlace, type PlanShape, type PlanTable } from '../waiter/floor-plan.component';
 
 interface Area { id: string; name: string; sortOrder: number; version: number }
 interface TableRow {
   id: string; areaId: string; label: string; seats: number; isActive: boolean; version: number;
   qrToken: string | null; qrUrl: string | null;
+  posX: number | null; posY: number | null; shape: PlanShape;
   session: { id: string; status: string; guests: number } | null;
 }
+interface Placement { x: number; y: number; shape: PlanShape }
 interface Floor { areas: Area[]; tables: TableRow[] }
 interface QrCard { tableId: string; label: string; area: string; url: string; image: string }
 
@@ -24,7 +27,7 @@ type Confirm =
 
 @Component({
   selector: 'dc-tables-page',
-  imports: [FormsModule, SheetComponent, ConfirmComponent, PrintIsolationComponent, IconComponent, SpotlightDirective, RevealDirective],
+  imports: [FormsModule, SheetComponent, ConfirmComponent, PrintIsolationComponent, IconComponent, SpotlightDirective, RevealDirective, FloorPlanComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './tables.page.html',
   styleUrl: './tables.page.scss',
@@ -46,6 +49,31 @@ export class TablesPage {
   protected readonly tableEdit = signal<TableRow | { new: true; areaId: string } | null>(null);
   protected tableDraft = { areaId: '', label: '', seats: 4, isActive: true };
   protected readonly confirm = signal<Confirm | null>(null);
+
+  // Floor layout editor: draft positions until saved.
+  protected readonly arranging = signal(false);
+  protected readonly placements = signal<ReadonlyMap<string, Placement>>(new Map());
+  protected readonly placeSel = signal<string | null>(null);
+  protected readonly shapes: { value: PlanShape; label: string }[] = [
+    { value: 'square', label: 'Square' }, { value: 'round', label: 'Round' }, { value: 'rect', label: 'Long' },
+  ];
+  protected readonly planAreas = computed(() => {
+    const draft = this.placements();
+    return this.areas().map((a) => ({
+      ...a,
+      plan: (this.byArea().get(a.id) ?? []).map<PlanTable>((t) => {
+        const d = draft.get(t.id);
+        return {
+          id: t.id, label: t.label, seats: t.seats, shape: d?.shape ?? t.shape ?? 'square',
+          x: d?.x ?? t.posX, y: d?.y ?? t.posY, state: t.session ? 'occupied' : 'free', meta: `${t.seats} seats`, inactive: !t.isActive,
+        };
+      }),
+    }));
+  });
+  protected readonly selectedPlacement = computed(() => {
+    const id = this.placeSel();
+    return id ? (this.floor()?.tables.find((t) => t.id === id) ?? null) : null;
+  });
 
   protected readonly printing = signal(false);
   protected readonly cards = signal<QrCard[] | null>(null);
@@ -192,6 +220,55 @@ export class TablesPage {
       this.fail(err);
     } finally {
       this.confirm.set(null);
+      this.saving.set(false);
+    }
+  }
+
+  // ---------------------------------------------------------------- floor layout
+  protected startArranging() {
+    this.placements.set(new Map());
+    this.placeSel.set(null);
+    this.arranging.set(true);
+  }
+
+  protected place(id: string, x: number, y: number) {
+    const t = this.floor()?.tables.find((x) => x.id === id);
+    if (!t) return;
+    this.placements.update((m) => new Map(m).set(id, { x, y, shape: m.get(id)?.shape ?? t.shape ?? 'square' }));
+  }
+
+  protected shapeOf(id: string): PlanShape {
+    const t = this.floor()?.tables.find((x) => x.id === id);
+    return this.placements().get(id)?.shape ?? t?.shape ?? 'square';
+  }
+
+  protected setShape(id: string, shape: PlanShape) {
+    const pos = this.planAreas().flatMap((a) => [...autoPlace(a.plan).entries()]).find(([k]) => k === id)?.[1];
+    if (!pos) return;
+    this.placements.update((m) => new Map(m).set(id, { x: m.get(id)?.x ?? pos.x, y: m.get(id)?.y ?? pos.y, shape }));
+  }
+
+  /** Saves every table's spot (tables never moved keep the tidy grid they are shown in). */
+  protected async saveLayout() {
+    const version = new Map((this.floor()?.tables ?? []).map((t) => [t.id, t.version]));
+    const items = this.planAreas().flatMap((a) => {
+      const pos = autoPlace(a.plan);
+      return a.plan.flatMap((p) => {
+        const at = pos.get(p.id);
+        const v = version.get(p.id);
+        return at && v != null ? [{ id: p.id, version: v, x: Math.round(at.x * 100) / 100, y: Math.round(at.y * 100) / 100, shape: p.shape }] : [];
+      });
+    });
+    if (!items.length) return;
+    this.saving.set(true);
+    try {
+      await firstValueFrom(this.http.put(`${this.api}/api/v1/branches/${this.branches.currentId()}/floor-layout`, { items }));
+      this.toast.success('Floor plan saved — the Floor screen shows it now');
+      this.arranging.set(false);
+      await this.load();
+    } catch (err) {
+      this.fail(err);
+    } finally {
       this.saving.set(false);
     }
   }

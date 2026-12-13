@@ -331,6 +331,7 @@ BEGIN
     END IF;
 
     UPDATE core.table_sessions SET status = 'closed', closed_at = now(), closed_by = core.ctx_user_id() WHERE id = p_session_id;
+    UPDATE core.session_tables SET released_at = now() WHERE session_id = p_session_id AND released_at IS NULL;   -- merged tables are free again
     UPDATE core.orders SET status = 'completed' WHERE session_id = p_session_id AND status = 'served';
     UPDATE core.service_requests SET status = 'resolved', resolved_at = now(), resolved_by = core.ctx_user_id()
      WHERE session_id = p_session_id AND status <> 'resolved';

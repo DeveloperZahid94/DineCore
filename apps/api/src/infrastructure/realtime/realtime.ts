@@ -18,6 +18,7 @@ export interface OutboxEvent {
 const GUEST_TOPICS = new Set([
   'order.created', 'order.updated', 'order.ready', 'order.served', 'order.cancelled',
   'service.request.updated', 'bill.generated', 'payment.recorded', 'payment.reversed', 'table.session.closed',
+  'table.session.moved', 'table.session.merged', 'order.moved',
 ]);
 
 const joinSchema = z.object({ branchId: z.uuid() });
@@ -103,6 +104,12 @@ export class Realtime {
     const message = { topic: e.topic, payload: e.payload, at: Date.now() };
     if (e.branch_id) this.staff.to(`branch:${e.branch_id}`).emit('event', message);
     if (e.session_id && GUEST_TOPICS.has(e.topic)) this.guest.to(`session:${e.session_id}`).emit('event', message);
+    // Merged tables: guests' phones now belong to the main session, so their sockets follow it.
+    const into = e.topic === 'table.session.merged' ? e.payload['intoSessionId'] : null;
+    if (e.session_id && typeof into === 'string') {
+      this.guest.in(`session:${e.session_id}`).socketsJoin(`session:${into}`);
+      this.guest.in(`session:${e.session_id}`).socketsLeave(`session:${e.session_id}`);
+    }
   }
 
   close() {

@@ -1,7 +1,18 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  dayQuerySchema,
+  orderMoveSchema,
+  reservationSchema,
+  reservationSeatSchema,
+  reservationStatusSchema,
+  reservationUpdateSchema,
+  tableMergeSchema,
+  tableTransferSchema,
+  tableUnmergeSchema,
   itemReadySchema,
+  itemStatusSchema,
+  serveItemsSchema,
   paymentSchema,
   placeOrderSchema,
   reasonSchema,
@@ -15,6 +26,11 @@ import { idParam, idempotencyKey } from '../../common/http';
 import { call, type Database } from '../../infrastructure/database/db';
 
 const scopeSchema = z.enum(['active', 'today', 'all']).default('active');
+
+/** What staff confirm when ticking the WhatsApp box on a booking (stored with the consent record). */
+const STAFF_CONSENT_WORDING = 'Staff confirmed the guest agreed to receive booking confirmations and changes on WhatsApp at this number.';
+const withConsentWording = <T extends { whatsappConsent?: boolean }>(doc: T) =>
+  doc.whatsappConsent ? { ...doc, whatsappWording: STAFF_CONSENT_WORDING } : doc;
 const optionalUuid = z.uuid().optional();
 
 /**
@@ -48,7 +64,9 @@ export function operationsRoutes(db: Database) {
   r.post('/tables/:id/orders', requirePermission('order.manage'), validateBody(placeOrderSchema), async (req, res) => {
     const key = idempotencyKey(req);
     const result = await db.tenant(T(req), (q) =>
-      call<{ duplicate: boolean }>(q, 'app.staff_place_order', [idParam(req), key, JSON.stringify(req.body.items), req.body.note ?? null]),
+      call<{ duplicate: boolean }>(q, 'app.staff_place_order', [
+        idParam(req), key, JSON.stringify(req.body.items), req.body.note ?? null, req.body.serveTogether,
+      ]),
     );
     res.status(result.duplicate ? 200 : 201).json(result);
   });
@@ -58,6 +76,48 @@ export function operationsRoutes(db: Database) {
   r.post('/sessions/:id/confirm', requirePermission('order.manage'), async (req, res) => {
     await db.tenant(T(req), (q) => call(q, 'app.session_confirm', [idParam(req)]));
     res.status(204).end();
+  });
+
+  // ---------------------------------------------------------------- table management
+  // Transfers, merges and order moves are recorded in an append-only history.
+  r.post('/sessions/:id/transfer', requirePermission('table.move'), validateBody(tableTransferSchema), async (req, res) => {
+    const sessionId = await db.tenant(T(req), (q) => call<string>(q, 'app.table_transfer', [idParam(req), req.body.toTableId, req.body.reason ?? null]));
+    res.json({ sessionId });
+  });
+  r.post('/sessions/:id/merge', requirePermission('table.move'), validateBody(tableMergeSchema), async (req, res) => {
+    const sessionId = await db.tenant(T(req), (q) => call<string>(q, 'app.table_merge', [idParam(req), req.body.tableId, req.body.reason ?? null]));
+    res.json({ sessionId });
+  });
+  r.post('/tables/:id/unmerge', requirePermission('table.move'), validateBody(tableUnmergeSchema), async (req, res) => {
+    await db.tenant(T(req), (q) => call(q, 'app.table_unmerge', [idParam(req), req.body.reason ?? null]));
+    res.status(204).end();
+  });
+  r.post('/orders/:id/move', requirePermission('table.move'), validateBody(orderMoveSchema), async (req, res) => {
+    const sessionId = await db.tenant(T(req), (q) => call<string>(q, 'app.order_move', [idParam(req), req.body.toTableId, req.body.reason ?? null]));
+    res.json({ sessionId });
+  });
+  r.get('/branches/:id/table-moves', requirePermission('table.read'), async (req, res) => {
+    const { day } = dayQuerySchema.parse(req.query);
+    res.json({ items: await db.tenant(T(req), (q) => call(q, 'app.table_moves_list', [idParam(req), day ?? null])) });
+  });
+
+  // ---------------------------------------------------------------- reservations
+  r.get('/branches/:id/reservations', requirePermission('reservation.manage'), async (req, res) => {
+    const { day } = dayQuerySchema.parse(req.query);
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.reservations_list', [idParam(req), day ?? null])));
+  });
+  r.post('/branches/:id/reservations', requirePermission('reservation.manage'), validateBody(reservationSchema), async (req, res) => {
+    res.status(201).json(await db.tenant(T(req), (q) => call(q, 'app.reservation_save', [null, null, idParam(req), JSON.stringify(withConsentWording(req.body))])));
+  });
+  r.put('/reservations/:id', requirePermission('reservation.manage'), validateBody(reservationUpdateSchema), async (req, res) => {
+    const { version, ...doc } = req.body;
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.reservation_save', [idParam(req), version, null, JSON.stringify(withConsentWording(doc))])));
+  });
+  r.post('/reservations/:id/status', requirePermission('reservation.manage'), validateBody(reservationStatusSchema), async (req, res) => {
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.reservation_set_status', [idParam(req), req.body.version, req.body.status])));
+  });
+  r.post('/reservations/:id/seat', requirePermission('reservation.manage'), validateBody(reservationSeatSchema), async (req, res) => {
+    res.json({ sessionId: await db.tenant(T(req), (q) => call<string>(q, 'app.reservation_seat', [idParam(req), req.body.tableId ?? null])) });
   });
 
   // ---------------------------------------------------------------- kitchen
@@ -70,6 +130,13 @@ export function operationsRoutes(db: Database) {
   });
   r.post('/order-items/:id/ready', requirePermission('kitchen.operate'), validateBody(itemReadySchema), async (req, res) => {
     res.json({ ticketStatus: await db.tenant(T(req), (q) => call<string>(q, 'app.ticket_item_set_ready', [idParam(req), req.body.ready])) });
+  });
+  // Per-dish tracking: the kitchen starts / finishes one dish; the waiter serves whatever is ready.
+  r.post('/order-items/:id/status', requirePermission('kitchen.operate'), validateBody(itemStatusSchema), async (req, res) => {
+    res.json({ status: await db.tenant(T(req), (q) => call<string>(q, 'app.order_item_set_status', [idParam(req), req.body.status])) });
+  });
+  r.post('/order-items/serve', requirePermission('service.operate'), validateBody(serveItemsSchema), async (req, res) => {
+    res.json({ served: await db.tenant(T(req), (q) => call<number>(q, 'app.order_items_serve', [req.body.itemIds])) });
   });
 
   // ---------------------------------------------------------------- service requests
@@ -123,6 +190,7 @@ export function operationsRoutes(db: Database) {
   r.get('/reports/orders', requirePermission('report.read'), report('app.report_orders'));
   r.get('/reports/best-sellers', requirePermission('report.read'), report('app.report_best_sellers', [20]));
   r.get('/reports/payments', requirePermission('report.read'), report('app.report_payments'));
+  r.get('/reports/tables', requirePermission('report.read'), report('app.report_tables'));
 
   return r;
 }

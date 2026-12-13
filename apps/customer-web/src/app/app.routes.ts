@@ -5,5 +5,6 @@ export const appRoutes: Route[] = [
   { path: 't/:token', loadComponent: () => import('./features/entry/qr.page').then((m) => m.QrPage), title: 'Opening your table…' },
   { path: 'menu', loadComponent: () => import('./features/menu/menu.page').then((m) => m.MenuPage), data: { mode: 'live' }, title: 'Menu' },
   { path: 'demo', loadComponent: () => import('./features/menu/menu.page').then((m) => m.MenuPage), data: { mode: 'demo' }, title: 'Demo menu · DineCore' },
+  { path: 'wa/stop/:token', loadComponent: () => import('./features/whatsapp/stop.page').then((m) => m.WhatsAppStopPage), title: 'WhatsApp messages' },
   { path: '**', redirectTo: '' },
 ];

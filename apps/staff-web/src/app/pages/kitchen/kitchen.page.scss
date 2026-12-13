@@ -208,3 +208,15 @@
 @media (prefers-reduced-motion: reduce) {
   .ticket, .ticket.flash, .ticket[data-urgency='late'] .timer, .sync.on .dot { animation: none; }
 }
+
+// Per-dish cues: start countdown (together orders), time left, late, done.
+.cue { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; width: max-content; margin-top: 4px; padding: 3px 9px; border-radius: 999px;
+  font-size: 0.75rem; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap;
+  background: var(--dc-surface-2); color: var(--dc-text-muted);
+  &[data-tone='wait'] { color: var(--dc-info); background: color-mix(in oklab, var(--dc-info) 14%, transparent); }
+  &[data-tone='start'] { color: var(--dc-brand-ink); background: var(--dc-brand); }
+  &[data-tone='cook'] { color: var(--dc-warning); background: color-mix(in oklab, var(--dc-warning) 14%, transparent); }
+  &[data-tone='late'] { color: var(--dc-danger); background: color-mix(in oklab, var(--dc-danger) 16%, transparent); }
+  &[data-tone='done'] { color: var(--dc-success); background: color-mix(in oklab, var(--dc-success) 16%, transparent); } }
+.together { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 800;
+  color: var(--dc-info); background: color-mix(in oklab, var(--dc-info) 14%, transparent); }

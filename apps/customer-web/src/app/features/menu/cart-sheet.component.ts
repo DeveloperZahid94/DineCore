@@ -7,10 +7,11 @@ import { CartStore, type CartLine } from '../../state/cart.store';
 import { GuestStore } from '../../state/guest.store';
 import { MenuFilters, matchesFilters } from './menu-filters';
 import { buildUpsells, isQuickAdd, type Upsell } from './upsell';
+import { WhatsAppOptInComponent } from './whatsapp-optin.component';
 
 @Component({
   selector: 'dc-cart-sheet',
-  imports: [SheetComponent, MoneyPipe, IconComponent],
+  imports: [SheetComponent, MoneyPipe, IconComponent, WhatsAppOptInComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <dc-sheet [open]="open()" label="Your order" (closed)="close()">
@@ -74,6 +75,18 @@ import { buildUpsells, isQuickAdd, type Upsell } from './upsell';
             <textarea rows="2" maxlength="300" placeholder="e.g. we are celebrating a birthday" [value]="note()" (input)="note.set($any($event.target).value)"></textarea>
           </label>
 
+          @if (cart.count() > 1) {
+            <label class="together">
+              <input type="checkbox" [checked]="serveTogether()" (change)="serveTogether.set($any($event.target).checked)" />
+              <span>
+                <strong>Bring everything together</strong>
+                <small>{{ serveTogether()
+                  ? 'The kitchen will time your dishes so they all arrive at once.'
+                  : 'Each dish is brought to you as soon as it is ready.' }}</small>
+              </span>
+            </label>
+          }
+
           <div class="summary">
             <div><span>Subtotal</span><strong>{{ cart.totalMinor() | money: currency() : locale() }}</strong></div>
             <p>Prices are confirmed by the restaurant. Taxes and service are added on your bill.</p>
@@ -97,6 +110,10 @@ import { buildUpsells, isQuickAdd, type Upsell } from './upsell';
             <p>The kitchen has your order. Follow it live in “My orders”.</p>
           }
           @if (demo()) { <p class="demo">Demo mode — nothing was sent to a real kitchen.</p> }
+          @else {
+            <!-- The moment guests care most: offer "tell me when it's ready" on WhatsApp (only if the restaurant turned it on). -->
+            <dc-whatsapp-optin class="wa" [restaurant]="guest.menu()?.restaurant?.name ?? 'the restaurant'" />
+          }
           <button type="button" class="cta" (click)="trackOrders()">Track my order</button>
           <button type="button" class="cta ghost" (click)="close()">Back to menu</button>
         </section>
@@ -117,12 +134,14 @@ export class CartSheetComponent {
   readonly openItem = output<PublicMenuItem>();
 
   protected readonly cart = inject(CartStore);
-  private readonly guest = inject(GuestStore);
+  protected readonly guest = inject(GuestStore);
   protected readonly demo = () => this.guest.mode() === 'demo';
   protected readonly placed = signal<{ orderNumber: number; status: string } | null>(null);
   protected readonly sending = signal(false);
   protected readonly error = signal('');
   protected readonly note = signal('');
+  /** Optional, off by default: each dish comes as soon as it is ready. */
+  protected readonly serveTogether = signal(false);
 
   private readonly filters = inject(MenuFilters);
   private readonly together = signal<GuestSuggestion[]>([]);
@@ -192,12 +211,14 @@ export class CartSheetComponent {
             note: l.note || null,
           })),
           note: this.note().trim() || null,
+          serveTogether: this.serveTogether(),
         },
         key,
       );
       this.placed.set({ orderNumber: res.orderNumber, status: res.status });
       this.cart.clear();
       this.note.set('');
+      this.serveTogether.set(false);
     } catch (err) {
       this.error.set(errorMessage(err, 'We could not send your order. Please try again.'));
       if (key) this.attemptKey = key; // retrying the same cart reuses the key: never a double order

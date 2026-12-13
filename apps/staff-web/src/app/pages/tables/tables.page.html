@@ -8,6 +8,7 @@
       </div>
     </div>
     <div class="actions">
+      <button type="button" class="dc-btn" (click)="startArranging()" [disabled]="!floor()?.tables?.length || arranging()"><dc-icon name="floorPlan" [size]="16" />Arrange floor</button>
       <button type="button" class="dc-btn" (click)="openPrint()" [disabled]="!floor()?.tables?.length"><dc-icon name="print" [size]="16" />Print QR cards</button>
       <button type="button" class="dc-btn" (click)="openArea('new')"><dc-icon name="pin" [size]="16" />Area</button>
       <button type="button" class="dc-btn dc-btn--primary" (click)="openTable('new')" [disabled]="!areas().length"><dc-icon name="plus" [size]="16" />Table</button>
@@ -22,6 +23,31 @@
     <div class="dc-card dc-empty"><span class="icon"><dc-icon name="grid" [size]="40" /></span><strong>Lay out your floor</strong>
       <p>Create an area such as “Main hall” or “Terrace”, then add its tables. Each table gets its own secure QR code.</p>
       <button type="button" class="dc-btn dc-btn--primary" (click)="openArea('new')">Create an area</button></div>
+  } @else if (arranging()) {
+    <div class="dc-card arrange-bar">
+      <p><dc-icon name="move" [size]="16" /> Drag each table to where it stands in the room — or select it and use the arrow keys (Shift for bigger steps).</p>
+      @if (selectedPlacement(); as sel) {
+        <div class="shape-pick" role="radiogroup" [attr.aria-label]="'Shape of table ' + sel.label">
+          <span class="dc-faint">Table {{ sel.label }}:</span>
+          @for (sh of shapes; track sh.value) {
+            <button type="button" role="radio" class="dc-btn dc-btn--sm" [class.dc-btn--primary]="shapeOf(sel.id) === sh.value" [attr.aria-checked]="shapeOf(sel.id) === sh.value" (click)="setShape(sel.id, sh.value)">{{ sh.label }}</button>
+          }
+        </div>
+      }
+      <div class="row-actions">
+        <button type="button" class="dc-btn" (click)="arranging.set(false)" [disabled]="saving()">Cancel</button>
+        <button type="button" class="dc-btn dc-btn--primary" (click)="saveLayout()" [disabled]="saving()"><dc-icon name="save" [size]="16" />Save floor plan</button>
+      </div>
+    </div>
+    @for (a of planAreas(); track a.id) {
+      @if (a.plan.length) {
+        <section class="area-plan" [attr.aria-label]="a.name">
+          <h2><dc-icon name="pin" [size]="18" />{{ a.name }}</h2>
+          <dc-floor-plan [tables]="a.plan" [editable]="true" [selectedId]="placeSel()" [label]="a.name + ' layout'"
+                         (picked)="placeSel.set($event)" (moved)="place($event.id, $event.x, $event.y)" />
+        </section>
+      }
+    }
   } @else {
     @for (a of areas(); track a.id) {
       <section class="dc-card area" [attr.aria-labelledby]="'area-' + a.id">
