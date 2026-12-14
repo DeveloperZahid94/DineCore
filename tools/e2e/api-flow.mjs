@@ -187,10 +187,13 @@ ok((await ready).payload.status === 'ready', 'guest notified the food is ready')
 ok((await http('POST', `/orders/${order.body.orderId}/serve`, { token: owner })).body.status === 'served', 'order served');
 
 // ------------------------------------------------------------------ billing
+const before = (await http('GET', '/public/session', { guest })).body;
+ok(!before.bill, 'no bill until the guest asks for it');
 const reqBill = await http('POST', '/public/requests', { guest, body: { kind: 'bill' } });
 ok(reqBill.status === 201, 'guest requests the bill');
-const preview = (await http('GET', '/public/session', { guest })).body.estimate;
-ok(preview?.total === '4628.40' && preview.charges.length === 2 && preview.items.length > 0, 'guest sees an itemised bill preview with every tax', preview);
+const issued = (await http('GET', '/public/session', { guest })).body.bill;
+ok(issued?.billNumber && issued.total === '4628.40' && issued.charges.length === 2 && issued.items.length > 0,
+   'asking for the bill issues the final, itemised bill with every tax', issued);
 const queue = await http('GET', `/branches/${branchId}/cashier`, { token: owner });
 const sessionId = queue.body.items[0].sessionId;
 ok(queue.body.items[0].billRequestedAt, 'cashier queue shows the bill request');

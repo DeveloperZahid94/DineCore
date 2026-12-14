@@ -52,7 +52,7 @@ export interface GuestSession {
   openRequests: { id: string; kind: string; status: string }[];
   /** Issued by the cashier: itemised, with every tax line. */
   bill: (BillBreakdown & {
-    billNumber: string; status: string; paid: string; remaining: string; taxRegistration: string | null;
+    billNumber: string; status: string; paid: string; remaining: string; taxRegistration: string | null; createdAt: string;
     splitMode?: 'equal' | 'by_guest' | 'custom' | null; parts?: GuestBillPart[];
   }) | null;
   /** Until the bill is issued: a live preview calculated by the server with the same rules. */

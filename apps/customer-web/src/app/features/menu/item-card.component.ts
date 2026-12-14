@@ -28,20 +28,23 @@ export const TAG_META: Record<DietaryTag, { label: string; icon: IconName; tone:
   selector: 'dc-item-card',
   imports: [MoneyPipe, TiltDirective, SpotlightDirective, IconComponent, DietMarkComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[class]': '"card card--" + variant()' },
+  // Row cards use the light frosted-glass palette, on the dark menu page.
+  host: { '[class]': '"card card--" + variant() + (variant() === "row" ? " dc-theme-light" : "")' },
   template: `
     <button
       type="button"
       class="surface"
       dcSpotlight
       dcTilt
-      [dcTiltMax]="variant() === 'feature' ? 10 : 6"
+      [dcTiltMax]="variant() === 'feature' ? 10 : variant() === 'row' ? 0 : 6"
+      [class.no-media]="variant() === 'row' && (!item().imageUrl || imgFailed())"
       [disabled]="!item().available"
       (click)="selected.emit(item())"
       [attr.aria-label]="
         item().name + ', ' + (price() | money: currency() : locale())
       "
     >
+      @if (variant() !== 'row' || (item().imageUrl && !imgFailed())) {
       <div class="media">
         @if (item().imageUrl && !imgFailed()) {
           <img
@@ -64,9 +67,13 @@ export const TAG_META: Record<DietaryTag, { label: string; icon: IconName; tone:
           <span class="badge-3d"><dc-icon name="box" [size]="12" [stroke]="2.2" /> 3D · AR</span>
         }
       </div>
+      }
 
       <div class="body">
         <div class="tags">
+          @if (variant() === 'row' && item().popularRank; as rank) {
+            <span class="tag pop"><dc-icon name="trend" [size]="12" [stroke]="2.4" />{{ rank === 1 ? 'Best seller' : 'Popular' }}</span>
+          }
           @for (t of visibleTags(); track t) {
             <span class="tag" [attr.data-tone]="tagMeta[t].tone">
               <dc-icon [name]="tagMeta[t].icon" [size]="12" [stroke]="2.2" />
@@ -99,13 +106,17 @@ export class ItemCardComponent {
   readonly item = input.required<PublicMenuItem>();
   readonly currency = input.required<string>();
   readonly locale = input('en');
-  readonly variant = input<'feature' | 'grid'>('grid');
+  readonly variant = input<'feature' | 'grid' | 'row'>('grid');
   readonly selected = output<PublicMenuItem>();
 
   protected readonly tagMeta = TAG_META;
   protected readonly imgFailed = signal(false);
   /** The diet is shown as the mark next to the name, so the chips show the other tags. */
-  protected readonly visibleTags = computed(() => this.item().tags.filter((t) => !DIET_TAGS.includes(t)).slice(0, 2));
+  protected readonly visibleTags = computed(() => {
+    // Rows show at most two chips in all, counting the "Popular" chip.
+    const max = this.variant() === 'row' && this.item().popularRank ? 1 : 2;
+    return this.item().tags.filter((t) => !DIET_TAGS.includes(t)).slice(0, max);
+  });
   protected readonly diet = computed(() => dietOf(this.item()));
   protected readonly price = computed(() => {
     const prices = [

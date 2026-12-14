@@ -305,3 +305,65 @@
   box-shadow: 0 6px 18px -6px var(--dc-brand);
 }
 .name dc-diet-mark { margin-right: 8px; vertical-align: -2px; }
+
+// ---- Row card (guest menu): frosted glass, text first, small photo on the right ----
+:host(.card--row) {
+  perspective: none;
+  animation: row-in 520ms var(--dc-ease-out) both;
+  animation-delay: calc(min(var(--i, 0), 10) * 45ms);
+
+  .surface {
+    grid-template-columns: minmax(0, 1fr) 104px;
+    align-items: stretch;
+    gap: 14px;
+    padding: 14px;
+    border-radius: 20px;
+    border: 1px solid rgb(255 255 255 / 0.6);
+    background: var(--dc-glass-strong);
+    backdrop-filter: var(--dc-blur);
+    box-shadow: var(--row-shadow, 0 18px 40px -24px rgb(0 0 0 / 0.9)), var(--dc-highlight);
+    transform: none;
+    transition: transform var(--dc-dur) var(--dc-ease-out), box-shadow var(--dc-dur) var(--dc-ease-out), border-color var(--dc-dur);
+    &:hover { transform: translateY(-2px); box-shadow: 0 24px 48px -22px rgb(0 0 0 / 0.95), 0 0 0 1px color-mix(in oklab, var(--dc-brand) 35%, transparent), var(--dc-highlight); }
+    &:active { transform: scale(0.985); }
+    &.no-media { grid-template-columns: minmax(0, 1fr); }
+  }
+  .media {
+    order: 2;
+    align-self: center;
+    width: 104px;
+    aspect-ratio: 1;
+    border-radius: 16px;
+    box-shadow: var(--dc-shadow-sm);
+    img { transform: none; }
+  }
+  .surface:hover .media img { transform: scale(1.06); }
+  .badge-pop, .glare { display: none; }
+  .badge-3d { top: 6px; right: 6px; padding: 2px 7px; font-size: 0.62rem; }
+  .body { padding: 2px 0; gap: 5px; }
+  .name { display: flex; align-items: flex-start; gap: 8px; font: 700 var(--dc-text-md) / 1.3 var(--dc-font-sans); letter-spacing: -0.005em; }
+  .name dc-diet-mark { margin: 3px 0 0; flex: none; }
+  .desc { font-size: var(--dc-text-sm); line-height: 1.45; }
+  .tag { background: var(--dc-bg-raised); }
+  .tag.pop { color: var(--dc-brand-2); border-color: color-mix(in oklab, var(--dc-brand) 35%, transparent);
+    background: color-mix(in oklab, var(--dc-brand) 10%, var(--dc-bg-raised)); }
+  .foot { padding-top: 6px; gap: 10px; flex-wrap: nowrap; }
+  .price { font-size: var(--dc-text-md); color: var(--dc-text); white-space: nowrap; }
+  .meta { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+  .add {
+    width: 40px; height: 40px; margin-left: auto;
+    color: var(--dc-brand-2); background: var(--dc-bg-raised);
+    border: 1px solid color-mix(in oklab, var(--dc-brand) 35%, var(--dc-border));
+    box-shadow: var(--dc-shadow-sm);
+    transition: transform var(--dc-dur) var(--dc-ease-spring), background var(--dc-dur), color var(--dc-dur);
+  }
+  .surface:hover .add { transform: scale(1.08); background: var(--dc-gradient); color: var(--dc-brand-ink); border-color: transparent; }
+  .surface:disabled { opacity: 0.55; filter: grayscale(0.6); }
+}
+
+// Rows glide in as they scroll into view (where supported), otherwise a short stagger on load.
+@supports (animation-timeline: view()) {
+  :host(.card--row) { animation-delay: 0ms; animation-timeline: view(); animation-range: entry 0% entry 45%; }
+}
+@keyframes row-in { from { opacity: 0; transform: translateY(18px) scale(0.985); } }
+@media (prefers-reduced-motion: reduce) { :host(.card--row) { animation: none; } }

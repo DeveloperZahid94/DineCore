@@ -97,7 +97,10 @@ export function publicRoutes(db: Database, ai: AiService | undefined) {
   });
 
   r.post('/requests', guestAuth, limit(10, 20, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(guestRequestSchema), async (req, res) => {
-    const id = await db.guest(G(req), (q) => call<string>(q, 'app.guest_request', [req.body.kind, req.body.note ?? null]));
+    // "Bring the bill" always issues the final bill (one bill; splits go through /bill-request).
+    const id = await db.guest(G(req), (q) => req.body.kind === 'bill'
+      ? call<string>(q, 'app.guest_bill_request', [null])
+      : call<string>(q, 'app.guest_request', [req.body.kind, req.body.note ?? null]));
     res.status(201).json({ id });
   });
 

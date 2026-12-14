@@ -5,6 +5,7 @@ import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
 import { errorMessage } from '@dinecore/web-core';
 import { GuestStore, type GuestOrder, type GuestOrderItem } from '../../state/guest.store';
 import { WhatsAppOptInComponent } from './whatsapp-optin.component';
+import { billPdf, saveFile, type PrintableBill } from './bill-pdf';
 
 const STEPS = ['Sent', 'Accepted', 'Preparing', 'Ready', 'Served'] as const;
 const STEP_INDEX: Record<string, number> = {
@@ -135,11 +136,23 @@ const LABEL: Record<string, string> = {
       @if (!billFirst()) { <ng-container [ngTemplateOutlet]="billTpl" /> }
 
       <ng-template #billTpl>
+        @if (!breakdown() && has('bill')) {
+          <section class="bill-box preparing" aria-live="polite">
+            <span class="prep-spin" aria-hidden="true"></span>
+            <div>
+              <h3>Preparing your bill…</h3>
+              <p>{{ waitingConfirm() ? 'A waiter will confirm your latest order first, then your bill appears here.' : 'Your order changed, so the bill is being updated.' }}</p>
+              @if (!waitingConfirm()) {
+                <button type="button" class="refresh" [disabled]="busy()" (click)="refreshBill()">Get my updated bill</button>
+              }
+            </div>
+          </section>
+        }
         @if (breakdown(); as v) {
-          <section class="bill-box" [class.preview]="!session()?.bill" aria-label="Your bill">
+          <section class="bill-box" [class.paid]="session()?.bill?.status === 'paid'" aria-label="Your bill">
             <div class="bill-head">
-              <h3>{{ session()?.bill ? 'Bill ' + session()!.bill!.billNumber : 'Your bill' }}</h3>
-              <span class="tag">{{ session()?.bill ? (session()!.bill!.status === 'paid' ? 'Paid' : 'Final') : 'Preview' }}</span>
+              <h3>Bill {{ session()!.bill!.billNumber }}</h3>
+              <span class="tag">{{ session()!.bill!.status === 'paid' ? 'Paid ✓' : 'Final bill' }}</span>
             </div>
             <ul class="lines">
               @for (l of v.items; track $index) {
@@ -173,6 +186,14 @@ const LABEL: Record<string, string> = {
               @if (b.taxRegistration) { <p class="reg">{{ b.taxRegistration }}</p> }
             }
             <p>{{ billNote() }}</p>
+            <div class="bill-actions">
+              <button type="button" class="dl" [disabled]="making()" (click)="download()">
+                <dc-icon name="download" [size]="18" />{{ making() ? 'Preparing…' : session()!.bill!.status === 'paid' ? 'Download receipt' : 'Download PDF' }}
+              </button>
+              @if (canShare) {
+                <button type="button" class="share" [disabled]="making()" (click)="share()" aria-label="Share the bill"><dc-icon name="send" [size]="18" /></button>
+              }
+            </div>
           </section>
         }
       </ng-template>
@@ -229,14 +250,18 @@ export class OrdersSheetComponent {
   protected readonly orders = computed<GuestOrder[]>(() => this.session()?.orders ?? []);
 
   /** The issued bill, or the server's live preview until then. */
-  protected readonly breakdown = computed(() => this.session()?.bill ?? this.session()?.estimate ?? null);
+  /** Only the final bill is shown, and only once the guest asked for it (or the cashier issued it). */
+  protected readonly breakdown = computed(() => this.session()?.bill ?? null);
+  protected readonly waitingConfirm = computed(() => this.orders().some((o) => o.status === 'awaiting_confirmation'));
+  protected readonly making = signal(false);
+  protected readonly canShare = typeof navigator !== 'undefined' && !!navigator.canShare
+    && navigator.canShare({ files: [new File([''], 'bill.pdf', { type: 'application/pdf' })] });
   protected readonly billFirst = computed(() => !!this.session()?.bill || this.has('bill'));
   protected readonly billNote = computed(() => {
     const b = this.session()?.bill;
     if (b?.status === 'paid') return 'Paid — thank you!';
     if (b) return 'Please pay at the counter or ask your waiter.';
-    if (this.has('bill')) return 'Your waiter is bringing the final bill. This preview already includes all taxes and charges.';
-    return 'Estimated with all taxes and charges. Tap “Request bill” when you are ready.';
+    return '';
   });
   protected rate(r: string) {
     return r.includes('.') ? r.replace(/\.?0+$/, '') : r;
@@ -271,8 +296,9 @@ export class OrdersSheetComponent {
 
   protected askBill() {
     const split = this.session()?.split;
-    if (!split?.allowed || this.guest.mode() === 'demo') {
-      void this.ask('bill');
+    if (this.guest.mode() === 'demo') return;
+    if (!split?.allowed) {
+      void this.run(() => this.guest.requestBill(null));
       return;
     }
     this.people.set(this.clamp(Math.max(split.phones, 2)));
@@ -294,6 +320,52 @@ export class OrdersSheetComponent {
 
   protected async cancel(o: GuestOrder) {
     await this.run(() => this.guest.cancelOrder(o.id));
+  }
+
+  /** Ask again after the order changed: issues the updated final bill. */
+  protected refreshBill() {
+    void this.run(() => this.guest.requestBill(this.session()?.split?.preference ?? null));
+  }
+
+  private printable(): PrintableBill | null {
+    const s = this.session();
+    const b = s?.bill;
+    const m = this.guest.menu();
+    if (!s || !b) return null;
+    return {
+      restaurant: m?.restaurant.name ?? 'Restaurant', branch: m?.table.branchName ?? '', table: `Table ${s.tableLabel}`,
+      billNumber: b.billNumber, createdAt: b.createdAt, status: b.status,
+      currency: this.currency(), locale: this.locale(), items: b.items, subtotal: b.subtotal, charges: b.charges,
+      total: b.total, paid: b.paid, remaining: b.remaining, taxRegistration: b.taxRegistration,
+      parts: b.parts?.map((p) => ({ label: p.label, amount: p.amount, status: p.status, mine: p.mine })), splitMode: b.splitMode,
+    };
+  }
+
+  protected async download() {
+    const data = this.printable();
+    if (!data) return;
+    this.making.set(true);
+    try {
+      saveFile(await billPdf(data));
+    } catch {
+      this.error.set('Could not create the PDF on this device.');
+    } finally {
+      this.making.set(false);
+    }
+  }
+
+  protected async share() {
+    const data = this.printable();
+    if (!data) return;
+    this.making.set(true);
+    try {
+      const file = await billPdf(data);
+      await navigator.share({ files: [file], title: `Bill ${data.billNumber}`, text: `${data.restaurant} — bill ${data.billNumber}` });
+    } catch {
+      /* cancelled by the guest */
+    } finally {
+      this.making.set(false);
+    }
   }
 
   private async run(fn: () => Promise<unknown>) {

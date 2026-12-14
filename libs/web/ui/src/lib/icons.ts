@@ -9,7 +9,7 @@ import {
   Hash, User, Armchair, Hand, ScanLine, Link, Save, Image, ImagePlus, Eye, EyeOff, Utensils, Coins, CircleCheck,
   Ticket, Gauge, Hourglass, BadgeCheck, Calculator, Undo2, ChevronUp, FolderOpen,
   KeyRound, TriangleAlert, Server, CalendarClock, FilePlus2,
-  ArrowRightLeft, Merge, Split, Map as MapIcon, Move, CalendarPlus,
+  ArrowRightLeft, Merge, Split, Map as MapIcon, Move, CalendarPlus, Sun,
   type IconNode,
 } from 'lucide';
 
@@ -35,7 +35,7 @@ export const ICONS = {
   eye: Eye, eyeOff: EyeOff, cutlery: Utensils, coins: Coins, checkCircle: CircleCheck, ticket: Ticket, gauge: Gauge,
   hourglass: Hourglass, badge: BadgeCheck, calculator: Calculator, undo2: Undo2, chevronUp: ChevronUp, folder: FolderOpen,
   key: KeyRound, warning: TriangleAlert, server: Server, calendarClock: CalendarClock, filePlus: FilePlus2,
-  transfer: ArrowRightLeft, merge: Merge, split: Split, floorPlan: MapIcon, move: Move, calendarPlus: CalendarPlus,
+  transfer: ArrowRightLeft, merge: Merge, split: Split, floorPlan: MapIcon, move: Move, calendarPlus: CalendarPlus, sun: Sun,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

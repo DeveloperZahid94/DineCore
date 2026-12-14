@@ -1,109 +1,56 @@
-<!-- Living WebGL aurora behind everything -->
-<dc-aurora class="page-aurora" [intensity]="0.7" />
-<div class="page-grid dc-grid-bg" aria-hidden="true"></div>
+<!-- Calm paper background with soft colour light, so the glass cards read clearly -->
+<div class="paper" [class.dc-theme-light]="light()" aria-hidden="true"></div>
 
-<header class="topbar">
+<header class="topbar" [class.dc-theme-light]="light()">
   <div class="brand">
-    <span class="mark" aria-hidden="true"
-      >{{ menu().restaurant.name.charAt(0) }}</span
-    >
+    @if (menu().restaurant.logoUrl) {
+      <img class="mark logo" [src]="menu().restaurant.logoUrl" alt="" />
+    } @else {
+      <span class="mark" aria-hidden="true">{{ menu().restaurant.name.charAt(0) }}</span>
+    }
     <div class="brand-text">
       <strong>{{ menu().restaurant.name }}</strong>
       <span>{{ menu().table.branchName }}</span>
     </div>
   </div>
+  <div class="top-actions">
+  <button type="button" class="theme-btn" (click)="toggleTheme()" [attr.aria-pressed]="light()"
+          [attr.aria-label]="light() ? 'Switch to dark mode' : 'Switch to light mode'" [attr.title]="light() ? 'Dark mode' : 'Light mode'">
+    <dc-icon [name]="light() ? 'moon' : 'sun'" [size]="18" />
+  </button>
   @if (mode() === 'live') {
-    <button type="button" class="table-pill" (click)="showOrders()" [attr.aria-label]="'Table ' + menu().table.label + ', my orders'">
-      <span class="live" [class.off]="!store.connected()" aria-hidden="true"></span>{{ menu().table.label }}
+    <button type="button" class="table-pill" (click)="showOrders()" [attr.aria-label]="tableName() + ', my orders'">
+      <span class="live" [class.off]="!store.connected()" aria-hidden="true"></span>{{ tableName() }}
       @if (activeOrderCount() > 0) { <span class="pill-count">{{ activeOrderCount() }}</span> }
     </button>
   } @else {
-    <span class="table-pill"><span class="live" aria-hidden="true"></span>{{ menu().table.label }}</span>
+    <span class="table-pill"><span class="live" aria-hidden="true"></span>{{ tableName() }}</span>
   }
+  </div>
 </header>
 
 @if (store.sessionEnded()) {
-  <div class="ended" role="status">This table session has ended. Thank you for dining with us! Scan the QR code to start a new order.</div>
+  <div class="ended" [class.dc-theme-light]="light()" role="status">This table session has ended. Thank you for dining with us! Scan the QR code to start a new order.</div>
 }
 
 @if (loadError()) {
-  <div class="load-state" role="alert"><span class="dc-icon-tile dc-icon-tile--danger dc-icon-tile--lg" aria-hidden="true"><dc-icon name="alert" [size]="24" /></span><p>{{ loadError() }}</p><a href="/">Scan your table QR again</a></div>
+  <div class="load-state" [class.dc-theme-light]="light()" role="alert"><span class="dc-icon-tile dc-icon-tile--danger dc-icon-tile--lg" aria-hidden="true"><dc-icon name="alert" [size]="24" /></span><p>{{ loadError() }}</p><a href="/">Scan your table QR again</a></div>
 } @else if (!loaded()) {
-  <div class="load-state" aria-busy="true"><span class="spinner" aria-hidden="true"></span><p>Setting your table…</p></div>
+  <div class="load-state" [class.dc-theme-light]="light()" aria-busy="true"><span class="spinner" aria-hidden="true"></span><p>Setting your table…</p></div>
 } @else {
-<main id="main">
-  <!-- Cinematic, scroll-driven signature dish (falls back to the 3D hero when no dish has a photo) -->
-  @if (signature(); as sig) {
-    <dc-signature-story
-      [item]="sig"
-      [restaurant]="menu().restaurant.name"
-      [tagline]="menu().restaurant.tagline"
-      [greeting]="greeting"
-      [currency]="currency()"
-      [locale]="locale()"
-      (choose)="openItem($event)"
-      (skip)="skipStory()"
-    />
-  }
-
-  <section class="hero" id="menu-start" [class.after-story]="!!signature()" aria-labelledby="hero-title">
-    @if (!signature()) {
-      <div class="hero-scene" aria-hidden="true"><dc-scene variant="dining" [accent]="menu().restaurant.brandColor || '#ff7a2f'" /></div>
+<main id="main" [class.dc-theme-light]="light()">
+  <h1 class="dc-sr-only">{{ menu().restaurant.name }} menu</h1>
+  <!-- One box: typing filters the dishes; "Ask AI" (or Enter) asks the concierge the same thing. -->
+  <form class="intro search dc-aurora-border" role="search" (submit)="$event.preventDefault(); askAi(query())">
+    <dc-icon name="search" [size]="18" />
+    <label class="dc-sr-only" for="dish-q">Search dishes or ask the AI</label>
+    <input id="dish-q" type="search" [value]="query()" (input)="query.set($any($event.target).value)"
+           [placeholder]="'Search or ask AI: “' + prompt() + '”'" autocomplete="off" enterkeyhint="search" maxlength="200" />
+    @if (query()) {
+      <button type="button" class="clear" (click)="query.set('')" aria-label="Clear search"><dc-icon name="close" [size]="16" /></button>
     }
-    <div class="hero-copy">
-      @if (!signature()) {
-        <p class="eyebrow"><span class="eyebrow-dot"></span>{{ greeting }}@if (menu().restaurant.tagline) { · {{ menu().restaurant.tagline }} }</p>
-      }
-      <h1 id="hero-title">What are you <em>craving</em> tonight?</h1>
-      <p class="hero-sub">Fresh from our kitchen to {{ tableName() }} — order in seconds, track it live.</p>
-
-      <form class="ai-search dc-aurora-border" (submit)="$event.preventDefault(); askAi(q.value); q.value = ''">
-        <span class="ai-icon" aria-hidden="true"><dc-icon name="sparkles" [size]="20" /></span>
-        <label class="dc-sr-only" for="ai-q">Ask the AI concierge</label>
-        <input #q id="ai-q" type="text" maxlength="200" autocomplete="off" [placeholder]="'Try “' + prompt() + '”'" />
-        <button type="submit"><dc-icon name="sparkles" [size]="16" /><span>Ask AI</span></button>
-      </form>
-
-      <ul class="hero-facts" aria-label="Highlights">
-        <li><dc-icon name="clock" [size]="15" />Live order tracking</li>
-        <li><dc-icon name="box" [size]="15" />3D &amp; AR dishes</li>
-        <li><dc-icon name="concierge" [size]="15" />Call staff anytime</li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- Chef's picks -->
-  <section class="picks" aria-labelledby="picks-title">
-    <div class="section-head">
-      <h2 id="picks-title"><span class="poster">Chef's</span> <span class="poster outline">picks</span></h2>
-      <span class="hint">Swipe <dc-icon name="arrowRight" [size]="14" /></span>
-    </div>
-    <div class="carousel dc-no-scrollbar">
-      @for (it of picks(); track it.id) {
-      <dc-item-card
-        variant="feature"
-        [item]="it"
-        [currency]="currency()"
-        [locale]="locale()"
-        (selected)="openItem($event)"
-      />
-      }
-    </div>
-  </section>
-
-  @if (popular().length > 1) {
-    <section class="picks" aria-labelledby="popular-title">
-      <div class="section-head">
-        <h2 id="popular-title"><span class="poster">Popular</span> <span class="poster outline">now</span></h2>
-        <span class="hint">Most ordered here</span>
-      </div>
-      <div class="carousel dc-no-scrollbar">
-        @for (it of popular(); track it.id) {
-          <dc-item-card variant="feature" [item]="it" [currency]="currency()" [locale]="locale()" (selected)="openItem($event)" />
-        }
-      </div>
-    </section>
-  }
+    <button type="submit" class="ask" aria-label="Ask AI"><dc-icon name="sparkles" [size]="16" /><span aria-hidden="true">Ask AI</span></button>
+  </form>
 
   <!-- Sticky category navigation, with quick diet & allergy filters first -->
   <nav class="cats" aria-label="Menu categories">
@@ -120,60 +67,40 @@
         </button>
       </div>
       @for (c of sections(); track c.id) {
-      <button
-        #chip
-        type="button"
-        class="cat"
-        [attr.data-id]="c.id"
-        [class.on]="activeCategory() === c.id"
-        [attr.aria-current]="activeCategory() === c.id ? 'true' : null"
-        (click)="scrollTo(c.id)"
-      >
-        @if (c.icon) { <span aria-hidden="true">{{ c.icon }}</span> } {{ c.name
-        }}
-      </button>
+        <button #chip type="button" class="cat" [attr.data-id]="c.id" [class.on]="activeCategory() === c.id"
+                [attr.aria-current]="activeCategory() === c.id ? 'true' : null" (click)="scrollTo(c.id)">
+          @if (c.icon) { <span aria-hidden="true">{{ c.icon }}</span> } {{ c.name }}
+        </button>
       }
     </div>
   </nav>
 
-  @if (filters.active()) {
+  @if (filters.active() || query()) {
     <p class="filter-note" role="status">
-      @if (sections().length) { Showing dishes that match your filters · {{ hiddenCount() }} hidden. }
+      @if (sections().length) { Showing {{ shownCount() }} matching {{ shownCount() === 1 ? 'dish' : 'dishes' }}. }
+      @else if (query()) { Nothing matches “{{ query() }}”. }
       @else { No dishes match your filters. }
-      <button type="button" (click)="filters.clear()">Clear filters</button>
+      <button type="button" (click)="filters.clear(); query.set('')">Show all</button>
     </p>
   }
 
-  <!-- Menu sections -->
+  <!-- Menu sections: clean rows -->
   @for (s of sections(); track s.id) {
-  <section
-    #section
-    class="category"
-    [id]="'cat-' + s.id"
-    [attr.data-id]="s.id"
-    [attr.aria-labelledby]="'h-' + s.id"
-  >
-    <h2 [id]="'h-' + s.id">
-      <span class="poster wipe">{{ s.name }}</span> <span class="count">{{ s.items.length }}</span>
-    </h2>
-    <div class="grid">
-      @for (it of s.items; track it.id) {
-      <dc-item-card
-        [item]="it"
-        [currency]="currency()"
-        [locale]="locale()"
-        (selected)="openItem($event)"
-      />
-      }
-    </div>
-  </section>
+    <section #section class="category" [id]="'cat-' + s.id" [attr.data-id]="s.id" [attr.aria-labelledby]="'h-' + s.id">
+      <h2 [id]="'h-' + s.id">
+        @if (s.icon) { <span class="cat-ico" aria-hidden="true">{{ s.icon }}</span> }
+        {{ s.name }} <span class="count">{{ s.items.length }}</span>
+      </h2>
+      <div class="rows">
+        @for (it of s.items; track it.id; let i = $index) {
+          <dc-item-card variant="row" [style.--i]="i" [item]="it" [currency]="currency()" [locale]="locale()" (selected)="openItem($event)" />
+        }
+      </div>
+    </section>
   }
 
   <footer class="page-foot">
-    <p>
-      Applicable taxes are shown on your bill. Please tell our staff about any
-      allergies.
-    </p>
+    <p>Applicable taxes are shown on your bill. Please tell our staff about any allergies.</p>
     <p class="powered">Powered by <strong>DineCore</strong></p>
   </footer>
 </main>

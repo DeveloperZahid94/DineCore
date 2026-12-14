@@ -55,6 +55,11 @@ BEGIN
     BEGIN PERFORM app.guest_bill_request('{"mode":"equal","parts":1}'); RAISE EXCEPTION 'FAIL 3: split in 1';
     EXCEPTION WHEN SQLSTATE 'DC400' THEN NULL; END;
     PERFORM app.guest_bill_request('{"mode":"equal","parts":3}');
+    -- Asking for the bill issues the final bill at once, already split.
+    IF app.guest_session()->'bill' IS NULL OR app.guest_session()->'bill'->>'billNumber' IS NULL
+       OR jsonb_array_length(app.guest_session()->'bill'->'parts') <> 3 THEN
+        RAISE EXCEPTION 'FAIL 3b: the request should issue the final bill %', app.guest_session()->'bill';
+    END IF;
     PERFORM set_config('app.guest_id', '', true);
     PERFORM set_config('app.session_id', '', true);
     PERFORM set_config('app.user_id', a.user_id::text, true);

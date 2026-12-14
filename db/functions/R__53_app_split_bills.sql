@@ -146,7 +146,14 @@ BEGIN
     UPDATE core.table_sessions SET split_preference = v_pref WHERE id = v_s.id;
     v_id := app.guest_request('bill', CASE v_pref->>'mode' WHEN 'equal' THEN 'Split equally between ' || (v_pref->>'parts')
                                                           WHEN 'by_guest' THEN 'Each pays for their own' END);
-    -- A bill already printed and not yet paid follows the guests' wish straight away.
+    -- Asking for the bill produces the final bill straight away (split as asked).
+    -- Not possible yet while an order waits for a waiter's confirmation: the
+    -- guest sees "preparing your bill" and the cashier can issue it.
+    BEGIN
+        PERFORM app._bill_generate(v_s.id);
+    EXCEPTION WHEN SQLSTATE 'DC422' THEN NULL;
+    END;
+    -- A bill that already existed (unchanged) follows the guests' wish too.
     SELECT * INTO v_bill FROM core.bills WHERE session_id = v_s.id AND status = 'open';
     IF FOUND AND v_allowed AND NOT EXISTS (SELECT 1 FROM core.payments WHERE bill_id = v_bill.id AND status = 'completed') THEN
         BEGIN

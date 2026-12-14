@@ -15,7 +15,7 @@ import { DOCUMENT } from '@angular/common';
 import { Router } from '@angular/router';
 import { errorMessage } from '@dinecore/web-core';
 import { ALLERGENS, ALLERGEN_LABELS, type PublicMenuItem } from '@dinecore/contracts';
-import { AuroraComponent, IconComponent, MoneyPipe, SceneComponent, SheetComponent } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
 import { MenuFilters, matchesFilters } from './menu-filters';
 import { DietMarkComponent } from './diet-mark.component';
 import { DEMO_MENU } from '../../data/demo-menu';
@@ -26,30 +26,23 @@ import { CartStore } from '../../state/cart.store';
 import { CartSheetComponent } from './cart-sheet.component';
 import { ConciergeSheetComponent } from './concierge-sheet.component';
 import { ItemCardComponent } from './item-card.component';
-import { SignatureStoryComponent } from './signature-story.component';
 import { ItemSheetComponent } from './item-sheet.component';
 
-const PROMPTS = [
-  'Something spicy under 2000',
-  'A light lunch',
-  'What pairs with steak?',
-  'Vegan options',
-  'Dessert for two',
-];
+
+/** Examples rotated in the search box placeholder (the AI understands free text). */
+const PROMPTS = ['something spicy under 2000', 'a light lunch', 'vegan options', 'dessert for two', 'what goes with karahi?'];
+const THEME_KEY = 'dc.guest.theme';
 
 @Component({
   selector: 'dc-menu-page',
   imports: [
     ItemCardComponent,
-    SignatureStoryComponent,
     ItemSheetComponent,
     ConciergeSheetComponent,
     CartSheetComponent,
     OrdersSheetComponent,
     ReviewSheetComponent,
     MoneyPipe,
-    AuroraComponent,
-    SceneComponent,
     IconComponent,
     SheetComponent,
     DietMarkComponent,
@@ -77,32 +70,27 @@ export class MenuPage {
   protected readonly allergens = ALLERGENS;
   protected readonly allergenLabels = ALLERGEN_LABELS;
   protected readonly allergySheet = signal(false);
-  /** Every dish that passes the guest's veg / non-veg and allergy filters. */
-  private readonly visibleItems = computed(() => {
+  /** Search box: matches dish names and descriptions. */
+  protected readonly query = signal('');
+  /** Dishes that pass the guest's veg / non-veg and allergy filters (for the allergy sheet count). */
+  private readonly filteredItems = computed(() => {
     const diet = this.filters.diet();
     const avoid = this.filters.avoid();
     return this.menu().items.filter((i) => matchesFilters(i, diet, avoid));
   });
-  protected readonly hiddenCount = computed(() => this.menu().items.length - this.visibleItems().length);
-  protected readonly picks = computed(() =>
-    this.visibleItems().filter((i) => i.available && (i.tags.includes('chef_pick') || i.modelUrl)),
-  );
-  /** "Popular right now": this branch's best sellers, best first. */
-  protected readonly popular = computed(() =>
-    this.visibleItems()
-      .filter((i) => i.available && i.popularRank)
-      .sort((a, b) => (a.popularRank ?? 99) - (b.popularRank ?? 99)),
-  );
+  /** ...and the search. */
+  private readonly visibleItems = computed(() => {
+    const q = this.query().trim().toLowerCase();
+    if (!q) return this.filteredItems();
+    return this.filteredItems().filter((i) => i.name.toLowerCase().includes(q) || (i.description ?? '').toLowerCase().includes(q));
+  });
+  protected readonly hiddenCount = computed(() => this.menu().items.length - this.filteredItems().length);
+  protected readonly shownCount = computed(() => this.visibleItems().length);
   protected readonly sections = computed(() =>
     this.menu()
       .categories.map((c) => ({ ...c, items: this.visibleItems().filter((i) => i.categoryId === c.id) }))
       .filter((s) => s.items.length > 0),
   );
-  /** The dish that opens the menu: first chef's pick with a photo, else any available dish with one. */
-  protected readonly signature = computed(() => {
-    const withPhoto = (i: PublicMenuItem) => i.available && !!i.imageUrl;
-    return this.picks().find(withPhoto) ?? this.menu().items.find(withPhoto) ?? null;
-  });
   protected readonly activeOrderCount = computed(() => this.store.activeOrders().length);
   /** "Table 7" whether the restaurant labels tables "7" or "Table 7". */
   protected readonly tableName = computed(() => {
@@ -110,10 +98,10 @@ export class MenuPage {
     return /^table\b/i.test(label) ? label : `Table ${label}`;
   });
 
-  protected readonly greeting = (() => {
-    const h = new Date().getHours();
-    return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
-  })();
+  /** Light or dark menu, chosen by the guest (remembered on this phone). */
+  protected readonly light = signal(readTheme() === 'light');
+  protected readonly promptIndex = signal(0);
+  protected readonly prompt = computed(() => PROMPTS[this.promptIndex()]);
 
   protected readonly activeCategory = signal<string | null>(null);
   protected readonly selectedItem = signal<PublicMenuItem | null>(null);
@@ -122,7 +110,6 @@ export class MenuPage {
   protected readonly cartOpen = signal(false);
   protected readonly ordersOpen = signal(false);
   protected readonly reviewOpen = signal(false);
-  protected readonly promptIndex = signal(0);
   protected readonly cartBump = signal(false);
 
   private readonly sectionEls = viewChildren<ElementRef<HTMLElement>>('section');
@@ -187,7 +174,7 @@ export class MenuPage {
 
     afterNextRender(() => {
       void this.load();
-      const timer = setInterval(() => this.promptIndex.update((i) => (i + 1) % PROMPTS.length), 3200);
+      const timer = setInterval(() => this.promptIndex.update((i) => (i + 1) % PROMPTS.length), 3500);
       this.destroyRef.onDestroy(() => {
         io?.disconnect();
         clearInterval(timer);
@@ -213,14 +200,18 @@ export class MenuPage {
     }
   }
 
-  protected readonly prompt = computed(() => PROMPTS[this.promptIndex()]);
-
   protected scrollTo(categoryId: string) {
     this.doc.getElementById(`cat-${categoryId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
-  protected skipStory() {
-    this.doc.getElementById('menu-start')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  protected toggleTheme() {
+    const light = !this.light();
+    this.light.set(light);
+    try {
+      localStorage.setItem(THEME_KEY, light ? 'light' : 'dark');
+    } catch {
+      /* private mode */
+    }
   }
 
   protected openItem(item: PublicMenuItem) {
@@ -242,5 +233,13 @@ export class MenuPage {
   protected showOrders() {
     this.cartOpen.set(false);
     this.ordersOpen.set(true);
+  }
+}
+
+function readTheme(): 'light' | 'dark' {
+  try {
+    return localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
   }
 }

@@ -87,7 +87,9 @@ REVOKE EXECUTE ON FUNCTION app._bill_doc(uuid) FROM dinecore_app;
 -- -----------------------------------------------------------------------------
 -- Generate (or return the current) bill for a session.
 -- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION app.bill_generate(p_session_id uuid)
+-- The bill itself (no permission check): used by the cashier and, when a guest
+-- asks for the bill, by the guest's request.
+CREATE OR REPLACE FUNCTION app._bill_generate(p_session_id uuid)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -106,10 +108,8 @@ DECLARE
     v_n        int;
     v_bill     uuid;
 BEGIN
-    PERFORM core.assert_permission('bill.manage');
     SELECT * INTO v_s FROM core.table_sessions WHERE id = p_session_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Session not found' USING ERRCODE = 'DC404'; END IF;
-    PERFORM core.assert_branch(v_s.branch_id);
     IF v_s.status = 'closed' THEN
         RAISE EXCEPTION 'This session is already closed' USING ERRCODE = 'DC422', HINT = 'session_closed';
     END IF;
@@ -175,8 +175,29 @@ BEGIN
     END IF;
 
     PERFORM core.emit('bill.generated', v_s.branch_id, v_s.id, jsonb_build_object('billId', v_bill, 'total', v_total::text));
-    PERFORM core.audit('bill.generated', 'bill', v_bill, jsonb_build_object('total', v_total::text), v_s.branch_id);
+    IF core.ctx_user_id() IS NOT NULL THEN
+        PERFORM core.audit('bill.generated', 'bill', v_bill, jsonb_build_object('total', v_total::text), v_s.branch_id);
+    ELSE
+        INSERT INTO core.audit_logs (tenant_id, branch_id, actor_type, actor_id, action, entity_type, entity_id, data)
+        VALUES (v_s.tenant_id, v_s.branch_id, 'customer', core.ctx_guest_id(), 'bill.generated', 'bill', v_bill,
+                jsonb_build_object('total', v_total::text, 'by', 'guest request'));
+    END IF;
     RETURN app._bill_doc(v_bill);
+END $$;
+REVOKE EXECUTE ON FUNCTION app._bill_generate(uuid) FROM dinecore_app;
+
+CREATE OR REPLACE FUNCTION app.bill_generate(p_session_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE v_branch uuid;
+BEGIN
+    PERFORM core.assert_permission('bill.manage');
+    SELECT branch_id INTO v_branch FROM core.table_sessions WHERE id = p_session_id;
+    IF v_branch IS NULL THEN RAISE EXCEPTION 'Session not found' USING ERRCODE = 'DC404'; END IF;
+    PERFORM core.assert_branch(v_branch);
+    RETURN app._bill_generate(p_session_id);
 END $$;
 
 CREATE OR REPLACE FUNCTION app.bill_get(p_bill_id uuid)

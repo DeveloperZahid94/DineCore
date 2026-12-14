@@ -153,3 +153,19 @@
     strong { color: var(--dc-brand-2); font-size: var(--dc-text-lg); } }
   &.paid { opacity: 0.55; }
   .share-items { grid-column: 1 / -1; color: var(--dc-text-muted); font-size: var(--dc-text-xs); } }
+
+// Final bill actions
+.bill-actions { display: flex; gap: 8px; margin-top: 12px;
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; border-radius: 999px; font-weight: 800; cursor: pointer; }
+  .dl { flex: 1; border: 0; background: var(--dc-gradient); color: var(--dc-brand-ink); }
+  .share { width: 48px; border: 1px solid var(--dc-border-strong); background: var(--dc-surface-2); color: var(--dc-text); }
+  button:disabled { opacity: 0.6; } }
+.bill-box.paid { border-color: color-mix(in oklab, var(--dc-success) 45%, transparent); .tag { color: var(--dc-success); } }
+.bill-box.preparing { display: flex; gap: 14px; align-items: flex-start;
+  h3 { margin: 0 0 4px; } p { margin: 0; color: var(--dc-text-muted); font-size: var(--dc-text-sm); }
+  .refresh { margin-top: 10px; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--dc-border-strong); background: var(--dc-surface-2); color: var(--dc-text); font-weight: 800; cursor: pointer; } }
+.prep-spin { flex: none; width: 28px; height: 28px; margin-top: 2px; border-radius: 50%;
+  background: conic-gradient(var(--dc-brand), var(--dc-brand-2), transparent 70%); mask: radial-gradient(circle, transparent 52%, #000 55%);
+  animation: prep-spin 1s linear infinite; }
+@keyframes prep-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .prep-spin { animation: none; } }
