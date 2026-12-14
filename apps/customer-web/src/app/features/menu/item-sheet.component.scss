@@ -1,6 +1,6 @@
 .layout {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 // ---------------------------------------------------------------- media stage
@@ -375,10 +375,17 @@
   gap: var(--dc-space-3);
   min-height: 52px;
   padding: 0 var(--dc-space-4) 0 var(--dc-space-5);
+  min-width: 0;
   white-space: nowrap;
   border: 0;
   border-radius: var(--dc-radius-pill);
   font-weight: 800;
+  // A long option-group name ("Choose how would you like it") must not push the bar off a narrow phone.
+  > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   font-size: var(--dc-text-md);
   color: var(--dc-brand-ink);
   background: var(--dc-gradient);

@@ -19,7 +19,7 @@ import { AuroraComponent, IconComponent, SceneComponent } from '@dinecore/ui';
         @if (guest.hasSession()) {
           <a class="cta" routerLink="/menu">Back to my table</a>
         }
-        <a class="link" routerLink="/demo">Explore the demo menu <dc-icon name="arrowRight" [size]="16" /></a>
+        <a class="link" routerLink="/preview">Explore the demo menu <dc-icon name="arrowRight" [size]="16" /></a>
       </div>
     </main>
   `,

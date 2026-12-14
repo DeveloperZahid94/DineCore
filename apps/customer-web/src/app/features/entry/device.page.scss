@@ -1,0 +1,163 @@
+:host { display: block; }
+
+.stage {
+  position: relative;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 440px) auto;
+  justify-content: center;
+  align-items: center;
+  gap: clamp(32px, 6vw, 96px);
+  padding: var(--dc-space-5) var(--dc-gutter);
+  overflow: hidden;
+}
+.bg { position: fixed !important; }
+
+.intro {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: var(--dc-space-4);
+  animation: rise 600ms var(--dc-ease-out);
+  h1 { font-size: var(--dc-text-2xl); line-height: 1.15; }
+  p { color: var(--dc-text-muted); }
+}
+.eyebrow {
+  color: var(--dc-brand-2);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: var(--dc-text-xs);
+}
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--dc-space-2);
+  li {
+    display: flex;
+    align-items: center;
+    gap: var(--dc-space-3);
+    padding: 10px 14px;
+    border-radius: var(--dc-radius-md);
+    background: var(--dc-glass);
+    border: 1px solid var(--dc-border);
+    font-weight: 600;
+  }
+  dc-icon { color: var(--dc-brand); flex: none; }
+}
+.actions { display: flex; flex-wrap: wrap; gap: var(--dc-space-3); }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 22px;
+  border-radius: var(--dc-radius-pill);
+  border: 0;
+  background: var(--dc-gradient);
+  color: var(--dc-brand-ink);
+  font: inherit;
+  font-weight: 800;
+  text-decoration: none;
+  cursor: pointer;
+  &.ghost {
+    background: var(--dc-glass);
+    border: 1px solid var(--dc-border-strong);
+    color: var(--dc-text);
+  }
+}
+.back {
+  justify-self: start;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--dc-text-muted);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* The device box takes the scaled size; the phone inside keeps real phone pixels and is scaled down to fit. */
+.device { position: relative; z-index: 1; }
+.phone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 414px;
+  height: 868px;
+  transform-origin: top left;
+  padding: 12px;
+  border-radius: 62px;
+  background: linear-gradient(145deg, var(--dc-surface-3), var(--dc-bg) 45%, var(--dc-surface-2));
+  border: 1px solid var(--dc-border-strong);
+  box-shadow: var(--dc-highlight), var(--dc-shadow-lg), var(--dc-glow);
+}
+.device { animation: rise 700ms var(--dc-ease-out) both; }
+.btn-side {
+  position: absolute;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--dc-surface-3);
+  &.power { right: -4px; top: 22%; height: 9%; }
+  &.vol { left: -4px; top: 18%; height: 14%; }
+}
+.screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50px;
+  overflow: hidden;
+  background: var(--dc-bg);
+  isolation: isolate;
+}
+.island {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  left: 50%;
+  width: 30%;
+  height: 26px;
+  transform: translateX(-50%);
+  border-radius: var(--dc-radius-pill);
+  background: var(--dc-bg);
+  box-shadow: 0 0 0 1px var(--dc-border);
+  pointer-events: none;
+}
+iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  padding-top: 44px;
+  background: var(--dc-bg);
+}
+.loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--dc-bg);
+}
+.ring {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: conic-gradient(var(--dc-brand), var(--dc-brand-2), transparent 70%);
+  mask: radial-gradient(circle, transparent 55%, #000 57%);
+  animation: spin 1s linear infinite;
+}
+
+/* Narrow windows that are not phones (e.g. a half-width laptop window): stack, phone first. */
+@media (max-width: 960px) {
+  .stage { grid-template-columns: 1fr; justify-items: center; }
+  .intro { order: 2; max-width: 440px; }
+}
+
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .intro, .device { animation: none; }
+  .ring { animation-duration: 3s; }
+}
