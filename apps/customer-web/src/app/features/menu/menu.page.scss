@@ -218,3 +218,12 @@ main.dc-theme-light { --row-shadow: 0 1px 2px rgb(28 25 23 / 0.06), 0 14px 30px 
 @keyframes bump { 40% { transform: scale(1.04); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .intro, .cart-bar, .live { animation: none; } }
+
+// Games button (tables that allow games, after ordering): a gentle violet accent.
+.game-btn { color: var(--dc-violet); border-color: color-mix(in oklab, var(--dc-violet) 45%, var(--dc-border-strong)); }
+// While food is being made, the games button glows gently to invite a tap.
+.game-btn.waiting { position: relative;
+  &::after { content: ''; position: absolute; inset: -3px; border-radius: 50%; pointer-events: none;
+    border: 2px solid var(--dc-violet); animation: game-ring 2s ease-out infinite; } }
+@keyframes game-ring { 0% { transform: scale(0.9); opacity: 0.9; } 100% { transform: scale(1.35); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .game-btn.waiting::after { animation: none; opacity: 0.6; } }

@@ -499,6 +499,7 @@ BEGIN
         'whatsapp', app._guest_whatsapp(v_s.id),
         'voice', app._guest_voice(v_s.branch_id),
         'review', app._guest_review(v_s.id),
+        'gamesAllowed', (SELECT t.games_allowed FROM core.tables t WHERE t.id = v_s.table_id),
         'split', jsonb_build_object('allowed', (SELECT t.split_bill_allowed FROM core.tables t WHERE t.id = v_s.table_id),
                                     'preference', v_s.split_preference,
                                     'phones', (SELECT count(DISTINCT o.guest_id) FROM core.orders o

@@ -20,6 +20,7 @@ import {
   stationUpdateSchema,
   tableCreateSchema,
   tableUpdateSchema,
+  tablesGamesSchema,
   taxSettingsSchema,
   type TaxSettingsInput,
   tenantUpdateSchema,
@@ -190,13 +191,18 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
 
   r.post('/branches/:id/tables', requirePermission('table.manage'), validateBody(tableCreateSchema), async (req, res) => {
     const b = req.body;
-    const id = await db.tenant(T(req), (q) => call<string>(q, 'app.table_create', [idParam(req), b.areaId, b.label, b.seats, newQrToken(), b.splitBill]));
+    const id = await db.tenant(T(req), (q) => call<string>(q, 'app.table_create', [idParam(req), b.areaId, b.label, b.seats, newQrToken(), b.splitBill, b.games]));
     res.status(201).json({ id });
   });
   r.put('/tables/:id', requirePermission('table.manage'), validateBody(tableUpdateSchema), async (req, res) => {
     const b = req.body;
-    const v = await db.tenant(T(req), (q) => call<number>(q, 'app.table_update', [idParam(req), b.version, b.areaId, b.label, b.seats, b.isActive, b.splitBill ?? null]));
+    const v = await db.tenant(T(req), (q) => call<number>(q, 'app.table_update', [idParam(req), b.version, b.areaId, b.label, b.seats, b.isActive, b.splitBill ?? null, b.games ?? null]));
     res.json({ version: v });
+  });
+  // Guest games on/off for every table in the branch.
+  r.post('/branches/:id/tables/games', requirePermission('table.manage'), validateBody(tablesGamesSchema), async (req, res) => {
+    const changed = await db.tenant(T(req), (q) => call<number>(q, 'app.tables_set_games', [idParam(req), req.body.allowed]));
+    res.json({ changed });
   });
   r.put('/branches/:id/floor-layout', requirePermission('table.manage'), validateBody(floorLayoutSchema), async (req, res) => {
     const saved = await db.tenant(T(req), (q) => call<number>(q, 'app.floor_layout_save', [idParam(req), JSON.stringify(req.body.items)]));

@@ -445,6 +445,22 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
   ok((await http('GET', '/whatsapp-messages', { token: b })).body.items.length === 0, 'tenant B sees none of tenant A\'s messages');
 }
 
+// ------------------------------------------------------------------ games while waiting
+{
+  const gt = await http('POST', `/branches/${branchId}/tables`, { token: owner, body: { areaId: area.body.id, label: 'G1', seats: 6, games: true } });
+  ok(gt.status === 201, 'table created with games allowed');
+  let gfl = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body;
+  const g1 = gfl.tables.find((t) => t.label === 'G1');
+  ok(g1.gamesAllowed === true && gfl.tables.find((t) => t.label === 'T1').gamesAllowed === false, 'games are a per-table switch');
+  const gg = (await http('POST', '/public/sessions', { body: { qrToken: g1.qrToken } })).body.guestToken;
+  ok((await http('GET', '/public/session', { guest: gg })).body.gamesAllowed === true, 'guest at a games table is offered games');
+  ok((await http('POST', `/branches/${branchId}/tables/games`, { token: chef, body: { allowed: true } })).status === 403, 'a chef cannot switch games');
+  const off = await http('POST', `/branches/${branchId}/tables/games`, { token: owner, body: { allowed: false } });
+  ok(off.status === 200 && off.body.changed >= 1, 'games turned off for every table');
+  ok((await http('GET', '/public/session', { guest: gg })).body.gamesAllowed === false, 'guest no longer offered games');
+  ok((await http('POST', `/branches/${branchId}/tables/games`, { token: b, body: { allowed: true } })).status === 404, 'tenant B cannot switch tenant A games');
+}
+
 // ------------------------------------------------------------------ split bills
 {
   const st = await http('POST', `/branches/${branchId}/tables`, { token: owner, body: { areaId: area.body.id, label: 'S1', seats: 6, splitBill: true } });

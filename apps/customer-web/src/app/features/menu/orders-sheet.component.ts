@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
@@ -40,6 +40,20 @@ const LABEL: Record<string, string> = {
           <p>Your table is closed. We hope to see you again soon!</p>
         </div>
       } @else {
+        @if (guest.canPlay() && guest.activeOrders().length) {
+          <!-- While the food is being made: the game invitation is the first thing they see. -->
+          <button type="button" class="play-hero" [class.wiggle]="wiggle()" (click)="playGames.emit()">
+            <span class="ph-top">
+              <span class="ph-icons" aria-hidden="true"><span>🃏</span><span>🍲</span><span>⭕</span></span>
+              <span class="ph-kicker"><span class="dot" aria-hidden="true"></span>{{ waitMins() ? 'Food in about ' + waitMins() + ' min' : 'Your food is on its way' }}</span>
+            </span>
+            <strong class="ph-title">Waiting? Play a game!</strong>
+            <span class="ph-bottom">
+              <span class="ph-games">Menu memory · Catch · Tic-tac-toe</span>
+              <span class="ph-go">Play now<dc-icon name="arrowRight" [size]="16" /></span>
+            </span>
+          </button>
+        }
         <div class="services" role="group" aria-label="Ask the staff">
           <button type="button" [disabled]="busy() || has('waiter')" (click)="ask('waiter')"><dc-icon name="concierge" [size]="22" />{{ has('waiter') ? 'Waiter coming' : 'Call waiter' }}</button>
           <button type="button" [disabled]="busy() || has('water')" (click)="ask('water')"><dc-icon name="water" [size]="22" />{{ has('water') ? 'Water coming' : 'Water' }}</button>
@@ -47,6 +61,14 @@ const LABEL: Record<string, string> = {
             <dc-icon name="receipt" [size]="22" />{{ has('bill') ? 'Bill requested' : 'Request bill' }}
           </button>
         </div>
+        @if (guest.canPlay() && !guest.activeOrders().length) {
+          <button type="button" class="play-card" (click)="playGames.emit()">
+            <span class="pc-ico" aria-hidden="true"><dc-icon name="game" [size]="22" /></span>
+            <span><strong>Play a quick game</strong>
+              <small>Menu memory · Catch · Tic-tac-toe</small></span>
+            <dc-icon name="chevronRight" [size]="18" />
+          </button>
+        }
         <dc-whatsapp-optin class="wa-optin" [restaurant]="guest.menu()?.restaurant?.name ?? 'the restaurant'" />
       }
       @if (choosingSplit()) {
@@ -208,6 +230,7 @@ export class OrdersSheetComponent {
   readonly closed = output<void>();
   /** The guest wants to rate the visit. */
   readonly rateVisit = output<void>();
+  readonly playGames = output<void>();
   /** Rating is offered once something was ordered. */
   protected readonly canRate = computed(() => this.guest.mode() !== 'demo' && (this.session()?.orders ?? []).some((o) => o.status !== 'cancelled'));
 
@@ -217,9 +240,29 @@ export class OrdersSheetComponent {
   /** Re-evaluated every 20 s so "about N min" counts down while the sheet is open. */
   private readonly now = signal(Date.now());
 
+  /** A short wiggle of the game invitation each time the sheet opens. */
+  protected readonly wiggle = signal(false);
+  /** Minutes until the first of the guest's dishes should be ready (0 = any moment). */
+  protected readonly waitMins = computed(() => {
+    const mins = this.guest.activeOrders().map((o) => this.minutesUntil(o.readyBy)).filter((m) => m > 0);
+    return mins.length ? Math.min(...mins) : 0;
+  });
+
   constructor() {
     const t = setInterval(() => this.now.set(Date.now()), 20_000);
-    inject(DestroyRef).onDestroy(() => clearInterval(t));
+    let w: ReturnType<typeof setTimeout> | undefined;
+    effect(() => {
+      const open = this.open();
+      untracked(() => {
+        clearTimeout(w);
+        this.wiggle.set(false);
+        if (open) w = setTimeout(() => this.wiggle.set(true), 450);
+      });
+    });
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(t);
+      clearTimeout(w);
+    });
   }
 
   protected minutesUntil(iso: string | null | undefined) {

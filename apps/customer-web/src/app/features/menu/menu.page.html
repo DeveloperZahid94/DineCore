@@ -14,6 +14,11 @@
     </div>
   </div>
   <div class="top-actions">
+  @if (mode() === 'live' && store.canPlay()) {
+    <button type="button" class="theme-btn game-btn" [class.waiting]="store.activeOrders().length > 0" (click)="gamesOpen.set(true)" aria-label="Play a game while you wait" title="Play while you wait">
+      <dc-icon name="game" [size]="18" />
+    </button>
+  }
   <button type="button" class="theme-btn" (click)="toggleTheme()" [attr.aria-pressed]="light()"
           [attr.aria-label]="light() ? 'Switch to dark mode' : 'Switch to light mode'" [attr.title]="light() ? 'Dark mode' : 'Light mode'">
     <dc-icon [name]="light() ? 'moon' : 'sun'" [size]="18" />
@@ -172,5 +177,12 @@
   (openItem)="cartOpen.set(false); openItem($event)"
 />
 <dc-orders-sheet [open]="ordersOpen()" [currency]="currency()" [locale]="locale()" (closed)="ordersOpen.set(false)"
-                 (rateVisit)="ordersOpen.set(false); reviewOpen.set(true)" />
+                 (rateVisit)="ordersOpen.set(false); reviewOpen.set(true)" (playGames)="ordersOpen.set(false); gamesOpen.set(true)" />
+<!-- Games load only when a guest first opens them (separate download). -->
+@if (gamesOpen()) {
+  @defer {
+    <dc-games [dishes]="menu().items" [tableLabel]="tableName()" [readyCount]="store.readyOrders()"
+              (closed)="gamesOpen.set(false)" (showOrders)="gamesOpen.set(false); showOrders()" />
+  }
+}
 <dc-review-sheet [open]="reviewOpen()" (closed)="reviewOpen.set(false)" />

@@ -92,8 +92,13 @@ export const tableCreateSchema = z.object({
   seats: z.number().int().min(1).max(50).default(4),
   /** Guests at this table may split the bill (and the cashier can split it). */
   splitBill: z.boolean().default(false),
+  /** Guests at this table may play small games while they wait. */
+  games: z.boolean().default(false),
 });
-export const tableUpdateSchema = tableCreateSchema.extend({ version, isActive: z.boolean(), splitBill: z.boolean().optional() });
+export const tableUpdateSchema = tableCreateSchema.extend({
+  version, isActive: z.boolean(), splitBill: z.boolean().optional(), games: z.boolean().optional(),
+});
+export const tablesGamesSchema = z.object({ allowed: z.boolean() });
 
 /** Floor plan: positions are percent of the area's canvas. */
 export const TABLE_SHAPES = ['square', 'round', 'rect'] as const;

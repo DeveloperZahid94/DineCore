@@ -64,6 +64,8 @@ export interface GuestSession {
   split?: { allowed: boolean; preference: SplitChoice | null; phones: number };
   /** This phone's rating of the visit (null until they rate). */
   review?: GuestReview | null;
+  /** The restaurant allows "play while you wait" games at this table. */
+  gamesAllowed?: boolean;
 }
 
 export type SplitChoice = { mode: 'equal'; parts: number } | { mode: 'by_guest' };
@@ -111,6 +113,15 @@ export class GuestStore {
   readonly sessionId = computed(() => this.stored()?.sessionId ?? null);
   readonly activeOrders = computed(() =>
     (this.session()?.orders ?? []).filter((o) => !['served', 'completed', 'cancelled'].includes(o.status)),
+  );
+  /** Games are offered once something is ordered, on tables that allow them, while the table is open. */
+  readonly canPlay = computed(() => {
+    const s = this.session();
+    return !!s?.gamesAllowed && s.status !== 'closed' && s.orders.some((o) => o.status !== 'cancelled');
+  });
+  /** Orders that reached "ready" or later (the games layer announces new ones). */
+  readonly readyOrders = computed(() =>
+    (this.session()?.orders ?? []).filter((o) => ['ready', 'served', 'completed'].includes(o.status)).length,
   );
 
   /** Resolve a QR token (restaurant/table names or why it is unavailable). */

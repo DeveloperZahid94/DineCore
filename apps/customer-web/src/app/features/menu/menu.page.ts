@@ -20,6 +20,7 @@ import { MenuFilters, matchesFilters } from './menu-filters';
 import { DietMarkComponent } from './diet-mark.component';
 import { DEMO_MENU } from '../../data/demo-menu';
 import { GuestStore } from '../../state/guest.store';
+import { GamesComponent } from '../games/games.component';
 import { OrdersSheetComponent } from './orders-sheet.component';
 import { ReviewSheetComponent } from './review-sheet.component';
 import { CartStore } from '../../state/cart.store';
@@ -46,6 +47,7 @@ const THEME_KEY = 'dc.guest.theme';
     IconComponent,
     SheetComponent,
     DietMarkComponent,
+    GamesComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './menu.page.html',
@@ -110,6 +112,7 @@ export class MenuPage {
   protected readonly cartOpen = signal(false);
   protected readonly ordersOpen = signal(false);
   protected readonly reviewOpen = signal(false);
+  protected readonly gamesOpen = signal(false);
   protected readonly cartBump = signal(false);
 
   private readonly sectionEls = viewChildren<ElementRef<HTMLElement>>('section');
@@ -127,7 +130,7 @@ export class MenuPage {
     let reviewTimer: ReturnType<typeof setTimeout> | undefined;
     effect(() => {
       const s = this.store.session();
-      const busy = this.ordersOpen() || this.cartOpen() || !!this.selectedItem() || this.reviewOpen();
+      const busy = this.ordersOpen() || this.cartOpen() || !!this.selectedItem() || this.reviewOpen() || this.gamesOpen();
       clearTimeout(reviewTimer);
       if (!s || s.review || this.store.mode() === 'demo' || busy) return;
       const ordered = s.orders.some((o) => o.status !== 'cancelled');

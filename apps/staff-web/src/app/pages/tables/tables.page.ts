@@ -13,7 +13,7 @@ interface Area { id: string; name: string; sortOrder: number; version: number }
 interface TableRow {
   id: string; areaId: string; label: string; seats: number; isActive: boolean; version: number;
   qrToken: string | null; qrUrl: string | null;
-  posX: number | null; posY: number | null; shape: PlanShape; splitBillAllowed: boolean;
+  posX: number | null; posY: number | null; shape: PlanShape; splitBillAllowed: boolean; gamesAllowed: boolean;
   session: { id: string; status: string; guests: number } | null;
 }
 interface Placement { x: number; y: number; shape: PlanShape }
@@ -47,7 +47,7 @@ export class TablesPage {
   protected readonly areaEdit = signal<Area | 'new' | null>(null);
   protected areaName = '';
   protected readonly tableEdit = signal<TableRow | { new: true; areaId: string } | null>(null);
-  protected tableDraft = { areaId: '', label: '', seats: 4, isActive: true, splitBill: false };
+  protected tableDraft = { areaId: '', label: '', seats: 4, isActive: true, splitBill: false, games: false };
   protected readonly confirm = signal<Confirm | null>(null);
 
   // Floor layout editor: draft positions until saved.
@@ -84,6 +84,9 @@ export class TablesPage {
     for (const t of this.floor()?.tables ?? []) m.set(t.areaId, [...(m.get(t.areaId) ?? []), t]);
     return m;
   });
+  /** Tables where guests may play games while they wait. */
+  protected readonly gamesOn = computed(() => (this.floor()?.tables ?? []).filter((t) => t.gamesAllowed).length);
+  protected readonly gamesBusy = signal(false);
   protected readonly totalSeats = computed(() => (this.floor()?.tables ?? []).reduce((s, t) => s + t.seats, 0));
 
   constructor() {
@@ -143,10 +146,10 @@ export class TablesPage {
     if (t === 'new') {
       const existing = this.floor()?.tables ?? [];
       const nums = existing.map((x) => Number(x.label)).filter((n) => Number.isFinite(n));
-      this.tableDraft = { areaId: areaId ?? this.areas()[0]?.id ?? '', label: String((nums.length ? Math.max(...nums) : 0) + 1), seats: 4, isActive: true, splitBill: false };
+      this.tableDraft = { areaId: areaId ?? this.areas()[0]?.id ?? '', label: String((nums.length ? Math.max(...nums) : 0) + 1), seats: 4, isActive: true, splitBill: false, games: false };
       this.tableEdit.set({ new: true, areaId: this.tableDraft.areaId });
     } else {
-      this.tableDraft = { areaId: t.areaId, label: t.label, seats: t.seats, isActive: t.isActive, splitBill: t.splitBillAllowed };
+      this.tableDraft = { areaId: t.areaId, label: t.label, seats: t.seats, isActive: t.isActive, splitBill: t.splitBillAllowed, games: t.gamesAllowed };
       this.tableEdit.set(t);
     }
   }
@@ -158,7 +161,7 @@ export class TablesPage {
     const t = this.tableEdit();
     if (!t || !this.tableDraft.label.trim()) return;
     this.saving.set(true);
-    const body = { areaId: this.tableDraft.areaId, label: this.tableDraft.label.trim(), seats: Number(this.tableDraft.seats) || 1, splitBill: this.tableDraft.splitBill };
+    const body = { areaId: this.tableDraft.areaId, label: this.tableDraft.label.trim(), seats: Number(this.tableDraft.seats) || 1, splitBill: this.tableDraft.splitBill, games: this.tableDraft.games };
     try {
       if ('new' in t) {
         await firstValueFrom(this.http.post(`${this.api}/api/v1/branches/${this.branches.currentId()}/tables`, body));
@@ -173,6 +176,20 @@ export class TablesPage {
       this.fail(err);
     } finally {
       this.saving.set(false);
+    }
+  }
+
+  /** Guest games on or off for every table in this branch. */
+  protected async setAllGames(allowed: boolean) {
+    this.gamesBusy.set(true);
+    try {
+      await firstValueFrom(this.http.post(`${this.api}/api/v1/branches/${this.branches.currentId()}/tables/games`, { allowed }));
+      this.toast.success(allowed ? 'Games are on for every table' : 'Games are off for every table');
+      await this.load();
+    } catch (err) {
+      this.fail(err);
+    } finally {
+      this.gamesBusy.set(false);
     }
   }
 

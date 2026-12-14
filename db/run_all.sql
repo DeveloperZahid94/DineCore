@@ -27,6 +27,7 @@
 \i db/migrations/V015__reviews.sql
 \i db/migrations/V016__split_bills.sql
 \i db/migrations/V017__expenses.sql
+\i db/migrations/V018__table_games.sql
 
 \echo '== functions =='
 \i db/functions/R__10_core_authz.sql

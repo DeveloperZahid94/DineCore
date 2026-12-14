@@ -169,3 +169,70 @@
   animation: prep-spin 1s linear infinite; }
 @keyframes prep-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .prep-spin { animation: none; } }
+
+// "Play while you wait" (tables that allow games).
+.play-card { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; margin-top: 12px; padding: 10px 14px; cursor: pointer;
+  border-radius: 16px; text-align: left; color: var(--dc-text);
+  border: 1px solid color-mix(in oklab, var(--dc-violet) 45%, var(--dc-border));
+  background: linear-gradient(120deg, color-mix(in oklab, var(--dc-violet) 16%, var(--dc-surface)), var(--dc-surface));
+  > span:nth-child(2) { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  small { color: var(--dc-text-muted); font-size: var(--dc-text-xs); }
+  > dc-icon:last-child { color: var(--dc-text-faint); }
+  &:hover { border-color: color-mix(in oklab, var(--dc-violet) 70%, transparent); } }
+.pc-ico { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: 12px; color: var(--dc-violet);
+  background: color-mix(in oklab, var(--dc-violet) 20%, transparent); }
+
+// ---------------------------------------------------------------- "Waiting? Play a game!" (eye-catching, top of My orders)
+@property --ph-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.play-hero {
+  --ph-a: var(--dc-violet); --ph-b: var(--dc-brand);
+  position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 8px; width: 100%;
+  margin: 4px 0 14px; padding: 14px 16px 14px; border: 0; border-radius: 22px; cursor: pointer; text-align: left; color: var(--dc-text);
+  background:
+    radial-gradient(120% 120% at 0% 0%, color-mix(in oklab, var(--ph-a) 34%, transparent), transparent 60%),
+    radial-gradient(120% 120% at 100% 100%, color-mix(in oklab, var(--ph-b) 28%, transparent), transparent 60%),
+    var(--dc-surface-2);
+  box-shadow: 0 14px 34px -14px color-mix(in oklab, var(--ph-a) 70%, transparent);
+  transition: transform var(--dc-dur) var(--dc-ease-spring);
+  // Moving gradient border.
+  &::before { content: ''; position: absolute; inset: 0; z-index: -1; padding: 2px; border-radius: inherit;
+    background: conic-gradient(from var(--ph-angle), var(--ph-a), var(--ph-b), var(--dc-cyan), var(--ph-a));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    animation: ph-spin 4s linear infinite; }
+  &:hover { transform: translateY(-2px); }
+  &:active { transform: scale(0.98); }
+  &:focus-visible { outline: 3px solid var(--dc-brand); outline-offset: 3px; }
+  &.wiggle { animation: ph-wiggle 0.9s var(--dc-ease-spring) 1; }
+}
+.ph-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ph-icons { display: flex; gap: 4px;
+  span { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; font-size: 1.3rem;
+    background: color-mix(in oklab, var(--dc-text) 8%, transparent); animation: ph-bob 2.4s ease-in-out infinite; }
+  span:nth-child(2) { animation-delay: 0.25s; } span:nth-child(3) { animation-delay: 0.5s; } }
+.ph-kicker { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; white-space: nowrap;
+  font-size: var(--dc-text-xs); font-weight: 800; color: var(--dc-success); background: color-mix(in oklab, var(--dc-success) 14%, transparent);
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dc-success); animation: ph-pulse 1.6s ease-out infinite; } }
+.ph-title { font: 700 var(--dc-text-xl) / 1.15 var(--dc-font-display); letter-spacing: -0.01em; }
+.ph-bottom { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ph-games { font-size: var(--dc-text-xs); color: var(--dc-text-muted); }
+.ph-go { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 18px;
+  border-radius: 999px; font-weight: 800; color: var(--dc-brand-ink); background: var(--dc-gradient);
+  box-shadow: 0 8px 20px -8px color-mix(in oklab, var(--dc-brand) 80%, transparent);
+  // Shine sweeping across the button every few seconds.
+  &::after { content: ''; position: absolute; inset: 0; transform: translateX(-120%);
+    background: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--dc-text) 55%, transparent) 50%, transparent 70%);
+    animation: ph-shine 3.2s ease-in-out infinite 1s; } }
+
+@keyframes ph-spin { to { --ph-angle: 360deg; } }
+@keyframes ph-bob { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-5px) rotate(-6deg); } }
+@keyframes ph-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--dc-success) 70%, transparent); }
+  100% { box-shadow: 0 0 0 8px transparent; } }
+@keyframes ph-shine { 0%, 55% { transform: translateX(-120%); } 85%, 100% { transform: translateX(120%); } }
+@keyframes ph-wiggle { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-2deg) scale(1.02); } 40% { transform: rotate(2deg) scale(1.02); }
+  60% { transform: rotate(-1deg); } 80% { transform: rotate(1deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .play-hero, .play-hero::before, .ph-icons span, .ph-kicker .dot, .ph-go::after { animation: none !important; }
+  .play-hero { transition: none; }
+}
