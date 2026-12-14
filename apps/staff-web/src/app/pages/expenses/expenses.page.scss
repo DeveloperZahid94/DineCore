@@ -1,0 +1,67 @@
+:host { display: block; }
+
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: var(--dc-space-3);
+  h1 { display: flex; align-items: center; gap: 12px; font-size: var(--dc-text-xl); }
+  p { font-size: var(--dc-text-sm); }
+  .add { margin-left: auto; min-height: 44px; } }
+.tabs { margin-bottom: var(--dc-space-4); button { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; } }
+
+// ---------------------------------------------------------------- filters
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: var(--dc-space-3) var(--dc-space-4); }
+.presets, .status { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: var(--dc-radius-pill); border: 1px solid var(--dc-border); background: var(--dc-surface);
+  button { min-height: 40px; padding: 0 14px; border: 0; border-radius: var(--dc-radius-pill); background: none; color: var(--dc-text-muted); font-weight: 800; font-size: var(--dc-text-sm); cursor: pointer; white-space: nowrap;
+    &:hover { color: var(--dc-text); } &.on { background: var(--dc-text); color: var(--dc-bg); } } }
+.dates { display: flex; gap: 8px; .dc-field { min-width: 150px; } .dc-input { min-height: 44px; } }
+.sup { min-width: 180px; .dc-select { min-height: 44px; } }
+.csv { margin-left: auto; min-height: 44px; }
+.search { flex: 1 1 220px; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 14px; border-radius: var(--dc-radius-pill);
+  border: 1px solid var(--dc-border-strong); background: var(--dc-surface); color: var(--dc-text-faint);
+  &:focus-within { border-color: color-mix(in oklab, var(--dc-brand) 55%, transparent); }
+  input { flex: 1; min-width: 0; height: 44px; border: 0; outline: 0; background: none; color: var(--dc-text); font: 600 var(--dc-text-sm) var(--dc-font-sans); } }
+
+// ---------------------------------------------------------------- summary
+.tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin: var(--dc-space-4) 0; transition: opacity var(--dc-dur); }
+.tile { --c: var(--dc-text); display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; border-radius: var(--dc-radius-md);
+  border: 1px solid var(--dc-border); background: var(--dc-glass); box-shadow: var(--dc-highlight);
+  span { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dc-text-faint); }
+  strong { font: 600 var(--dc-text-xl) / 1.2 var(--dc-font-display); font-variant-numeric: tabular-nums; color: var(--c); overflow-wrap: anywhere; }
+  small { font-size: var(--dc-text-xs); color: var(--dc-text-muted); }
+  &.ok { --c: var(--dc-success); } &.warn { --c: var(--dc-warning); } &.bad { --c: var(--dc-danger); } &.zero { --c: var(--dc-text-muted); } }
+.dim { opacity: 0.6; }
+.chip-row { margin: 0 0 var(--dc-space-3); }
+.fchip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 12px; border-radius: var(--dc-radius-pill); font-size: var(--dc-text-sm); font-weight: 700;
+  border: 1px solid color-mix(in oklab, var(--dc-brand) 45%, transparent); background: color-mix(in oklab, var(--dc-brand) 12%, transparent);
+  button { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; color: inherit; cursor: pointer;
+    &:hover { background: var(--dc-surface-2); } } }
+
+// ---------------------------------------------------------------- list
+.list { transition: opacity var(--dc-dur); }
+.pad { display: flex; flex-direction: column; gap: 8px; padding: var(--dc-space-4); }
+.sk { height: 48px; border-radius: var(--dc-radius-sm); }
+.exps {
+  tbody tr { cursor: pointer; transition: background var(--dc-dur-fast); &:hover, &:focus-visible { background: var(--dc-surface-2); outline: none; } }
+  tr.void td:not(:nth-child(3)) { color: var(--dc-text-faint); text-decoration: line-through; text-decoration-color: color-mix(in oklab, var(--dc-danger) 50%, transparent); }
+  .when { white-space: nowrap; color: var(--dc-text-muted); font-size: var(--dc-text-sm); font-variant-numeric: tabular-nums; }
+  .what { max-width: 420px; strong { display: block; } small { display: block; color: var(--dc-text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+  .strong { font-weight: 800; }
+  .owe { color: var(--dc-warning); font-weight: 800; }
+  .late { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 6px; font-size: 0.68rem; font-weight: 800;
+    color: var(--dc-danger); background: color-mix(in oklab, var(--dc-danger) 14%, transparent); }
+}
+
+// Phones: each expense becomes a compact card.
+@media (max-width: 700px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); strong { font-size: var(--dc-text-lg); } }
+  .csv { margin-left: 0; }
+  .exps { display: block;
+    thead { display: none; }
+    tbody { display: block; }
+    tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 16px; border-bottom: 1px solid var(--dc-border); }
+    td { padding: 0; border: 0; }
+    td:nth-child(2) { grid-column: 1; grid-row: 1; max-width: none; }
+    td:nth-child(4) { grid-column: 2; grid-row: 1; }
+    td:nth-child(1) { grid-column: 1; grid-row: 2; font-size: var(--dc-text-xs); }
+    td:nth-child(3) { grid-column: 1; grid-row: 3; }
+    td:nth-child(5) { grid-column: 2; grid-row: 2 / span 2; align-self: end; font-size: var(--dc-text-sm); &::before { content: 'owed '; color: var(--dc-text-faint); font-weight: 500; } }
+  }
+}

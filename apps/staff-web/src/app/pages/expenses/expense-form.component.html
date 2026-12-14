@@ -1,0 +1,155 @@
+<form class="xf" (ngSubmit)="save()" novalidate>
+  <header class="xf-head">
+    <span class="dc-icon-tile dc-icon-tile--brand"><dc-icon [name]="editing() ? 'edit' : 'wallet'" [size]="18" /></span>
+    <div><h2>{{ editing() ? 'Edit expense' : 'Add expense' }}</h2>
+      <p class="dc-faint">{{ editing() ? 'Payments are changed from the expense itself.' : 'What did you spend, and how was it paid?' }}</p></div>
+  </header>
+
+  <div class="cols">
+  <div class="col">
+  <!-- Amount -->
+  <label class="amount">
+    <span>Amount</span>
+    <span class="amount-box">
+      <small>{{ currency() }}</small>
+      <input name="amount" inputmode="decimal" autocomplete="off" placeholder="0" maxlength="14"
+             [ngModel]="amount()" (ngModelChange)="amount.set($event)" aria-label="Amount spent" />
+    </span>
+  </label>
+
+  <!-- Category -->
+  <div class="dc-field">
+    <label for="xf-cat">Category</label>
+    <input id="xf-cat" class="dc-input" name="category" list="xf-cats" maxlength="60" autocomplete="off" placeholder="e.g. Groceries"
+           [ngModel]="category()" (ngModelChange)="category.set($event)" />
+    <datalist id="xf-cats">@for (c of choices(); track c) { <option [value]="c"></option> }</datalist>
+    <div class="chips" role="group" aria-label="Common categories">
+      @for (c of quickChoices(); track c) {
+        <button type="button" class="chip" [class.on]="category().toLowerCase() === c.toLowerCase()" (click)="category.set(c)">{{ c }}</button>
+      }
+    </div>
+  </div>
+
+  <div class="row2">
+    <label class="dc-field"><span>Date</span>
+      <input class="dc-input" type="date" name="date" [max]="today()" [ngModel]="date()" (ngModelChange)="date.set($event)" /></label>
+    <label class="dc-field"><span>Bill / receipt no.</span>
+      <input class="dc-input" name="reference" maxlength="60" placeholder="Optional" [ngModel]="reference()" (ngModelChange)="reference.set($event)" /></label>
+  </div>
+
+  <!-- Supplier -->
+  <div class="dc-field">
+    <label for="xf-sup">Supplier <small>{{ owedMinor() > 0 || (editing() && amountMinor() > minor(expense()!.paid)) ? '(needed: you owe them)' : '(optional)' }}</small></label>
+    <div class="sup-row">
+      <select id="xf-sup" class="dc-select" name="supplier" [ngModel]="supplierId()" (ngModelChange)="supplierId.set($event)"
+              [disabled]="editing() && expense()!.payments.length > 0 && !!expense()!.supplierId">
+        <option value="">No supplier (shop, market…)</option>
+        @for (s of allSuppliers(); track s.id) { <option [value]="s.id">{{ s.name }}</option> }
+      </select>
+      @if (!editing()) {
+        <button type="button" class="dc-btn" (click)="addingSupplier.set(!addingSupplier())" [attr.aria-expanded]="addingSupplier()">
+          <dc-icon name="plus" [size]="16" />New</button>
+      }
+    </div>
+    @if (supplier(); as s) {
+      <p class="sup-bal">
+        @if (minor(s.owed) > 0) { <span class="owe">You owe {{ minor(s.owed) | money: currency() : locale() }}</span> }
+        @if (minor(s.advance) > 0) { <span class="adv">Advance held {{ minor(s.advance) | money: currency() : locale() }}</span> }
+        @if (!minor(s.owed) && !minor(s.advance)) { <span class="dc-faint">Nothing owed, no advance.</span> }
+      </p>
+    }
+    @if (addingSupplier()) {
+      <div class="new-sup">
+        <input class="dc-input" name="newSupName" maxlength="120" placeholder="Supplier name" aria-label="New supplier name"
+               [ngModel]="newSupplierName()" (ngModelChange)="newSupplierName.set($event)" />
+        <input class="dc-input" name="newSupPhone" maxlength="30" inputmode="tel" placeholder="Phone (optional)" aria-label="New supplier phone"
+               [ngModel]="newSupplierPhone()" (ngModelChange)="newSupplierPhone.set($event)" />
+        <button type="button" class="dc-btn dc-btn--primary" (click)="addSupplier()" [disabled]="!newSupplierName().trim()">Add</button>
+      </div>
+    }
+  </div>
+
+  <label class="dc-field"><span>Note</span>
+    <input class="dc-input" name="description" maxlength="300" placeholder="What was it for? (optional)"
+           [ngModel]="description()" (ngModelChange)="description.set($event)" /></label>
+  </div>
+
+  <div class="col side">
+
+  @if (!editing()) {
+    <!-- How it was paid -->
+    <div class="sec">
+    <span class="sec-label">How it was paid</span>
+    <fieldset class="pay">
+      <legend class="dc-sr-only">How it was paid</legend>
+      <div class="seg" role="radiogroup" aria-label="How it was paid">
+        <button type="button" role="radio" [attr.aria-checked]="payment() === 'full'" [class.on]="payment() === 'full'" (click)="setPayment('full')">
+          <dc-icon name="checkCircle" [size]="16" />Paid in full</button>
+        <button type="button" role="radio" [attr.aria-checked]="payment() === 'part'" [class.on]="payment() === 'part'" (click)="setPayment('part')">
+          <dc-icon name="split" [size]="16" />Part paid</button>
+        <button type="button" role="radio" [attr.aria-checked]="payment() === 'credit'" [class.on]="payment() === 'credit'" (click)="setPayment('credit')">
+          <dc-icon name="hourglass" [size]="16" />On credit</button>
+      </div>
+
+      @if (advanceAvail() > 0) {
+        <div class="adv-use">
+          <label class="dc-check"><input type="checkbox" name="useAdv" [ngModel]="useAdvance()" (ngModelChange)="useAdvance.set($event)" />
+            Use advance <small class="dc-faint">({{ advanceAvail() | money: currency() : locale() }} available)</small></label>
+          @if (useAdvance()) {
+            <input class="dc-input adv-amt" name="advAmt" inputmode="decimal" aria-label="Advance to use"
+                   [ngModel]="advanceAmount()" (ngModelChange)="advanceAmount.set($event)" />
+          }
+        </div>
+      }
+
+      @if (paidMinor() > 0) {
+        <div class="methods" role="radiogroup" aria-label="Paid by">
+          @for (m of methods; track m.code) {
+            <button type="button" role="radio" class="chip" [class.on]="method() === m.code" [attr.aria-checked]="method() === m.code" (click)="method.set(m.code)">
+              <dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
+          }
+        </div>
+      }
+      @if (payment() === 'part' || owedMinor() > 0) {
+        <div class="pay-row">
+          @if (payment() === 'part') {
+            <label class="dc-field"><span>Paid now</span>
+              <input class="dc-input" name="paidNow" inputmode="decimal" placeholder="0" [ngModel]="paidNow()" (ngModelChange)="paidNow.set($event)" /></label>
+          }
+          @if (owedMinor() > 0) {
+            <label class="dc-field"><span>Pay by <small>(optional)</small></span>
+              <input class="dc-input" type="date" name="due" [min]="date()" [ngModel]="dueDate()" (ngModelChange)="dueDate.set($event)" /></label>
+          }
+        </div>
+      }
+    </fieldset>
+    </div>
+
+    <dl class="sum" aria-live="polite">
+        @if (advanceMinor()) { <div><dt>From advance</dt><dd>{{ advanceMinor() | money: currency() : locale() }}</dd></div> }
+        <div><dt>Paid now</dt><dd>{{ paidMinor() | money: currency() : locale() }}</dd></div>
+        <div class="owed" [class.zero]="owedMinor() <= 0"><dt>{{ supplier() ? 'Owed to ' + supplier()!.name : 'Owed' }}</dt>
+          <dd>{{ (owedMinor() > 0 ? owedMinor() : 0) | money: currency() : locale() }}</dd></div>
+    </dl>
+  } @else {
+    <label class="dc-field"><span>Pay by <small>(optional due date)</small></span>
+      <input class="dc-input" type="date" name="due" [ngModel]="dueDate()" (ngModelChange)="dueDate.set($event)" /></label>
+  }
+
+  </div>
+  </div>
+
+  <!-- Full-width footer: what is missing on the left, buttons on the right -->
+  <footer class="xf-foot">
+    <p class="status" role="status" [class.err]="!!error()">
+      @if (error()) { <dc-icon name="alert" [size]="15" />{{ error() }} }
+      @else if (problem() && amount()) { <dc-icon name="info" [size]="15" />{{ problem() }} }
+      @else if (amountMinor()) { <dc-icon name="checkCircle" [size]="15" />Ready to save }
+    </p>
+    <div class="actions">
+      <button type="button" class="dc-btn" (click)="cancelled.emit()">Cancel</button>
+      <button type="submit" class="dc-btn dc-btn--primary" [disabled]="!!problem() || saving()">
+        <dc-icon name="save" [size]="16" />{{ saving() ? 'Saving…' : editing() ? 'Save changes' : 'Save expense' }}</button>
+    </div>
+  </footer>
+</form>

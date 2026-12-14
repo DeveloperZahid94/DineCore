@@ -27,7 +27,7 @@
         <div class="dc-empty"><span class="icon"><dc-icon name="users" [size]="40" /></span><strong>No one matches</strong></div>
       } @else {
         <ul class="people">
-          @for (s of visible(); track s.id; let i = $index) {
+          @for (s of paged(); track s.id; let i = $index) {
             <li dcReveal [dcRevealIndex]="i">
               <span class="avatar" aria-hidden="true">{{ initials(s.fullName) }}</span>
               <div class="who">
@@ -60,6 +60,10 @@
             </li>
           }
         </ul>
+        @if (visible().length > 10) {
+          <dc-pager [total]="visible().length" [page]="page()" [pageSize]="pageSize()" [sizes]="[10, 25, 50]" label="Staff pages"
+                    (pageChange)="page.set($event)" (sizeChange)="setPageSize($event)" />
+        }
       }
     </div>
   }

@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { fromMinor, toMinor } from '@dinecore/domain';
-import { CountUpDirective, IconComponent, MoneyPipe, RevealDirective, SheetComponent, SpotlightDirective } from '@dinecore/ui';
+import { CountUpDirective, IconComponent, MoneyPipe, RevealDirective, SheetComponent } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService, newIdempotencyKey } from '@dinecore/web-core';
 import { TenantFormat, debounce, opsError, rateLabel, timeIn, waitLabel, type BillDoc, type BillPart, type BillPayment, type SplitMode } from '../orders/ops-shared';
 import { ReceiptComponent } from './receipt.component';
@@ -18,7 +18,7 @@ const safeMinor = (v: string): number | null => (MONEY.test(v.trim()) ? toMinor(
 
 @Component({
   selector: 'dc-cashier-page',
-  imports: [FormsModule, MoneyPipe, SheetComponent, ReceiptComponent, IconComponent, SpotlightDirective, RevealDirective, CountUpDirective],
+  imports: [FormsModule, MoneyPipe, SheetComponent, ReceiptComponent, IconComponent, RevealDirective, CountUpDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cashier.page.html',
   styleUrl: './cashier.page.scss',
@@ -71,6 +71,30 @@ export class CashierPage {
     }),
   );
   protected readonly selected = computed(() => this.queue().find((q) => q.sessionId === this.selectedId()) ?? null);
+
+  /** Queue filter: everything, tables asking for the bill (not yet paid), or paid tables waiting to be closed. */
+  protected readonly filter = signal<'all' | 'asked' | 'paid'>('all');
+  protected readonly counts = computed(() => {
+    const q = this.queue();
+    return {
+      all: q.length,
+      asked: q.filter((x) => x.billRequestedAt && x.bill?.status !== 'paid').length,
+      paid: q.filter((x) => x.bill?.status === 'paid').length,
+    };
+  });
+  protected readonly shown = computed(() => {
+    const f = this.filter();
+    return this.sorted().filter((x) =>
+      f === 'all' ? true : f === 'paid' ? x.bill?.status === 'paid' : !!x.billRequestedAt && x.bill?.status !== 'paid');
+  });
+  /** Still to collect across open bills (bill balance, or the running total before a bill exists). */
+  protected readonly toCollectMinor = computed(() =>
+    this.queue().reduce((s, x) => s + (x.bill ? toMinor(x.bill.remaining) : toMinor(x.subtotal)), 0));
+
+  /** What a table owes now: the bill balance once issued, else the running total (before taxes). */
+  protected dueOf(q: QueueItem) {
+    return q.bill ? toMinor(q.bill.status === 'paid' ? q.bill.total : q.bill.remaining) : toMinor(q.subtotal);
+  }
 
   protected readonly amountMinor = computed(() => safeMinor(this.amount()));
   protected readonly tenderedMinor = computed(() => safeMinor(this.tendered()));

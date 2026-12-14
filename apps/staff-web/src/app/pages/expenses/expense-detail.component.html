@@ -1,0 +1,103 @@
+@let e = expense();
+<div class="xd">
+  <header class="xd-head">
+    <div>
+      <p class="cat">{{ e.category }}@if (e.supplier) { · {{ e.supplier }} }</p>
+      <h2>{{ minor(e.amount) | money: currency() : locale() }}</h2>
+      <p class="dc-faint">{{ e.date }}@if (e.reference) { · No. {{ e.reference }} } · {{ e.branch }}</p>
+    </div>
+    <span class="dc-badge {{ status[e.status].badge }}">{{ status[e.status].label }}</span>
+  </header>
+
+  @if (e.status === 'void') {
+    <p class="dc-alert">Voided {{ when(e.voidedAt) }}@if (e.voidedBy) { by {{ e.voidedBy }} }: “{{ e.voidReason }}”</p>
+  } @else {
+    <div class="progress" role="img" [attr.aria-label]="paidPct() + '% paid'">
+      <div class="bar"><span [style.width.%]="paidPct()"></span></div>
+      <div class="nums">
+        <span>Paid <strong>{{ minor(e.paid) | money: currency() : locale() }}</strong></span>
+        <span [class.owe]="dueMinor() > 0">Owed <strong>{{ dueMinor() | money: currency() : locale() }}</strong></span>
+      </div>
+      @if (e.dueDate && dueMinor() > 0) {
+        <p class="due" [class.late]="e.overdue"><dc-icon [name]="e.overdue ? 'warning' : 'calendarClock'" [size]="14" />
+          {{ e.overdue ? 'Overdue since ' + e.dueDate : 'Pay by ' + e.dueDate }}</p>
+      }
+    </div>
+  }
+
+  @if (e.description) { <p class="desc">{{ e.description }}</p> }
+
+  <!-- Record a payment -->
+  @if (canManage() && open()) {
+    <form class="pay" (ngSubmit)="pay()" novalidate>
+      <h3>Record a payment</h3>
+      <div class="methods" role="radiogroup" aria-label="Paid by">
+        @if (advanceMinor() > 0) {
+          <button type="button" role="radio" class="chip adv" [class.on]="payMethod() === 'advance'" [attr.aria-checked]="payMethod() === 'advance'"
+                  (click)="setMethod('advance')"><dc-icon name="coins" [size]="15" />Advance · {{ advanceMinor() | money: currency() : locale() }}</button>
+        }
+        @for (m of methods; track m.code) {
+          <button type="button" role="radio" class="chip" [class.on]="payMethod() === m.code" [attr.aria-checked]="payMethod() === m.code"
+                  (click)="setMethod(m.code)"><dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
+        }
+      </div>
+      <div class="pay-row">
+        <label class="dc-field"><span>Amount</span>
+          <span class="amt"><input class="dc-input" name="amt" inputmode="decimal" [ngModel]="payAmount()" (ngModelChange)="payAmount.set($event)" />
+            <button type="button" class="dc-btn dc-btn--sm" (click)="payAll()">All</button></span></label>
+        <label class="dc-field"><span>Date</span>
+          <input class="dc-input" type="date" name="day" [max]="today()" [ngModel]="payDate()" (ngModelChange)="payDate.set($event)" /></label>
+      </div>
+      <label class="dc-field"><span>Note</span>
+        <input class="dc-input" name="note" maxlength="200" placeholder="Optional (cheque no., who paid…)" [ngModel]="payNote()" (ngModelChange)="payNote.set($event)" /></label>
+      @if (payProblem() && payAmount()) { <p class="hint">{{ payProblem() }}</p> }
+      <button type="submit" class="dc-btn dc-btn--primary dc-btn--block" [disabled]="!!payProblem() || paying()">
+        <dc-icon name="check" [size]="16" />{{ paying() ? 'Saving…' : 'Record payment' }}</button>
+    </form>
+  }
+
+  <!-- Payments -->
+  <section>
+    <h3 class="sub">Payments</h3>
+    @if (!e.payments.length) {
+      <p class="dc-faint small">Nothing paid yet.</p>
+    } @else {
+      <ul class="pays">
+        @for (p of e.payments; track p.id) {
+          <li [class.void]="p.voidedAt">
+            <span class="m"><dc-icon [name]="p.method === 'advance' ? 'coins' : p.method === 'bank' ? 'building' : p.method === 'card' ? 'card' : p.method === 'wallet' ? 'wallet' : 'cash'" [size]="15" /></span>
+            <span class="t"><strong>{{ minor(p.amount) | money: currency() : locale() }}</strong> · {{ methodLabel(p.method) }}
+              <small>{{ p.paidOn }}@if (p.by) { · {{ p.by }} }@if (p.note) { · {{ p.note }} }</small>
+              @if (p.voidedAt) { <small class="vr">Voided: {{ p.voidReason }}</small> }</span>
+            @if (canManage() && !p.voidedAt && e.status !== 'void') {
+              <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="askVoidPayment(p.id, p.amount)" [attr.aria-label]="'Void payment of ' + p.amount">Void</button>
+            }
+          </li>
+        }
+      </ul>
+    }
+  </section>
+
+  <p class="dc-faint small">Added by {{ e.createdBy ?? '—' }} · {{ when(e.createdAt) }}</p>
+
+  @if (voiding(); as v) {
+    <form class="void-box" (ngSubmit)="confirmVoid()" novalidate>
+      <strong>{{ v.kind === 'expense' ? 'Void this expense?' : 'Void this payment of ' + v.label + '?' }}</strong>
+      <p class="dc-faint small">{{ v.kind === 'expense' ? 'Its payments are voided too; money taken from an advance goes back to the advance.' : 'The amount becomes owed again.' }}</p>
+      <label class="dc-field"><span>Reason</span>
+        <input class="dc-input" name="reason" maxlength="300" placeholder="e.g. Entered twice" [ngModel]="reason()" (ngModelChange)="reason.set($event)" /></label>
+      <div class="row">
+        <button type="button" class="dc-btn" (click)="voiding.set(null)">Keep</button>
+        <button type="submit" class="dc-btn dc-btn--danger" [disabled]="reason().trim().length < 3 || busy()">{{ busy() ? 'Voiding…' : 'Void' }}</button>
+      </div>
+    </form>
+  }
+
+  <div class="actions">
+    @if (canManage() && e.status !== 'void') {
+      <button type="button" class="dc-btn" (click)="edit.emit()"><dc-icon name="edit" [size]="15" />Edit</button>
+      <button type="button" class="dc-btn dc-btn--danger" (click)="askVoidExpense()"><dc-icon name="ban" [size]="15" />Void</button>
+    }
+    <button type="button" class="dc-btn close" (click)="closed.emit()">Close</button>
+  </div>
+</div>

@@ -6,6 +6,7 @@ import {
   aiDescribeSchema,
   areaSchema,
   areaUpdateSchema,
+  auditPageQuerySchema,
   availabilitySchema,
   branchSettingsSchema,
   categorySchema,
@@ -155,6 +156,10 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     res.status(204).end();
   });
 
+  r.get('/audit/page', requirePermission('audit.read'), async (req, res) => {
+    const p = auditPageQuerySchema.parse(req.query);
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.audit_page', [p.q || null, p.actions ? p.actions.split(',').filter(Boolean) : null, p.from ?? null, p.to ?? null, p.limit, p.offset])));
+  });
   r.get('/audit', requirePermission('audit.read'), async (req, res) => {
     const before = typeof req.query['before'] === 'string' ? new Date(req.query['before']) : null;
     const items = await db.tenant(T(req), (q) =>

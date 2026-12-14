@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { toE164 } from '@dinecore/domain';
 import { API_URL, ToastService, errorCode, errorMessage } from '@dinecore/web-core';
-import { IconComponent } from '@dinecore/ui';
+import { IconComponent, PagerComponent } from '@dinecore/ui';
 
 type Provider = 'meta' | 'twilio' | 'dev';
 type Kind = 'order_confirmed' | 'order_ready' | 'order_cancelled' | 'receipt' | 'reservation_confirmed' | 'reservation_cancelled';
@@ -33,7 +33,7 @@ const STATUS_BADGE: Record<LogRow['status'], string> = {
  */
 @Component({
   selector: 'dc-whatsapp-settings',
-  imports: [FormsModule, IconComponent],
+  imports: [FormsModule, IconComponent, PagerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (doc(); as d) {
@@ -152,8 +152,14 @@ const STATUS_BADGE: Record<LogRow['status'], string> = {
       </div>
 
       <section class="dc-card dc-card--flush log">
-        <header class="log-head"><h3>Message log</h3>
-          <button type="button" class="dc-btn dc-btn--sm dc-btn--ghost" (click)="loadLog()"><dc-icon name="refresh" [size]="14" />Refresh</button></header>
+        <header class="log-head"><h3>Message log <span class="dc-faint">{{ logTotal() }}</span></h3>
+          <div class="log-tools">
+            <select class="dc-select log-filter" [ngModel]="logStatus()" (ngModelChange)="logStatus.set($event); logPage.set(1); loadLog()" aria-label="Show messages">
+              <option value="">All messages</option><option value="sent">Sent</option><option value="failed">Failed</option>
+              <option value="queued">Waiting</option><option value="skipped">Skipped (no consent)</option>
+            </select>
+            <button type="button" class="dc-btn dc-btn--sm dc-btn--ghost" (click)="loadLog()"><dc-icon name="refresh" [size]="14" />Refresh</button>
+          </div></header>
         @if (!log().length) {
           <p class="dc-faint pad">No messages yet.</p>
         } @else {
@@ -172,6 +178,8 @@ const STATUS_BADGE: Record<LogRow['status'], string> = {
               </tbody>
             </table>
           </div>
+          <dc-pager [total]="logTotal()" [page]="logPage()" [pageSize]="logSize()" [sizes]="[25, 50, 100]" label="Message log pages"
+                    (pageChange)="logPage.set($event); loadLog()" (sizeChange)="logSize.set($event); logPage.set(1); loadLog()" />
         }
       </section>
     } @else if (error()) {
@@ -217,7 +225,8 @@ const STATUS_BADGE: Record<LogRow['status'], string> = {
     .test { display: flex; flex-direction: column; gap: var(--dc-space-3); }
     .how ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--dc-text-muted); font-size: var(--dc-text-sm); }
     .log { margin-top: var(--dc-space-4); }
-    .log-head { display: flex; align-items: center; justify-content: space-between; padding: var(--dc-space-4) var(--dc-space-5) 0; }
+    .log-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: var(--dc-space-4) var(--dc-space-5) 0; }
+    .log-tools { display: flex; gap: 6px; align-items: center; } .log-filter { min-height: 40px; width: auto; }
     .pad { padding: var(--dc-space-4) var(--dc-space-5) var(--dc-space-5); }
     .err { display: block; color: var(--dc-danger); max-width: 360px; }
   `,
@@ -231,6 +240,10 @@ export class WhatsAppSettingsComponent implements OnInit {
   protected readonly badge = STATUS_BADGE;
   protected readonly doc = signal<Settings | null>(null);
   protected readonly log = signal<LogRow[]>([]);
+  protected readonly logTotal = signal(0);
+  protected readonly logPage = signal(1);
+  protected readonly logSize = signal(25);
+  protected readonly logStatus = signal('');
   protected readonly error = signal('');
   protected readonly saving = signal(false);
   protected readonly testing = signal(false);
@@ -271,7 +284,11 @@ export class WhatsAppSettingsComponent implements OnInit {
 
   async loadLog() {
     try {
-      this.log.set((await firstValueFrom(this.http.get<{ items: LogRow[] }>(`${this.api}/api/v1/whatsapp-messages`))).items);
+      const params: Record<string, string> = { limit: String(this.logSize()), offset: String((this.logPage() - 1) * this.logSize()) };
+      if (this.logStatus()) params['status'] = this.logStatus();
+      const res = await firstValueFrom(this.http.get<{ items: LogRow[]; total: number }>(`${this.api}/api/v1/whatsapp-messages`, { params }));
+      this.log.set(res.items);
+      this.logTotal.set(res.total);
     } catch {
       /* the settings error already explains it */
     }

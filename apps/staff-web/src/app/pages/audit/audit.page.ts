@@ -1,10 +1,11 @@
-import { IconComponent, RevealDirective, type IconName } from '@dinecore/ui';
-import { HttpClient, HttpParams } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { IconComponent, PagerComponent, RevealDirective, type IconName } from '@dinecore/ui';
+import { HttpClient } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DatePipe, JsonPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { API_URL, BranchStore, errorMessage } from '@dinecore/web-core';
+import { debounce } from '../orders/ops-shared';
 
 interface AuditEntry {
   id: string; action: string; entityType: string; entityId: string | null; actorType: string; actorName: string | null;
@@ -41,7 +42,7 @@ const ICON_BY_PREFIX: [string, IconName][] = [
 
 @Component({
   selector: 'dc-audit-page',
-  imports: [FormsModule, DatePipe, JsonPipe, IconComponent, RevealDirective],
+  imports: [FormsModule, DatePipe, JsonPipe, IconComponent, RevealDirective, PagerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './audit.page.html',
   styleUrl: './audit.page.scss',
@@ -53,19 +54,53 @@ export class AuditPage {
 
   protected readonly entries = signal<AuditEntry[]>([]);
   protected readonly loading = signal(false);
-  protected readonly done = signal(false);
   protected readonly error = signal('');
   protected readonly filter = signal('');
+  protected readonly from = signal('');
+  protected readonly to = signal('');
   protected readonly open = signal<string | null>(null);
-
-  protected readonly visible = computed(() => {
-    const q = this.filter().trim().toLowerCase();
-    return this.entries().filter((e) => !q || e.action.includes(q) || this.label(e.action).toLowerCase().includes(q) || (e.actorName ?? '').toLowerCase().includes(q));
-  });
+  protected readonly total = signal(0);
+  protected readonly page = signal(1);
+  protected readonly pageSize = signal(50);
+  /** The server searches every entry; this is the current page. */
+  protected readonly visible = computed(() => this.entries());
+  private seq = 0;
   private readonly branchName = computed(() => new Map(this.branches.branches().map((b) => [b.id, b.name])));
 
   constructor() {
+    const later = debounce(() => this.reload(), 300);
+    let first = true;
+    effect(() => {
+      this.filter();
+      this.from();
+      this.to();
+      if (first) {
+        first = false;
+        untracked(() => this.reload());
+        return;
+      }
+      untracked(later);
+    });
+  }
+
+  protected reload() {
+    this.page.set(1);
     void this.more();
+  }
+
+  protected goPage(p: number) {
+    this.page.set(p);
+    void this.more();
+  }
+
+  protected setPageSize(n: number) {
+    this.pageSize.set(n);
+    this.reload();
+  }
+
+  protected clearDates() {
+    this.from.set('');
+    this.to.set('');
   }
 
   protected label(action: string) {
@@ -87,20 +122,33 @@ export class AuditPage {
     return e.data && Object.keys(e.data).length > 0;
   }
 
+  /** Loads the current page (search, dates and paging all run on the server). */
   async more() {
-    if (this.loading() || this.done()) return;
+    const seq = ++this.seq;
     this.loading.set(true);
     try {
-      const last = this.entries().at(-1);
-      const params = last ? new HttpParams().set('before', last.createdAt) : undefined;
-      const res = await firstValueFrom(this.http.get<{ items: AuditEntry[] }>(`${this.api}/api/v1/audit`, { params }));
-      this.entries.update((e) => [...e, ...res.items]);
-      if (res.items.length < 100) this.done.set(true);
+      const q = this.filter().trim();
+      const params: Record<string, string> = { limit: String(this.pageSize()), offset: String((this.page() - 1) * this.pageSize()) };
+      if (q) {
+        params['q'] = q;
+        // On-screen names ("Table opened") are not stored; send the matching action codes too.
+        const ql = q.toLowerCase();
+        const codes = Object.entries(LABELS).filter(([, l]) => l.toLowerCase().includes(ql)).map(([c]) => c);
+        if (codes.length) params['actions'] = codes.slice(0, 50).join(',');
+      }
+      // Dates are the user's local days.
+      if (this.from()) params['from'] = new Date(`${this.from()}T00:00:00`).toISOString();
+      if (this.to()) params['to'] = new Date(new Date(`${this.to()}T00:00:00`).getTime() + 86_400_000).toISOString();
+      const res = await firstValueFrom(this.http.get<{ items: AuditEntry[]; total: number }>(`${this.api}/api/v1/audit/page`, { params }));
+      if (seq !== this.seq) return;
+      this.entries.set(res.items);
+      this.total.set(res.total);
+      this.open.set(null);
       this.error.set('');
     } catch (err) {
-      this.error.set(errorMessage(err));
+      if (seq === this.seq) this.error.set(errorMessage(err));
     } finally {
-      this.loading.set(false);
+      if (seq === this.seq) this.loading.set(false);
     }
   }
 

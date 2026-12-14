@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
-import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, PagerComponent, SheetComponent } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService } from '@dinecore/web-core';
 import { ORDER_STATUS, TICKET_STATUS, TenantFormat, debounce, opsError, timeIn, waitLabel, type OrderDoc, readyItems } from './ops-shared';
 
@@ -11,7 +11,7 @@ type Scope = 'active' | 'today' | 'all';
 
 @Component({
   selector: 'dc-orders-page',
-  imports: [FormsModule, MoneyPipe, SheetComponent, IconComponent],
+  imports: [FormsModule, MoneyPipe, SheetComponent, IconComponent, PagerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './orders.page.html',
   styleUrl: './orders.page.scss',
@@ -42,11 +42,11 @@ export class OrdersPage {
   protected readonly cancelling = signal(false);
   protected readonly reason = signal('');
 
-  protected readonly filtered = computed(() => {
-    const q = this.search().trim().toLowerCase().replace(/^#/, '');
-    if (!q) return this.orders();
-    return this.orders().filter((o) => String(o.orderNumber) === q || o.tableLabel.toLowerCase().includes(q) || String(o.orderNumber).startsWith(q));
-  });
+  /** The server searches every order ("#12" = order 12; "5" = table 5 or order 5) and returns one page. */
+  protected readonly filtered = computed(() => this.orders());
+  protected readonly total = signal(0);
+  protected readonly page = signal(1);
+  protected readonly pageSize = signal(25);
 
   private seq = 0;
 
@@ -69,8 +69,22 @@ export class OrdersPage {
       this.scope();
       untracked(() => {
         this.loading.set(true);
+        this.page.set(1);
         void this.load();
       });
+    });
+    const searchLater = debounce(() => {
+      this.page.set(1);
+      void this.load();
+    }, 300);
+    let firstSearch = true;
+    effect(() => {
+      this.search();
+      if (firstSearch) {
+        firstSearch = false;
+        return;
+      }
+      untracked(searchLater);
     });
   }
 
@@ -79,17 +93,39 @@ export class OrdersPage {
     if (!b) return;
     const seq = ++this.seq;
     try {
+      const params: Record<string, string> = {
+        scope: this.scope(), limit: String(this.pageSize()), offset: String((this.page() - 1) * this.pageSize()),
+      };
+      if (this.search().trim()) params['q'] = this.search().trim();
       const res = await firstValueFrom(
-        this.http.get<{ items: OrderDoc[] }>(`${this.api}/api/v1/branches/${b}/orders`, { params: { scope: this.scope() } }),
+        this.http.get<{ items: OrderDoc[]; total: number }>(`${this.api}/api/v1/branches/${b}/orders/page`, { params }),
       );
       if (seq !== this.seq) return;
       this.orders.set(res.items);
+      this.total.set(res.total);
+      // A page emptied by new activity (e.g. orders finished) falls back to the last page.
+      if (!res.items.length && res.total > 0 && this.page() > 1) {
+        this.page.set(Math.ceil(res.total / this.pageSize()));
+        void this.load();
+      }
       this.error.set('');
     } catch (err) {
       if (seq === this.seq) this.error.set(opsError(err));
     } finally {
       if (seq === this.seq) this.loading.set(false);
     }
+  }
+
+  protected goPage(p: number) {
+    this.page.set(p);
+    this.loading.set(true);
+    void this.load();
+  }
+
+  protected setPageSize(n: number) {
+    this.pageSize.set(n);
+    this.page.set(1);
+    void this.load();
   }
 
   protected time(iso: string | null) {

@@ -1,91 +1,91 @@
-<section class="dc-page">
-  <header class="dc-page-head">
-    <div class="head-title">
-      <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="wallet" [size]="24" /></span>
-      <div>
-        <h1>Cashier</h1>
-        <p>{{ queue().length }} open table{{ queue().length === 1 ? '' : 's' }}</p>
-      </div>
-    </div>
+<section class="cash">
+  <header class="cash-head">
+    <h1><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="wallet" [size]="18" /></span>Cashier</h1>
+    <ul class="sum" aria-label="Summary">
+      <li><b>{{ counts().all }}</b> open {{ counts().all === 1 ? 'table' : 'tables' }}</li>
+      <li [class.hot]="counts().asked > 0"><b>{{ counts().asked }}</b> asking for the bill</li>
+      <li><b>{{ toCollectMinor() | money: fmt.currency() : fmt.locale() }}</b> to collect</li>
+    </ul>
   </header>
 
   @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
 
   <div class="layout" [class.has-selection]="!!selected()">
-    <!-- Queue -->
+    <!-- 1. Queue -->
     <aside class="queue" aria-label="Tables to settle">
-      @if (loading()) {
-        @for (i of [1, 2, 3]; track i) { <div class="dc-skeleton sk"></div> }
-      } @else {
-        @for (q of sorted(); track q.sessionId; let i = $index) {
-          <button type="button" dcSpotlight dcReveal [dcRevealIndex]="i" class="q" [class.on]="q.sessionId === selectedId()" [class.requested]="!!q.billRequestedAt" (click)="select(q.sessionId)"
-                  [attr.aria-current]="q.sessionId === selectedId() ? 'true' : null">
-            <span class="q-table">{{ q.tableLabel }}</span>
-            <span class="q-body">
-              <span class="q-total">{{ minor(q.subtotal) | money: fmt.currency() : fmt.locale() }}</span>
-              <span class="q-meta">
-                @if (q.bill?.status === 'paid') {
-                  <span class="dc-badge dc-badge--success">Paid · close table</span>
-                } @else if (q.billRequestedAt) {
-                  <span class="dc-badge dc-badge--brand">Bill requested · {{ wait(q.billRequestedAt) }}</span>
-                } @else if (q.bill) {
-                  <span class="dc-badge dc-badge--info">Bill {{ q.bill.billNumber }}</span>
-                } @else {
-                  <span class="dc-faint">Seated {{ wait(q.openedAt) }}</span>
-                }
-                @if (q.inProgress) { <span class="dc-badge dc-badge--warning">{{ q.inProgress }} in progress</span> }
+      <div class="q-filter" role="group" aria-label="Show">
+        <button type="button" [class.on]="filter() === 'all'" [attr.aria-pressed]="filter() === 'all'" (click)="filter.set('all')">All <span>{{ counts().all }}</span></button>
+        <button type="button" [class.on]="filter() === 'asked'" [attr.aria-pressed]="filter() === 'asked'" (click)="filter.set('asked')">Bill asked <span>{{ counts().asked }}</span></button>
+        <button type="button" [class.on]="filter() === 'paid'" [attr.aria-pressed]="filter() === 'paid'" (click)="filter.set('paid')">Paid <span>{{ counts().paid }}</span></button>
+      </div>
+      <div class="q-list">
+        @if (loading()) {
+          @for (i of [1, 2, 3, 4]; track i) { <div class="dc-skeleton sk"></div> }
+        } @else {
+          @for (q of shown(); track q.sessionId; let i = $index) {
+            <button type="button" dcReveal [dcRevealIndex]="i" class="q" [class.on]="q.sessionId === selectedId()"
+                    [attr.data-state]="q.bill?.status === 'paid' ? 'paid' : q.billRequestedAt ? 'asked' : q.bill ? 'billed' : 'seated'"
+                    (click)="select(q.sessionId)" [attr.aria-current]="q.sessionId === selectedId() ? 'true' : null"
+                    [attr.title]="'Table ' + q.tableLabel + ' · ' + (dueOf(q) | money: fmt.currency() : fmt.locale())">
+              <span class="q-table">{{ q.tableLabel }}</span>
+              <span class="q-body">
+                <span class="q-total">{{ dueOf(q) | money: fmt.currency() : fmt.locale() }}@if (!q.bill) { <small>so far</small> }</span>
+                <span class="q-meta">
+                  @if (q.bill?.status === 'paid') { <span class="st paid">Paid · close table</span> }
+                  @else if (q.billRequestedAt) { <span class="st asked">Bill asked</span> }
+                  @else if (q.bill) { <span class="st billed">Bill {{ q.bill.billNumber }}</span> }
+                  @else { <span class="st">Seated</span> }
+                  @if (q.bill?.parts?.length && q.bill.status !== 'paid') { <span class="st split-n" title="Split bill"><dc-icon name="split" [size]="11" />{{ q.bill!.parts!.length }}</span> }
+                  @if (q.inProgress) { <span class="st cooking" [attr.title]="q.inProgress + ' still in the kitchen'"><dc-icon name="chef" [size]="11" />{{ q.inProgress }}</span> }
+                </span>
               </span>
-            </span>
-          </button>
-        } @empty {
-          <div class="dc-empty"><span class="icon"><dc-icon name="wallet" [size]="40" /></span><strong>No open tables</strong><p>Bill requests appear here in real time.</p></div>
+              <span class="q-time">{{ wait(q.billRequestedAt ?? q.openedAt) }}</span>
+            </button>
+          } @empty {
+            <div class="dc-empty"><span class="icon"><dc-icon name="wallet" [size]="36" /></span><strong>{{ filter() === 'all' ? 'No open tables' : 'Nothing here' }}</strong>
+              <p>{{ filter() === 'all' ? 'Bill requests appear here in real time.' : 'Try “All”.' }}</p></div>
+          }
         }
-      }
+      </div>
     </aside>
 
-    <!-- Bill -->
-    <section class="bill-pane" aria-live="polite">
-      @if (selected(); as q) {
+    @if (selected(); as q) {
+      <!-- 2. The bill -->
+      <section class="bill-col" aria-live="polite">
         <div class="pane-head">
           <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm back" (click)="select(null)"><dc-icon name="arrowRight" [size]="14" class="flip" />Tables</button>
-          <h2><span class="dc-icon-tile"><dc-icon name="chair" [size]="18" /></span>Table {{ q.tableLabel }}</h2>
-          <button type="button" class="dc-btn dc-btn--sm" [disabled]="billBusy() || bill()?.status === 'paid'" (click)="generate()">
-            <dc-icon [name]="bill() ? 'refresh' : 'calculator'" [size]="15" />{{ billBusy() ? 'Calculating…' : bill() ? 'Refresh bill' : 'Generate bill' }}
-          </button>
+          <h2>Table {{ q.tableLabel }}</h2>
+          <div class="head-actions">
+            @if (bill(); as b) {
+              <button type="button" class="dc-btn dc-btn--sm" (click)="printReceipt()"><dc-icon name="print" [size]="15" />{{ b.status === 'paid' ? 'Receipt' : 'Print' }}</button>
+              @if (b.status === 'open' && auth.can('bill.manage') && !hasCompletedPayments()) {
+                <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm danger" (click)="askVoid()"><dc-icon name="ban" [size]="15" />Void</button>
+              }
+            }
+            <button type="button" class="dc-btn dc-btn--sm" [disabled]="billBusy() || bill()?.status === 'paid'" (click)="generate()">
+              <dc-icon [name]="bill() ? 'refresh' : 'calculator'" [size]="15" />{{ billBusy() ? 'Calculating…' : bill() ? 'Refresh' : 'Generate bill' }}
+            </button>
+          </div>
         </div>
 
-        @if (q.inProgress && !bill()) {
-          <p class="dc-alert dc-alert--info">{{ q.inProgress }} order(s) are still in the kitchen or waiting to be served.</p>
+        @if (q.inProgress) {
+          <p class="dc-alert dc-alert--info small-alert"><dc-icon name="chef" [size]="15" /> {{ q.inProgress }} order(s) still in the kitchen or waiting to be served.</p>
         }
 
         @if (bill(); as b) {
           <article class="bill">
             <header class="b-head">
-              <div class="b-brand">
-                <span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="receipt" [size]="18" /></span>
-                <div>
-                  <p class="dc-faint small">{{ b.restaurantName }} · {{ b.branchName }}</p>
-                  <strong class="b-no">{{ b.billNumber }}</strong>
-                </div>
+              <div>
+                <p class="dc-faint small">{{ b.restaurantName }} · {{ b.branchName }}</p>
+                <strong class="b-no">{{ b.billNumber }}</strong>
               </div>
-              <span class="dc-badge" [class.dc-badge--success]="b.status === 'paid'" [class.dc-badge--info]="b.status === 'open'">{{ b.status }}</span>
+              <span class="dc-badge" [class.dc-badge--success]="b.status === 'paid'" [class.dc-badge--info]="b.status === 'open'">{{ b.status === 'paid' ? 'Paid' : 'Open' }}</span>
             </header>
-
-            <div class="dc-table-wrap">
-              <table class="dc-table items">
-                <thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>
-                <tbody>
-                  @for (i of b.items; track $index) {
-                    <tr>
-                      <td>{{ i.description }}</td>
-                      <td class="num">{{ i.quantity }}</td>
-                      <td class="num">{{ minor(i.lineTotal) | money: b.currency : b.locale }}</td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
-
+            <ul class="lines">
+              @for (i of b.items; track $index) {
+                <li><span class="qty">{{ i.quantity }}×</span><span class="desc">{{ i.description }}</span><span class="amt">{{ minor(i.lineTotal) | money: b.currency : b.locale }}</span></li>
+              }
+            </ul>
             <div class="perf" aria-hidden="true"></div>
             <dl class="totals">
               <div><dt>Subtotal</dt><dd>{{ minor(b.subtotal) | money: b.currency : b.locale }}</dd></div>
@@ -93,11 +93,13 @@
                 <div [class.incl]="c.included"><dt>{{ c.name }} {{ rate(c.rate) }}%@if (c.included) { (incl.) }</dt><dd>{{ minor(c.amount) | money: b.currency : b.locale }}</dd></div>
               }
               <div class="grand"><dt>Total</dt><dd>{{ minor(b.total) | money: b.currency : b.locale }}</dd></div>
-              <div><dt>Paid</dt><dd>{{ minor(b.paid) | money: b.currency : b.locale }}</dd></div>
-              <div class="due"><dt>Balance</dt><dd>{{ minor(b.remaining) | money: b.currency : b.locale }}</dd></div>
+              @if (minor(b.paid) > 0) {
+                <div><dt>Paid</dt><dd>{{ minor(b.paid) | money: b.currency : b.locale }}</dd></div>
+                <div class="due"><dt>Balance</dt><dd>{{ minor(b.remaining) | money: b.currency : b.locale }}</dd></div>
+              }
             </dl>
-
             @if (b.payments.length) {
+              <h3 class="pay-title">Payments</h3>
               <ul class="payments">
                 @for (p of b.payments; track p.id) {
                   <li [class.reversed]="p.status === 'reversed'">
@@ -112,7 +114,20 @@
               </ul>
             }
           </article>
+          <dc-receipt [bill]="b" />
+        } @else if (!billBusy()) {
+          <div class="dc-empty no-bill">
+            <span class="icon"><dc-icon name="receipt" [size]="40" /></span>
+            <strong>No bill yet</strong>
+            <p>Running total {{ minor(q.subtotal) | money: fmt.currency() : fmt.locale() }} before taxes. Generate the bill when the guests are ready.</p>
+            <button type="button" class="dc-btn dc-btn--primary" [disabled]="billBusy()" (click)="generate()"><dc-icon name="calculator" [size]="16" />Generate bill</button>
+          </div>
+        }
+      </section>
 
+      <!-- 3. Collect -->
+      <aside class="pay-col" aria-label="Collect payment">
+        @if (bill(); as b) {
           @if (b.splitAllowed && b.status === 'open') {
             <section class="dc-card split" aria-label="Split the bill">
               <header class="split-head">
@@ -123,22 +138,24 @@
                 <p class="dc-faint small">Payment has started, so the split is fixed. Reverse the payment to change it.</p>
               } @else {
                 <div class="split-modes" role="group" aria-label="How to split">
-                  <button type="button" class="mode" [class.on]="!b.splitMode" [disabled]="splitBusy()" (click)="setSplit('none')">
-                    <dc-icon name="receipt" [size]="18" /><strong>One bill</strong><small>Whole table</small></button>
-                  <div class="mode stepper" [class.on]="b.splitMode === 'equal'">
-                    <button type="button" class="mode-main" [disabled]="splitBusy()" (click)="setSplit('equal')">
-                      <dc-icon name="users" [size]="18" /><strong>Equally</strong><small>Between {{ splitN() }}</small></button>
-                    <span class="steps">
-                      <button type="button" aria-label="Fewer people" (click)="stepN(-1)" [disabled]="splitN() <= 2"><dc-icon name="minus" [size]="14" /></button>
-                      <b>{{ splitN() }}</b>
-                      <button type="button" aria-label="More people" (click)="stepN(1)" [disabled]="splitN() >= 20"><dc-icon name="plus" [size]="14" /></button>
-                    </span>
-                  </div>
-                  <button type="button" class="mode" [class.on]="b.splitMode === 'by_guest'" [disabled]="splitBusy()" (click)="setSplit('by_guest')">
-                    <dc-icon name="user" [size]="18" /><strong>By phone</strong><small>Each pays their own</small></button>
-                  <button type="button" class="mode" [class.on]="b.splitMode === 'custom'" [disabled]="splitBusy()" (click)="openCustom()">
-                    <dc-icon name="edit" [size]="18" /><strong>Custom</strong><small>Type amounts</small></button>
+                  <button type="button" class="mode" [class.on]="!b.splitMode" [attr.aria-pressed]="!b.splitMode" [disabled]="splitBusy()" (click)="setSplit('none')">
+                    <dc-icon name="receipt" [size]="16" /><strong>One bill</strong></button>
+                  <button type="button" class="mode" [class.on]="b.splitMode === 'equal'" [attr.aria-pressed]="b.splitMode === 'equal'" [disabled]="splitBusy()" (click)="setSplit('equal')">
+                    <dc-icon name="users" [size]="16" /><strong>Equally</strong></button>
+                  <button type="button" class="mode" [class.on]="b.splitMode === 'by_guest'" [attr.aria-pressed]="b.splitMode === 'by_guest'" [disabled]="splitBusy()" (click)="setSplit('by_guest')">
+                    <dc-icon name="user" [size]="16" /><strong>By phone</strong></button>
+                  <button type="button" class="mode" [class.on]="b.splitMode === 'custom' || customOpen()" [attr.aria-pressed]="b.splitMode === 'custom'" [disabled]="splitBusy()" (click)="openCustom()">
+                    <dc-icon name="edit" [size]="16" /><strong>Custom</strong></button>
                 </div>
+                @if (b.splitMode === 'equal') {
+                  <div class="people" role="group" aria-label="Number of people">
+                    <span>Split between</span>
+                    <button type="button" aria-label="Fewer people" (click)="stepN(-1); setSplit('equal')" [disabled]="splitN() <= 2 || splitBusy()"><dc-icon name="minus" [size]="14" /></button>
+                    <b>{{ splitN() }}</b>
+                    <button type="button" aria-label="More people" (click)="stepN(1); setSplit('equal')" [disabled]="splitN() >= 20 || splitBusy()"><dc-icon name="plus" [size]="14" /></button>
+                    <span>people</span>
+                  </div>
+                }
                 @if (customOpen()) {
                   <div class="custom">
                     @for (a of customAmounts(); track $index; let i = $index) {
@@ -178,6 +195,7 @@
             </section>
           }
 
+
           @if (b.status === 'paid') {
             <div class="dc-card done">
               @if (lastChange(); as ch) {
@@ -188,7 +206,7 @@
                 <p class="change-label">Paid in full</p>
               }
               <div class="row">
-                <button type="button" class="dc-btn dc-btn--lg" (click)="printReceipt()"><dc-icon name="print" [size]="18" />Print receipt</button>
+                <button type="button" class="dc-btn dc-btn--lg" (click)="printReceipt()"><dc-icon name="print" [size]="18" />Receipt</button>
                 <button type="button" class="dc-btn dc-btn--primary dc-btn--lg" [disabled]="closing()" (click)="closeTable()">
                   <dc-icon name="check" [size]="18" />{{ closing() ? 'Closing…' : 'Close table' }}
                 </button>
@@ -196,7 +214,11 @@
             </div>
           } @else if (b.status === 'open') {
             <form class="dc-card pay" (ngSubmit)="pay()">
-              <h3><span class="dc-icon-tile dc-icon-tile--success"><dc-icon name="cash" [size]="18" /></span>Cash payment@if (part(); as pt) { <span class="for">· {{ pt.label }}</span> }</h3>
+              <div class="due-hero">
+                <span class="label">{{ part() ? part()!.label + ' owes' : 'Balance due' }}</span>
+                <strong>{{ remainingMinor() | money: b.currency : b.locale }}</strong>
+                @if (part()) { <small class="dc-faint">of {{ minor(b.remaining) | money: b.currency : b.locale }} left on the bill</small> }
+              </div>
               <div class="dc-form-grid">
                 <label class="dc-field"><span>Amount</span>
                   <input class="dc-input money" inputmode="decimal" name="amount" [ngModel]="amount()" (ngModelChange)="amount.set($event)" autocomplete="off" />
@@ -219,26 +241,15 @@
               <button type="submit" class="dc-btn dc-btn--primary dc-btn--lg dc-btn--block" [disabled]="!canPay() || paying()">
                 <dc-icon name="wallet" [size]="18" />{{ paying() ? 'Recording…' : part() ? 'Take ' + part()!.label + '’s payment' : 'Take payment' }}
               </button>
-              <div class="row secondary">
-                <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="printReceipt()"><dc-icon name="print" [size]="15" />Print bill</button>
-                @if (auth.can('bill.manage') && !hasCompletedPayments()) {
-                  <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm danger" (click)="askVoid()"><dc-icon name="ban" [size]="15" />Void bill</button>
-                }
-              </div>
             </form>
           }
-          <dc-receipt [bill]="b" />
-        } @else if (!billBusy()) {
-          <div class="dc-empty">
-            <span class="icon"><dc-icon name="receipt" [size]="40" /></span>
-            <strong>No bill yet</strong>
-            <p>Running total {{ minor(q.subtotal) | money: fmt.currency() : fmt.locale() }}. Generate the bill when the guests are ready.</p>
-          </div>
+        } @else {
+          <div class="dc-card hint"><dc-icon name="info" [size]="16" /> Generate the bill to take payment.</div>
         }
-      } @else {
-        <div class="dc-empty placeholder"><span class="icon"><dc-icon name="arrowRight" [size]="40" class="flip" /></span><strong>Choose a table</strong><p>Select a table to bill and take payment.</p></div>
-      }
-    </section>
+      </aside>
+    } @else {
+      <div class="dc-empty placeholder"><span class="icon"><dc-icon name="arrowRight" [size]="40" class="flip" /></span><strong>Choose a table</strong><p>Select a table to bill and take payment.</p></div>
+    }
   </div>
 </section>
 

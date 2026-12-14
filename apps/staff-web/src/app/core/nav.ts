@@ -15,6 +15,8 @@ export const NAV: NavItem[] = [
   { path: '/kitchen', label: 'Kitchen', icon: 'chef', perms: ['kitchen.operate'], group: 'Operations', hint: 'Kitchen display' },
   { path: '/waiter', label: 'Floor', icon: 'serve', perms: ['service.operate'], group: 'Operations', hint: 'Tables, serving & requests' },
   { path: '/cashier', label: 'Cashier', icon: 'wallet', perms: ['payment.record', 'bill.manage'], group: 'Operations', hint: 'Bills & cash' },
+  { path: '/bills', label: 'Bills', icon: 'receipt', perms: ['payment.record', 'bill.manage', 'report.read'], group: 'Operations', hint: 'Bill history & search' },
+  { path: '/expenses', label: 'Expenses', icon: 'coins', perms: ['expense.read'], group: 'Operations', hint: 'Spending, suppliers & credit' },
   { path: '/menu', label: 'Menu', icon: 'soup', perms: ['menu.read'], group: 'Setup', hint: 'Dishes, prices, photos & 3D' },
   { path: '/tables', label: 'Tables & QR', icon: 'qr', perms: ['table.manage'], group: 'Setup', hint: 'Floor plan & QR cards' },
   { path: '/staff', label: 'Staff', icon: 'users', perms: ['staff.read'], group: 'Setup', hint: 'Team & roles' },

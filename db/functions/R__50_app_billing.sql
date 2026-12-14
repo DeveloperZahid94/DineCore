@@ -207,7 +207,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE v_branch uuid;
 BEGIN
-    IF NOT core.has_permission('payment.record') THEN PERFORM core.assert_permission('bill.manage'); END IF;
+    IF NOT (core.has_permission('payment.record') OR core.has_permission('report.read')) THEN PERFORM core.assert_permission('bill.manage'); END IF;
     SELECT branch_id INTO v_branch FROM core.bills WHERE id = p_bill_id;
     PERFORM core.assert_branch(v_branch);
     RETURN app._bill_doc(p_bill_id);

@@ -4,14 +4,14 @@
       <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="orders" [size]="24" /></span>
       <div>
       <h1>Orders</h1>
-      <p>{{ filtered().length }} {{ scope() === 'active' ? 'in progress' : scope() === 'today' ? 'today' : 'recent' }}</p>
+      <p>{{ total().toLocaleString() }} {{ scope() === 'active' ? 'in progress' : scope() === 'today' ? 'today' : 'in total' }}</p>
       </div>
     </div>
     <div class="actions">
       <label class="search">
         <span class="dc-sr-only">Search by order number or table</span>
         <dc-icon name="search" [size]="16" class="s-ico" />
-        <input class="dc-input" type="search" placeholder="Order # or table" [ngModel]="search()" (ngModelChange)="search.set($event)" />
+        <input class="dc-input" type="search" placeholder="#Order or table" [ngModel]="search()" (ngModelChange)="search.set($event)" />
       </label>
       <div class="dc-tabs" role="tablist" aria-label="Order range">
         <button type="button" role="tab" [attr.aria-selected]="scope() === 'active'" (click)="scope.set('active')">Active</button>
@@ -48,6 +48,8 @@
           </tbody>
         </table>
       </div>
+      <dc-pager [total]="total()" [page]="page()" [pageSize]="pageSize()" label="Order pages"
+                (pageChange)="goPage($event)" (sizeChange)="setPageSize($event)" />
     }
   </div>
 </section>

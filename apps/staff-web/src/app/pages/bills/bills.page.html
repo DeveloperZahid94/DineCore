@@ -1,0 +1,158 @@
+<section class="dc-page">
+  <header class="head">
+    <h1><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="receipt" [size]="18" /></span>Bills</h1>
+    <p class="dc-faint">{{ allBranches() ? 'All branches' : branches.current()?.name }} · {{ rangeLabel() }}</p>
+    <button type="button" class="dc-btn dc-btn--sm csv" (click)="exportCsv()" [disabled]="exporting() || !items().length">
+      <dc-icon name="download" [size]="14" />{{ exporting() ? 'Exporting…' : 'CSV' }}
+    </button>
+  </header>
+
+  <!-- Filters -->
+  <div class="dc-card filters">
+    <div class="presets" role="group" aria-label="Dates">
+      @for (p of [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', '7 days'], ['30d', '30 days'], ['month', 'This month']]; track p[0]) {
+        <button type="button" [class.on]="preset() === p[0]" [attr.aria-pressed]="preset() === p[0]" (click)="applyPreset($any(p[0]))">{{ p[1] }}</button>
+      }
+    </div>
+    <div class="dates">
+      <label class="dc-field"><span>From</span>
+        <input class="dc-input" type="date" [ngModel]="from()" (ngModelChange)="customRange($event, '')" [max]="to()" /></label>
+      <label class="dc-field"><span>To</span>
+        <input class="dc-input" type="date" [ngModel]="to()" (ngModelChange)="customRange('', $event)" [min]="from()" /></label>
+    </div>
+    <label class="search">
+      <dc-icon name="search" [size]="17" />
+      <span class="dc-sr-only">Search by bill number or table</span>
+      <input type="search" [ngModel]="q()" (ngModelChange)="q.set($event)" placeholder="Bill number or table…" maxlength="60" autocomplete="off" />
+    </label>
+    <div class="status" role="group" aria-label="Status">
+      @for (s of [['all', 'All'], ['paid', 'Paid'], ['open', 'Open'], ['void', 'Void']]; track s[0]) {
+        <button type="button" [class.on]="status() === s[0]" [attr.aria-pressed]="status() === s[0]" (click)="status.set($any(s[0]))">{{ s[1] }}</button>
+      }
+    </div>
+    @if (canAllBranches()) {
+      <label class="dc-check scope"><input type="checkbox" [ngModel]="allBranches()" (ngModelChange)="allBranches.set($event)" />All branches</label>
+    }
+  </div>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
+
+  <!-- Summary -->
+  @if (summary(); as s) {
+    <div class="tiles" [class.dim]="loading()">
+      <div class="tile"><span>Bills</span><strong>{{ s.bills }}</strong><small>{{ s.paid }} paid · {{ s.open }} open</small></div>
+      <div class="tile"><span>Billed</span><strong>{{ minor(s.billed) | money: fmt.currency() : fmt.locale() }}</strong><small>avg. {{ minor(s.average) | money: fmt.currency() : fmt.locale() }}</small></div>
+      <div class="tile ok"><span>Collected</span><strong>{{ minor(s.collected) | money: fmt.currency() : fmt.locale() }}</strong><small>cash received</small></div>
+      <div class="tile warn" [class.zero]="minor(s.outstanding) === 0"><span>Outstanding</span><strong>{{ minor(s.outstanding) | money: fmt.currency() : fmt.locale() }}</strong><small>on open bills</small></div>
+      <div class="tile bad" [class.zero]="!s.void"><span>Voided</span><strong>{{ s.void }}</strong><small>{{ minor(s.voidedTotal) | money: fmt.currency() : fmt.locale() }}</small></div>
+    </div>
+  }
+
+  <!-- List -->
+  <div class="dc-card dc-card--flush list" [class.dim]="loading()">
+    @if (!summary() && loading()) {
+      <div class="pad">@for (i of [1, 2, 3, 4, 5]; track i) { <div class="dc-skeleton sk"></div> }</div>
+    } @else if (!items().length) {
+      <div class="dc-empty"><span class="icon"><dc-icon name="receipt" [size]="36" /></span><strong>No bills found</strong>
+        <p>{{ q() ? 'Nothing matches “' + q() + '”.' : 'No bills for these dates.' }} Try another date range or status.</p></div>
+    } @else {
+      <div class="dc-table-wrap">
+        <table class="dc-table bills">
+          <thead>
+            <tr>
+              <th scope="col">Bill</th><th scope="col">Date</th><th scope="col">Table</th><th scope="col">Status</th>
+              <th scope="col" class="num">Total</th><th scope="col" class="num">Paid</th><th scope="col" class="hide-sm">Issued by</th>
+              <th scope="col" class="act-col"><span class="dc-sr-only">Print</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (b of items(); track b.id) {
+              <tr tabindex="0" (click)="open(b)" (keydown.enter)="open(b)" [attr.aria-label]="'Open bill ' + b.billNumber" [class.void]="b.status === 'void'">
+                <td><span class="no">{{ b.billNumber }}</span>
+                  @if (b.splitMode) { <span class="tag split" title="Split bill"><dc-icon name="split" [size]="11" /></span> }
+                  @if (b.reversals) { <span class="tag rev" title="A payment was reversed">↺</span> }</td>
+                <td class="when">{{ when(b.createdAt) }}</td>
+                <td>{{ b.table }}@if (allBranches()) { <small class="dc-faint"> · {{ b.branch }}</small> }</td>
+                <td><span class="dc-badge {{ statusMeta[b.status].badge }}">{{ statusMeta[b.status].label }}</span></td>
+                <td class="num strong">{{ minor(b.total) | money: fmt.currency() : fmt.locale() }}</td>
+                <td class="num" [class.short]="b.status === 'open' && minor(b.remaining) > 0">{{ minor(b.paid) | money: fmt.currency() : fmt.locale() }}</td>
+                <td class="hide-sm dc-faint">{{ b.createdBy }}</td>
+                <td class="act-col">
+                  <button type="button" class="print-btn" (click)="printRow(b, $event)" (keydown.enter)="$event.stopPropagation()"
+                          [disabled]="printingId() === b.id" [attr.aria-label]="'Print bill ' + b.billNumber"
+                          [attr.title]="b.status === 'paid' ? 'Print receipt' : b.status === 'void' ? 'Print voided bill' : 'Print bill'">
+                    <dc-icon [name]="printingId() === b.id ? 'hourglass' : 'print'" [size]="16" />
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <dc-pager [total]="total()" [page]="page()" [pageSize]="pageSize()" label="Bill pages"
+                (pageChange)="goPage($event)" (sizeChange)="setPageSize($event)" />
+    }
+  </div>
+</section>
+
+<!-- Bill detail -->
+<dc-sheet [open]="!!selectedRow()" [label]="'Bill ' + (selectedRow()?.billNumber ?? '')" (closed)="close()">
+  @if (selectedRow(); as row) {
+    <div class="detail">
+      <header class="d-head">
+        <div>
+          <h2>{{ row.billNumber }}</h2>
+          <p class="dc-faint">Table {{ row.table }} · {{ row.branch }} · {{ when(row.createdAt) }}</p>
+        </div>
+        <span class="dc-badge {{ statusMeta[row.status].badge }}">{{ statusMeta[row.status].label }}</span>
+      </header>
+      @if (selected(); as b) {
+        @if (b.status === 'void') { <p class="dc-alert">Voided {{ when(row.voidedAt) }}: “{{ b.voidReason }}”</p> }
+        <ul class="lines">
+          @for (i of b.items; track $index) {
+            <li><span class="qty">{{ i.quantity }}×</span><span>{{ i.description }}</span><span class="amt">{{ minor(i.lineTotal) | money: b.currency : b.locale }}</span></li>
+          }
+        </ul>
+        <dl class="totals">
+          <div><dt>Subtotal</dt><dd>{{ minor(b.subtotal) | money: b.currency : b.locale }}</dd></div>
+          @for (c of b.charges; track $index) {
+            <div><dt>{{ c.name }} {{ rate(c.rate) }}%@if (c.included) { (incl.) }</dt><dd>{{ minor(c.amount) | money: b.currency : b.locale }}</dd></div>
+          }
+          <div class="grand"><dt>Total</dt><dd>{{ minor(b.total) | money: b.currency : b.locale }}</dd></div>
+          <div><dt>Paid</dt><dd>{{ minor(b.paid) | money: b.currency : b.locale }}</dd></div>
+          @if (b.status === 'open') { <div class="due"><dt>Outstanding</dt><dd>{{ minor(b.remaining) | money: b.currency : b.locale }}</dd></div> }
+        </dl>
+        @if (b.parts?.length) {
+          <h3 class="sub">Split</h3>
+          <ul class="mini">
+            @for (p of b.parts!; track p.id) {
+              <li><span>{{ p.label }}</span><span>{{ minor(p.amount) | money: b.currency : b.locale }} · {{ p.status === 'paid' ? 'paid' : 'open' }}</span></li>
+            }
+          </ul>
+        }
+        @if (b.payments.length) {
+          <h3 class="sub">Payments</h3>
+          <ul class="mini">
+            @for (p of b.payments; track p.id) {
+              <li [class.rev]="p.status === 'reversed'">
+                <span>Cash {{ minor(p.amount) | money: b.currency : b.locale }}@if (p.partNo) { · part {{ p.partNo }} } · {{ p.recordedBy }}</span>
+                <span>{{ when(p.recordedAt) }}@if (p.status === 'reversed') { · reversed: {{ p.reversalReason }} }</span>
+              </li>
+            }
+          </ul>
+        }
+        <p class="dc-faint small">Issued by {{ row.createdBy }}@if (b.paidAt) { · paid {{ when(b.paidAt) }} }</p>
+        <div class="d-actions">
+          <button type="button" class="dc-btn dc-btn--primary" (click)="print()"><dc-icon name="print" [size]="16" />{{ b.status === 'paid' ? 'Print receipt' : 'Print bill' }}</button>
+          <button type="button" class="dc-btn" (click)="close()">Close</button>
+        </div>
+        <dc-receipt #detailReceipt [bill]="b" />
+      } @else {
+        <div class="dc-skeleton" style="height: 260px"></div>
+      }
+    </div>
+  }
+</dc-sheet>
+
+<!-- Hidden receipt used by the Print buttons in the list -->
+@if (printDoc(); as pd) { <dc-receipt #rowReceipt [bill]="pd" /> }

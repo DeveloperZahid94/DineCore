@@ -233,6 +233,25 @@ ok((await http('GET', `/branches/${branchId}/dashboard`, { token: owner })).body
 const revRep = await http('GET', `/reports/reviews?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: owner });
 ok(revRep.status === 200 && revRep.body.count === 1 && Number(revRep.body.average) === 5 && revRep.body.latest[0].tags[0] === 'tasty_food', 'reviews report', revRep.body);
 ok((await http('GET', `/reports/reviews?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: chef })).status === 403, 'a chef cannot read reviews');
+{
+  const range = `from=${yesterday}&to=${tomorrow}`;
+  const list = await http('GET', `/bills?branchId=${branchId}&${range}`, { token: owner });
+  ok(list.status === 200 && list.body.items.length >= 1 && Number(list.body.summary.collected) >= 4628.4, 'bill history with a summary', list.body.summary);
+  const no = list.body.items[0].billNumber;
+  const found = await http('GET', `/bills?branchId=${branchId}&${range}&q=${encodeURIComponent(no)}`, { token: owner });
+  ok(found.body.items.length === 1 && found.body.items[0].billNumber === no, 'search finds a bill by its number');
+  ok((await http('GET', `/bills?branchId=${branchId}&${range}&status=void`, { token: owner })).body.items.every((x) => x.status === 'void'), 'status filter');
+  ok((await http('GET', `/bills?branchId=${branchId}&${range}`, { token: chef })).status === 403, 'a chef cannot see bill history');
+  const op = await http('GET', `/branches/${branchId}/orders/page?scope=all&limit=1&offset=0`, { token: owner });
+  ok(op.status === 200 && op.body.items.length === 1 && op.body.total >= 1, 'orders come one page at a time, with a total', op.body.total);
+  const first = (await http('GET', `/orders/${order.body.orderId}`, { token: owner })).body;
+  const byNo = await http('GET', `/branches/${branchId}/orders/page?scope=all&q=%23${first.orderNumber}`, { token: owner });
+  ok(byNo.body.items.some((x) => x.id === first.id), 'order search covers every order, not just the loaded page');
+  const ap = await http('GET', '/audit/page?limit=5&q=payment', { token: owner });
+  ok(ap.status === 200 && ap.body.items.length >= 1 && ap.body.items.every((e) => e.action.includes('payment')) && ap.body.total >= ap.body.items.length,
+     'audit log search with paging');
+  ok((await http('GET', '/audit/page?actions=DROP%20TABLE', { token: owner })).status === 400, 'audit search refuses odd input');
+}
 
 // ------------------------------------------------------------------ per-dish tracking
 {
@@ -264,6 +283,7 @@ const other = await http('POST', '/auth/register', {
 ok(other.status === 201, 'second tenant registers', other.body);
 const b = other.body.accessToken;
 ok((await http('GET', `/bills/${bill.body.id}`, { token: b })).status === 404, 'tenant B cannot read tenant A bill');
+ok((await http('GET', `/bills?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: b })).status === 404, 'tenant B cannot list tenant A bills');
 ok((await http('GET', `/branches/${branchId}/kitchen`, { token: b })).status === 404, 'tenant B cannot read tenant A kitchen');
 ok((await http('GET', `/orders/${order.body.orderId}`, { token: b })).status === 404, 'tenant B cannot read tenant A order');
 ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401, 'forged guest token rejected');
@@ -307,7 +327,8 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
   const res = await http('POST', `/branches/${branchId}/reservations`, { token: owner, body: { guestName: 'Ayesha', guestPhone: '+92 300 0000000', partySize: 2, startsAt: at, tableId: t4 } });
   ok(res.status === 201 && res.body.status === 'booked' && res.body.tableLabel === 'T4', 'reservation booked on a table');
   ok((await http('POST', `/branches/${branchId}/reservations`, { token: owner, body: { guestName: 'Bilal', partySize: 2, startsAt: at, tableId: t4 } })).status === 409, 'double booking refused');
-  ok((await http('GET', `/branches/${branchId}/reservations`, { token: owner })).body.items.length === 1, 'today\'s bookings listed');
+  const bookingDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date(at)); // the branch's local day
+  ok((await http('GET', `/branches/${branchId}/reservations?day=${bookingDay}`, { token: owner })).body.items.length === 1, 'the day\'s bookings listed');
   ok((await http('POST', `/reservations/${res.body.id}/status`, { token: owner, body: { version: res.body.version, status: 'cancelled' } })).body.status === 'cancelled', 'booking cancelled');
   const turn = await http('GET', `/reports/tables?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: owner });
   ok(turn.status === 200 && turn.body.turns >= 1 && turn.body.byTable.length === 4 && turn.body.moves.merge === 1, 'table turnover report', turn.body);
@@ -316,6 +337,38 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
   ok((await http('POST', `/orders/${staffOrder.body.orderId}/move`, { token: b, body: { toTableId: t2 } })).status === 404, 'tenant B cannot move tenant A orders');
   ok((await http('GET', `/branches/${branchId}/reservations`, { token: b })).status === 404, 'tenant B cannot read tenant A bookings');
   ok((await http('POST', `/sessions/${main}/merge`, { token: chef, body: { tableId: t4 } })).status === 403, 'a chef cannot merge tables');
+}
+
+// ------------------------------------------------------------------ expenses
+{
+  const X = (path, body, key) => http('POST', path, { token: owner, body, headers: key ? { 'Idempotency-Key': key } : {} });
+  const sup = await X('/suppliers', { name: `Veg ${run}`, phone: '0300 1234567' });
+  ok(sup.status === 201 && sup.body.id, 'supplier added');
+  const cashKey = randomUUID();
+  const cash = await X(`/branches/${branchId}/expenses`, { category: 'Gas', amount: '2500', paidNow: '2500', method: 'cash' }, cashKey);
+  ok(cash.status === 201 && cash.body.status === 'paid', 'cash expense saved as paid');
+  ok((await X(`/branches/${branchId}/expenses`, { category: 'Gas', amount: '2500', paidNow: '2500', method: 'cash' }, cashKey)).status === 200, 'same expense sent twice is saved once');
+  ok((await X(`/branches/${branchId}/expenses`, { category: 'Gas', amount: '100' })).status === 400, 'an expense needs an Idempotency-Key');
+  ok((await X(`/branches/${branchId}/expenses`, { category: 'Gas', amount: '900' }, randomUUID())).body.error?.code === 'supplier_required', 'credit needs a supplier');
+  const credit = await X(`/branches/${branchId}/expenses`, { category: 'Vegetables', supplierId: sup.body.id, amount: '8000', paidNow: '3000', method: 'bank' }, randomUUID());
+  ok(credit.status === 201 && credit.body.status === 'partial' && credit.body.due === '5000.00', 'part-paid expense owes the rest to the supplier', credit.body);
+  const adv = await X(`/branches/${branchId}/supplier-advances`, { supplierId: sup.body.id, amount: '2000', method: 'cash' }, randomUUID());
+  ok(adv.status === 201 && adv.body.advance === '2000.00', 'advance given to the supplier');
+  ok((await X(`/expenses/${credit.body.id}/payments`, { amount: '2500', method: 'advance' }, randomUUID())).body.error?.code === 'advance_short', 'cannot spend more advance than held');
+  const fromAdv = await X(`/expenses/${credit.body.id}/payments`, { amount: '2000', method: 'advance' }, randomUUID());
+  ok(fromAdv.status === 201 && fromAdv.body.due === '3000.00' && fromAdv.body.advanceAvailable === '0.00', 'bill paid partly from the advance');
+  ok((await X(`/expenses/${credit.body.id}/payments`, { amount: '3000.01', method: 'cash' }, randomUUID())).body.error?.code === 'overpaid', 'cannot pay more than owed');
+  const list = await http('GET', `/expenses?branchId=${branchId}&from=${yesterday}&to=${tomorrow}&status=owed`, { token: owner });
+  ok(list.status === 200 && list.body.total === 1 && list.body.summary.owed === '3000.00', 'owed filter and summary', list.body.summary);
+  const sups = (await http('GET', `/branches/${branchId}/suppliers`, { token: owner })).body;
+  ok(sups.find((s) => s.id === sup.body.id)?.owed === '3000.00', 'supplier list shows what is owed');
+  const rep = await http('GET', `/expense-report?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: owner });
+  ok(rep.status === 200 && rep.body.spent === '10500.00' && rep.body.paidOut === '7500.00' && rep.body.owedNow === '3000.00' && rep.body.sales !== null,
+     'expense report totals (spent, paid out, owed, sales)', rep.body);
+  ok((await X(`/expenses/${cash.body.id}/void`, { reason: 'Entered by mistake' })).status === 204, 'expense voided with a reason');
+  ok((await http('GET', `/expenses?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: chef })).status === 403, 'a chef cannot see expenses');
+  ok((await http('GET', `/expenses/${credit.body.id}`, { token: b })).status === 404, 'tenant B cannot read tenant A expense');
+  ok((await http('GET', `/suppliers/${sup.body.id}/ledger?branchId=${branchId}`, { token: b })).status === 404, 'tenant B cannot read tenant A supplier');
 }
 
 // ------------------------------------------------------------------ kitchen voice

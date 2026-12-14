@@ -17,6 +17,8 @@ import {
   serveItemsSchema,
   paymentSchema,
   billSplitSchema,
+  billsQuerySchema,
+  ordersPageQuerySchema,
   partPaymentSchema,
   placeOrderSchema,
   reasonSchema,
@@ -50,6 +52,11 @@ export function operationsRoutes(db: Database) {
   r.get('/branches/:id/orders', requirePermission('order.read'), async (req, res) => {
     const scope = scopeSchema.parse(req.query['scope'] ?? undefined);
     res.json({ items: await db.tenant(T(req), (q) => call(q, 'app.orders_list', [idParam(req), scope, 200])) });
+  });
+  // Order history, one page at a time (search covers every order, not just the page).
+  r.get('/branches/:id/orders/page', requirePermission('order.read'), async (req, res) => {
+    const p = ordersPageQuerySchema.parse(req.query);
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.orders_page', [idParam(req), p.scope, p.q || null, p.limit, p.offset])));
   });
   r.get('/orders/:id', requirePermission('order.read'), async (req, res) => {
     res.json(await db.tenant(T(req), (q) => call(q, 'app.order_get', [idParam(req)])));
@@ -170,6 +177,13 @@ export function operationsRoutes(db: Database) {
   });
   r.post('/sessions/:id/bill', requirePermission('bill.manage'), async (req, res) => {
     res.json(await db.tenant(T(req), (q) => call(q, 'app.bill_generate', [idParam(req)])));
+  });
+  // Bill history: search & date filter (cashiers for their branch; managers for all branches).
+  r.get('/bills', async (req, res) => {
+    const p = billsQuerySchema.parse(req.query);
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.bills_list', [
+      p.branchId ?? null, p.from, p.to, p.status ?? null, p.q || null, p.limit, p.offset,
+    ])));
   });
   r.get('/bills/:id', async (req, res) => {
     res.json(await db.tenant(T(req), (q) => call(q, 'app.bill_get', [idParam(req)])));

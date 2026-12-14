@@ -1,9 +1,9 @@
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { staffInviteSchema } from '@dinecore/contracts';
-import { IconComponent, RevealDirective, SheetComponent } from '@dinecore/ui';
+import { IconComponent, PagerComponent, RevealDirective, SheetComponent } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage, fieldErrors } from '@dinecore/web-core';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { relativeTime } from '../dashboard/shared/format';
@@ -18,7 +18,7 @@ interface Draft { email: string; fullName: string; phone: string; role: string; 
 
 @Component({
   selector: 'dc-staff-page',
-  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective],
+  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, PagerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './staff.page.html',
   styleUrl: './staff.page.scss',
@@ -49,6 +49,13 @@ export class StaffPage {
     const q = this.filter().trim().toLowerCase();
     return (this.staff() ?? []).filter((s) => !q || s.fullName.toLowerCase().includes(q) || s.email.includes(q) || s.roleName.toLowerCase().includes(q));
   });
+  /** Paged on screen (staff lists are small, so they load at once and search is instant). */
+  protected readonly page = signal(1);
+  protected readonly pageSize = signal(25);
+  protected readonly paged = computed(() => {
+    const start = (this.page() - 1) * this.pageSize();
+    return this.visible().slice(start, start + this.pageSize());
+  });
   protected readonly counts = computed(() => {
     const list = this.staff() ?? [];
     return { active: list.filter((s) => s.status === 'active').length, invited: list.filter((s) => s.status === 'invited').length };
@@ -56,6 +63,21 @@ export class StaffPage {
 
   constructor() {
     void this.load();
+    // A new search starts again at page 1.
+    effect(() => {
+      this.filter();
+      untracked(() => this.page.set(1));
+    });
+    // Removing people can leave the current page empty: step back.
+    effect(() => {
+      const pages = Math.max(1, Math.ceil(this.visible().length / this.pageSize()));
+      if (this.page() > pages) untracked(() => this.page.set(pages));
+    });
+  }
+
+  protected setPageSize(n: number) {
+    this.pageSize.set(n);
+    this.page.set(1);
   }
 
   private blank(): Draft {

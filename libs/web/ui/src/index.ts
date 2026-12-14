@@ -8,3 +8,5 @@ export * from './lib/icon.component';
 export * from './lib/aurora.component';
 export * from './lib/effects.directives';
 export * from './lib/scene3d.component';
+export * from './lib/pager';
+export * from './lib/pager.component';

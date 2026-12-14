@@ -1,0 +1,152 @@
+<div class="sup-tiles">
+  <div class="tile warn" [class.zero]="!totals().owed"><span>You owe suppliers</span><strong>{{ totals().owed | money: currency() : locale() }}</strong>
+    <small>{{ totals().open }} open bill{{ totals().open === 1 ? '' : 's' }}</small></div>
+  <div class="tile ok" [class.zero]="!totals().advance"><span>Advance held by suppliers</span><strong>{{ totals().advance | money: currency() : locale() }}</strong>
+    <small>used up against their next bills</small></div>
+  <div class="tile"><span>Suppliers</span><strong>{{ list().length }}</strong><small>this branch's balances</small></div>
+</div>
+
+<div class="dc-card dc-card--flush">
+  <div class="bar">
+    <label class="search">
+      <dc-icon name="search" [size]="17" />
+      <span class="dc-sr-only">Search suppliers</span>
+      <input type="search" [ngModel]="q()" (ngModelChange)="q.set($event)" placeholder="Search suppliers…" maxlength="60" autocomplete="off" />
+    </label>
+    @if (canManage()) {
+      <button type="button" class="dc-btn dc-btn--primary" (click)="startEdit('new')"><dc-icon name="plus" [size]="16" />Add supplier</button>
+    }
+  </div>
+
+  @if (loading() && !list().length) {
+    <div class="pad">@for (i of [1, 2, 3]; track i) { <div class="dc-skeleton sk"></div> }</div>
+  } @else if (!visible().length) {
+    <div class="dc-empty"><span class="icon"><dc-icon name="store" [size]="36" /></span>
+      <strong>{{ q() ? 'No supplier matches' : 'No suppliers yet' }}</strong>
+      <p>Add the people you buy from on credit or pay in advance: vegetable seller, gas agency, butcher…</p></div>
+  } @else {
+    <ul class="sups">
+      @for (s of visible(); track s.id) {
+        <li>
+          <button type="button" class="main" (click)="openLedger(s)" [attr.aria-label]="'Open statement for ' + s.name">
+            <span class="av" aria-hidden="true">{{ s.name.charAt(0).toUpperCase() }}</span>
+            <span class="who"><strong>{{ s.name }}</strong><small>{{ s.phone || 'No phone' }}@if (s.openBills) { · {{ s.openBills }} open bill{{ s.openBills === 1 ? '' : 's' }} }</small></span>
+            <span class="bal">
+              @if (minor(s.owed) > 0) { <span class="owe">Owe {{ minor(s.owed) | money: currency() : locale() }}</span> }
+              @if (minor(s.advance) > 0) { <span class="adv">Advance {{ minor(s.advance) | money: currency() : locale() }}</span> }
+              @if (!minor(s.owed) && !minor(s.advance)) { <span class="clear"><dc-icon name="check" [size]="13" />Settled</span> }
+            </span>
+            <dc-icon name="chevronRight" [size]="16" />
+          </button>
+          @if (canManage()) {
+            <button type="button" class="dc-btn dc-btn--sm adv-btn" (click)="startAdvance(s)" [attr.aria-label]="'Give advance to ' + s.name">
+              <dc-icon name="coins" [size]="14" />Advance</button>
+          }
+        </li>
+      }
+    </ul>
+  }
+</div>
+
+<!-- Add / edit supplier -->
+<dc-sheet [open]="!!editing()" [label]="editing() === 'new' ? 'Add supplier' : 'Edit supplier'" (closed)="editing.set(null)">
+  <form class="form" (ngSubmit)="saveSupplier()" novalidate>
+    <h2>{{ editing() === 'new' ? 'Add supplier' : 'Edit supplier' }}</h2>
+    <label class="dc-field"><span>Name</span><input class="dc-input" name="n" maxlength="120" [ngModel]="fName()" (ngModelChange)="fName.set($event)" placeholder="e.g. Fresh Veg Co" /></label>
+    <label class="dc-field"><span>Phone</span><input class="dc-input" name="p" maxlength="30" inputmode="tel" [ngModel]="fPhone()" (ngModelChange)="fPhone.set($event)" placeholder="Optional" /></label>
+    <label class="dc-field"><span>Note</span><input class="dc-input" name="no" maxlength="300" [ngModel]="fNote()" (ngModelChange)="fNote.set($event)" placeholder="What they supply, account no.… (optional)" /></label>
+    <div class="row">
+      @if (editing() !== 'new' && editing()) {
+        <button type="button" class="dc-btn dc-btn--ghost danger" (click)="archive($any(editing()))"><dc-icon name="archive" [size]="15" />Archive</button>
+      }
+      <button type="button" class="dc-btn" (click)="editing.set(null)">Cancel</button>
+      <button type="submit" class="dc-btn dc-btn--primary" [disabled]="!fName().trim() || saving()">{{ saving() ? 'Saving…' : 'Save' }}</button>
+    </div>
+  </form>
+</dc-sheet>
+
+<!-- Statement -->
+<dc-sheet [open]="!!ledgerFor()" [label]="'Statement for ' + (ledgerFor()?.name ?? '')" (closed)="closeLedger()">
+  @if (ledgerFor(); as s) {
+    <div class="led">
+      <header class="led-head">
+        <div><h2>{{ s.name }}</h2><p class="dc-faint">{{ s.phone || 'No phone' }}@if (s.note) { · {{ s.note }} }</p></div>
+      </header>
+      @if (ledger(); as l) {
+        <div class="led-bal">
+          <div class="owe" [class.zero]="!minor(l.owed)"><span>You owe</span><strong>{{ minor(l.owed) | money: currency() : locale() }}</strong></div>
+          <div class="adv" [class.zero]="!minor(l.advance)"><span>Advance held</span><strong>{{ minor(l.advance) | money: currency() : locale() }}</strong></div>
+        </div>
+
+        @if (canManage()) {
+          <div class="led-actions">
+            <button type="button" class="dc-btn" [class.dc-btn--primary]="!advOpen()" (click)="advOpen.set(!advOpen())" [attr.aria-expanded]="advOpen()">
+              <dc-icon name="coins" [size]="15" />Give advance</button>
+            <button type="button" class="dc-btn" (click)="startEdit(s)"><dc-icon name="edit" [size]="15" />Edit</button>
+            <button type="button" class="dc-btn" (click)="exportStatement()" [disabled]="!l.entries.length"><dc-icon name="download" [size]="15" />CSV</button>
+          </div>
+        }
+        @if (advOpen()) {
+          <form class="adv-form" (ngSubmit)="giveAdvance()" novalidate>
+            <p class="dc-faint small">Money paid before their bills. It is used up when you pay their next bills “from advance”.</p>
+            <div class="methods" role="radiogroup" aria-label="Paid by">
+              @for (m of methods; track m.code) {
+                <button type="button" role="radio" class="chip" [class.on]="advMethod() === m.code" [attr.aria-checked]="advMethod() === m.code" (click)="advMethod.set(m.code)">
+                  <dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
+              }
+            </div>
+            <div class="adv-row">
+              <input class="dc-input" name="advAmt" inputmode="decimal" placeholder="Amount" aria-label="Advance amount" [ngModel]="advAmount()" (ngModelChange)="advAmount.set($event)" />
+              <input class="dc-input" name="advNote" maxlength="200" placeholder="Note (optional)" aria-label="Advance note" [ngModel]="advNote()" (ngModelChange)="advNote.set($event)" />
+              <button type="submit" class="dc-btn dc-btn--primary" [disabled]="advBusy() || !advAmount().trim()">{{ advBusy() ? 'Saving…' : 'Give' }}</button>
+            </div>
+          </form>
+        }
+
+        @if (l.open.length) {
+          <h3 class="sub">Open bills</h3>
+          <ul class="open">
+            @for (o of l.open; track o.id) {
+              <li><button type="button" (click)="openExpense.emit(o.id)">
+                <span><strong>{{ minor(o.due) | money: currency() : locale() }}</strong> owed of {{ minor(o.amount) | money: currency() : locale() }}
+                  <small>{{ o.date }}@if (o.reference) { · No. {{ o.reference }} }@if (o.description) { · {{ o.description }} }@if (o.dueDate) { · pay by {{ o.dueDate }} }</small></span>
+                <span class="go">{{ canManage() ? 'Pay' : 'View' }}<dc-icon name="chevronRight" [size]="14" /></span>
+              </button></li>
+            }
+          </ul>
+        }
+
+        <h3 class="sub">History</h3>
+        @if (!l.entries.length) { <p class="dc-faint small">Nothing yet.</p> }
+        <ul class="hist">
+          @for (en of l.entries; track en.id + en.type) {
+            <li [class.void]="en.voided" class="t-{{ en.type }}">
+              <span class="d">{{ en.date }}</span>
+              <span class="w">
+                <strong>{{ en.type === 'bill' ? 'Bill' : en.type === 'advance' ? 'Advance given' : en.type === 'from_advance' ? 'Paid from advance' : 'Paid · ' + methodLabel(en.method ?? '') }}</strong>
+                @if (en.text || en.reference) { <small>{{ en.text }}@if (en.reference) { · No. {{ en.reference }} }</small> }
+                @if (en.voided && en.voidReason) { <small class="vr">Voided: {{ en.voidReason }}</small> }
+              </span>
+              <span class="a">{{ en.type === 'bill' ? '' : '−' }}{{ minor(en.amount) | money: currency() : locale() }}</span>
+              @if (en.type === 'advance' && !en.voided && canManage()) {
+                @if (voidingId() === en.id) {
+                  <span class="vbox">
+                    <input class="dc-input" maxlength="300" placeholder="Reason" aria-label="Reason to void this advance" [ngModel]="voidReason()" (ngModelChange)="voidReason.set($event)" />
+                    <button type="button" class="dc-btn dc-btn--danger dc-btn--sm" [disabled]="voidReason().trim().length < 3" (click)="voidEntry(en.id)">Void</button>
+                    <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="voidingId.set(null)">Keep</button>
+                  </span>
+                } @else {
+                  <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="voidingId.set(en.id); voidReason.set('')">Void</button>
+                }
+              } @else if (en.expenseId || en.type === 'bill') {
+                <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="openExpense.emit(en.expenseId ?? en.id)" aria-label="Open the expense">Open</button>
+              }
+            </li>
+          }
+        </ul>
+      } @else {
+        <div class="dc-skeleton" style="height: 240px"></div>
+      }
+    </div>
+  }
+</dc-sheet>

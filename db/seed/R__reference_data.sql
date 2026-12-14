@@ -29,6 +29,8 @@ INSERT INTO core.permissions (code, module, description) VALUES
     ('payment.record',    'billing',  'Record cash payments'),
     ('payment.reverse',   'billing',  'Reverse payments (reason required)'),
     ('report.read',       'report',   'View reports and dashboards'),
+    ('expense.read',      'expense',  'View expenses, suppliers and the expense report'),
+    ('expense.manage',    'expense',  'Add, pay and void expenses; manage suppliers and advances'),
     ('audit.read',        'audit',    'View the audit log'),
     ('ai.use',            'ai',       'Use AI assistants (descriptions, insights)')
 ON CONFLICT (code) DO UPDATE SET module = EXCLUDED.module, description = EXCLUDED.description;
@@ -61,6 +63,7 @@ SELECT r, p FROM (VALUES
     ('branch_manager', 'service.operate'), ('branch_manager', 'bill.manage'),
     ('branch_manager', 'payment.record'),  ('branch_manager', 'payment.reverse'),
     ('branch_manager', 'report.read'), ('branch_manager', 'ai.use'),
+    ('branch_manager', 'expense.read'), ('branch_manager', 'expense.manage'),
 
     ('kitchen_manager', 'branch.read'), ('kitchen_manager', 'menu.read'), ('kitchen_manager', 'order.read'),
     ('kitchen_manager', 'order.cancel'), ('kitchen_manager', 'kitchen.operate'), ('kitchen_manager', 'kitchen.manage'),
@@ -69,12 +72,14 @@ SELECT r, p FROM (VALUES
 
     ('cashier', 'branch.read'), ('cashier', 'table.read'), ('cashier', 'menu.read'), ('cashier', 'order.read'),
     ('cashier', 'bill.manage'), ('cashier', 'payment.record'),
+    ('cashier', 'expense.read'), ('cashier', 'expense.manage'),
 
     ('waiter', 'branch.read'), ('waiter', 'table.read'), ('waiter', 'menu.read'), ('waiter', 'order.read'),
     ('waiter', 'order.manage'), ('waiter', 'service.operate'), ('waiter', 'table.move'), ('waiter', 'reservation.manage'),
 
     ('auditor', 'branch.all'), ('auditor', 'branch.read'), ('auditor', 'staff.read'), ('auditor', 'table.read'),
-    ('auditor', 'menu.read'), ('auditor', 'order.read'), ('auditor', 'report.read'), ('auditor', 'audit.read')
+    ('auditor', 'menu.read'), ('auditor', 'order.read'), ('auditor', 'report.read'), ('auditor', 'audit.read'),
+    ('auditor', 'expense.read')
 ) AS m(r, p);
 
 -- Built-in membership plans. Inserted once; after that the platform admin owns

@@ -1,0 +1,114 @@
+<!-- One row of choices: which period, (branch), export. Dates only appear for "Pick dates". -->
+<div class="bar">
+  <div class="presets" role="group" aria-label="Period">
+    @for (p of [['month', 'This month'], ['lastMonth', 'Last month'], ['7d', 'Last 7 days'], ['today', 'Today'], ['custom', 'Pick dates']]; track p[0]) {
+      <button type="button" [class.on]="preset() === p[0]" [attr.aria-pressed]="preset() === p[0]" (click)="applyPreset($any(p[0]))">{{ p[1] }}</button>
+    }
+  </div>
+  @if (branches.branches().length > 1) {
+    <select class="dc-select branch" aria-label="Branch" [ngModel]="branchId()" (ngModelChange)="branchId.set($event); run()">
+      <option value="current">This branch</option>
+      <option value="">All my branches</option>
+      @for (b of branches.branches(); track b.id) { <option [value]="b.id">{{ b.name }}</option> }
+    </select>
+  }
+  <button type="button" class="dc-btn csv" (click)="exportCsv()" [disabled]="!report()" aria-label="Download as CSV"><dc-icon name="download" [size]="15" />CSV</button>
+</div>
+@if (preset() === 'custom') {
+  <div class="dates">
+    <label class="dc-field"><span>From</span>
+      <input class="dc-input" type="date" [ngModel]="from()" (ngModelChange)="customRange($event, '')" [max]="to()" /></label>
+    <label class="dc-field"><span>To</span>
+      <input class="dc-input" type="date" [ngModel]="to()" (ngModelChange)="customRange('', $event)" [min]="from()" /></label>
+  </div>
+}
+
+@if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
+
+@if (report(); as r) {
+  <p class="period dc-faint">{{ r.from === r.to ? r.from : r.from + ' to ' + r.to }}</p>
+
+  <!-- The three numbers that matter -->
+  <div class="big" [class.dim]="loading()">
+    <article class="card spent">
+      <span class="label">You spent</span>
+      <strong>{{ minor(r.spent) | money: currency() : locale() }}</strong>
+      <small>{{ r.count }} expense{{ r.count === 1 ? '' : 's' }}
+        @if (change() !== null) { · <span [class.up]="change()! > 0" [class.down]="change()! < 0">{{ change()! > 0 ? 'up' : 'down' }} {{ change()! < 0 ? -change()! : change() }}%</span> from the period before }</small>
+    </article>
+    <article class="card paid">
+      <span class="label">You paid</span>
+      <strong>{{ minor(r.paidOut) | money: currency() : locale() }}</strong>
+      <small>{{ methodLine() || 'Nothing paid in this period' }}</small>
+    </article>
+    <article class="card owe" [class.zero]="!minor(r.owedNow)">
+      <span class="label">Still to pay</span>
+      <strong>{{ minor(r.owedNow) | money: currency() : locale() }}</strong>
+      <small>@if (r.overdue.count) { <span class="late">{{ r.overdue.count }} bill{{ r.overdue.count === 1 ? ' is' : 's are' }} overdue</span> }
+        @else if (minor(r.owedNow)) { owed to suppliers } @else { nothing owed }</small>
+    </article>
+  </div>
+
+  @if (r.sales !== null) {
+    <p class="net" [class.neg]="net()! < 0">
+      Sales {{ minor(r.sales) | money: currency() : locale() }} − expenses {{ minor(r.spent) | money: currency() : locale() }} =
+      <strong>{{ net()! < 0 ? '−' : '' }}{{ minor(abs(net()!)) | money: currency() : locale() }}</strong>
+      {{ net()! < 0 ? 'more spent than sold' : 'left over' }}
+    </p>
+  }
+
+  <div class="two">
+    <article class="dc-card">
+      <h2>Where the money went</h2>
+      <dc-bar-list [rows]="categoryRows()" ariaLabel="Expenses by category" emptyText="No expenses in this period." />
+    </article>
+    <article class="dc-card">
+      <h2>Who you owe</h2>
+      @if (!owing().length) {
+        <p class="dc-faint none">You don't owe any supplier right now.</p>
+      } @else {
+        <ul class="owe-list">
+          @for (s of owing(); track s.id) {
+            <li><span>{{ s.name }}</span><strong>{{ minor(s.owed) | money: currency() : locale() }}</strong></li>
+          }
+        </ul>
+      }
+      @if (minor(r.advanceNow)) {
+        <p class="adv-note"><dc-icon name="coins" [size]="14" />Suppliers also hold {{ minor(r.advanceNow) | money: currency() : locale() }} of your advance.</p>
+      }
+    </article>
+  </div>
+
+  <!-- Everything else, for people who want it -->
+  <button type="button" class="more" (click)="showDetails.set(!showDetails())" [attr.aria-expanded]="showDetails()">
+    <dc-icon [name]="showDetails() ? 'chevronUp' : 'chevronDown'" [size]="16" />{{ showDetails() ? 'Hide details' : 'More details' }}
+  </button>
+  @if (showDetails()) {
+    <article class="dc-card">
+      <h2>Spending by day</h2>
+      <dc-column-chart [points]="dailyPoints()" ariaLabel="Expenses per day" labelHeader="Day" valueHeader="Spent" [format]="fmt"
+                       emptyText="No expenses in this period." [height]="220" />
+    </article>
+    @if (r.bySupplier.length) {
+      <article class="dc-card dc-card--flush">
+        <h2 class="pad">All suppliers</h2>
+        <div class="dc-table-wrap">
+          <table class="dc-table">
+            <thead><tr><th scope="col">Supplier</th><th scope="col" class="num">Bought</th><th scope="col" class="num">Paid</th>
+              <th scope="col" class="num">Owed</th><th scope="col" class="num">Advance</th></tr></thead>
+            <tbody>
+              @for (s of r.bySupplier; track s.id) {
+                <tr><td>{{ s.name }}</td><td class="num">{{ minor(s.spent) | money: currency() : locale() }}</td>
+                  <td class="num">{{ minor(s.paid) | money: currency() : locale() }}</td>
+                  <td class="num" [class.owe]="minor(s.owed) > 0">{{ minor(s.owed) | money: currency() : locale() }}</td>
+                  <td class="num">{{ minor(s.advance) | money: currency() : locale() }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </article>
+    }
+  }
+} @else if (loading()) {
+  <div class="dc-skeleton" style="height: 320px"></div>
+}

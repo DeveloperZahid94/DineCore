@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Logger } from 'pino';
-import { whatsappSettingsSchema, whatsappTestSchema } from '@dinecore/contracts';
+import { whatsappLogQuerySchema, whatsappSettingsSchema, whatsappTestSchema } from '@dinecore/contracts';
 import { requirePermission, tenantContext } from '../../common/middleware/authenticate';
 import { validateBody } from '../../common/middleware/validate';
 import { AppError } from '../../common/errors';
@@ -73,7 +73,8 @@ export function whatsappRoutes({ db, logger, secretsKey, allowDevProvider }: Wha
   });
 
   r.get('/whatsapp-messages', requirePermission('tenant.manage'), async (req, res) => {
-    res.json({ items: await db.tenant(T(req), (q) => call(q, 'app.whatsapp_log', [100])) });
+    const p = whatsappLogQuerySchema.parse(req.query);
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.whatsapp_log_page', [p.status ?? null, p.limit, p.offset])));
   });
 
   return r;

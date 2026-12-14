@@ -320,6 +320,40 @@ export const guestReviewSchema = z.object({
 // ---------------------------------------------------------------- billing
 export const paymentSchema = z.object({ amount: money, tendered: money });
 
+// ---------------------------------------------------------------- paged lists
+const pageParams = {
+  limit: z.coerce.number().int().min(1).max(200).default(25),
+  offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+};
+export const ordersPageQuerySchema = z.object({
+  scope: z.enum(['active', 'today', 'all']).default('all'),
+  q: z.string().trim().max(40).optional(),
+  ...pageParams,
+});
+export const auditPageQuerySchema = z.object({
+  q: z.string().trim().max(60).optional(),
+  /** Action codes whose on-screen name matched the search (comma-separated). */
+  actions: z.string().max(1500).regex(/^[a-z0-9_.,]*$/).optional(),
+  from: z.iso.datetime({ offset: true }).optional(),
+  to: z.iso.datetime({ offset: true }).optional(),
+  ...pageParams,
+});
+export const whatsappLogQuerySchema = z.object({
+  status: z.enum(['queued', 'sending', 'sent', 'failed', 'skipped']).optional(),
+  ...pageParams,
+});
+
+// ---------------------------------------------------------------- bill history
+export const billsQuerySchema = z.object({
+  branchId: z.uuid().optional(),
+  from: z.iso.date(),
+  to: z.iso.date(),
+  status: z.enum(['open', 'paid', 'void']).optional(),
+  q: z.string().trim().max(60).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).max(100_000).default(0),
+});
+
 // ---------------------------------------------------------------- reports
 export const reportRangeSchema = z.object({
   branchId: z.uuid().optional(),
@@ -448,3 +482,56 @@ export const emailSettingsSchema = z
   });
 export type EmailSettingsInput = z.infer<typeof emailSettingsSchema>;
 export const emailTestSchema = z.object({ to: emailSchema });
+
+// ---------------------------------------------------------------- expenses
+const optionalMoney = z.union([money, z.literal('')]).optional();
+const isoDay = z.iso.date();
+export const expenseMethodSchema = z.enum(['cash', 'bank', 'card', 'wallet']);
+const expenseFields = {
+  date: isoDay.optional(),
+  category: z.string().trim().min(1, 'Choose a category').max(60),
+  supplierId: z.uuid().nullish(),
+  description: z.string().trim().max(300).nullish(),
+  reference: z.string().trim().max(60).nullish(),
+  amount: money,
+  dueDate: z.union([isoDay, z.literal('')]).nullish(),
+};
+/** A new expense, paid in full, partly or not at all (credit). */
+export const expenseCreateSchema = z.object({
+  ...expenseFields,
+  paidNow: optionalMoney,
+  method: expenseMethodSchema.default('cash'),
+  fromAdvance: optionalMoney,
+});
+export const expenseUpdateSchema = z.object({ ...expenseFields, version: z.number().int().min(1) });
+export const expensePaySchema = z.object({
+  amount: money,
+  method: z.enum(['cash', 'bank', 'card', 'wallet', 'advance']),
+  paidOn: isoDay.optional(),
+  note: z.string().trim().max(200).nullish(),
+});
+export const supplierAdvanceSchema = z.object({
+  supplierId: z.uuid(),
+  amount: money,
+  method: expenseMethodSchema,
+  paidOn: isoDay.optional(),
+  note: z.string().trim().max(200).nullish(),
+});
+export const supplierSaveSchema = z.object({
+  name: z.string().trim().min(1, 'Enter the supplier name').max(120),
+  phone: z.string().trim().max(30).nullish(),
+  note: z.string().trim().max(300).nullish(),
+  version: z.number().int().min(1).optional(),
+});
+export const expensesQuerySchema = z.object({
+  branchId: z.uuid().optional(),
+  from: isoDay,
+  to: isoDay,
+  status: z.enum(['unpaid', 'partial', 'paid', 'void', 'owed']).optional(),
+  q: z.string().trim().max(60).optional(),
+  categoryId: z.uuid().optional(),
+  supplierId: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(25),
+  offset: z.coerce.number().int().min(0).max(100_000).default(0),
+});
+export type ExpenseCreate = z.infer<typeof expenseCreateSchema>;

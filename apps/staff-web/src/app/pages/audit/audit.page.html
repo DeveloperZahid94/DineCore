@@ -6,10 +6,16 @@
     </div>
   </header>
 
-  <label class="search"><span class="dc-sr-only">Filter entries</span>
-    <dc-icon name="search" [size]="16" class="s-ico" />
-    <input class="dc-input" type="search" placeholder="Filter by action or person…" [ngModel]="filter()" (ngModelChange)="filter.set($event)" />
-  </label>
+  <div class="filters">
+    <label class="search"><span class="dc-sr-only">Search entries</span>
+      <dc-icon name="search" [size]="16" class="s-ico" />
+      <input class="dc-input" type="search" placeholder="Search action or person, e.g. “Bill voided”, “Sara”…" [ngModel]="filter()" (ngModelChange)="filter.set($event)" />
+    </label>
+    <label class="dc-field date"><span>From</span><input class="dc-input" type="date" [ngModel]="from()" (ngModelChange)="from.set($event)" [max]="to() || null" /></label>
+    <label class="dc-field date"><span>To</span><input class="dc-input" type="date" [ngModel]="to()" (ngModelChange)="to.set($event)" [min]="from() || null" /></label>
+    @if (from() || to()) { <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm clear" (click)="clearDates()">Any date</button> }
+    <span class="dc-faint count">{{ total().toLocaleString() }} {{ total() === 1 ? 'entry' : 'entries' }}</span>
+  </div>
 
   @if (error()) { <p class="dc-alert" role="alert">{{ error() }} <button type="button" class="dc-btn dc-btn--sm" (click)="more()">Retry</button></p> }
 
@@ -39,10 +45,8 @@
           </li>
         }
       </ol>
-      <div class="foot">
-        @if (!done()) { <button type="button" class="dc-btn" (click)="more()" [disabled]="loading()"><dc-icon name="history" [size]="16" />{{ loading() ? 'Loading…' : 'Load older entries' }}</button> }
-        @else { <span class="dc-faint">That’s everything.</span> }
-      </div>
+      <dc-pager [total]="total()" [page]="page()" [pageSize]="pageSize()" [sizes]="[25, 50, 100]" label="Audit log pages"
+                (pageChange)="goPage($event)" (sizeChange)="setPageSize($event)" />
     }
   </div>
 </section>

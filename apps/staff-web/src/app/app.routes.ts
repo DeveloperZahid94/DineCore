@@ -50,6 +50,20 @@ export const appRoutes: Route[] = [
         loadComponent: () => import('./pages/cashier/cashier.page').then((m) => m.CashierPage),
       },
       {
+        path: 'bills',
+        title: 'Bills · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['payment.record', 'bill.manage', 'report.read'] },
+        loadComponent: () => import('./pages/bills/bills.page').then((m) => m.BillsPage),
+      },
+      {
+        path: 'expenses',
+        title: 'Expenses · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['expense.read'] },
+        loadComponent: () => import('./pages/expenses/expenses.page').then((m) => m.ExpensesPage),
+      },
+      {
         path: 'menu',
         title: 'Menu · DineCore',
         canActivate: [permissionGuard],

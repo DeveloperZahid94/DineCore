@@ -20,3 +20,6 @@
   font: 500 var(--dc-text-xs) / 1.6 ui-monospace, 'Cascadia Code', monospace; color: var(--dc-text-muted); overflow-x: auto; white-space: pre-wrap; word-break: break-word;
   animation: dc-rise var(--dc-dur) var(--dc-ease-out); }
 .foot { display: flex; justify-content: center; padding: var(--dc-space-4); }
+
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: var(--dc-space-4);
+  .search { flex: 1 1 260px; margin: 0; } .date { min-width: 150px; } .count { margin-left: auto; align-self: center; font-weight: 700; } }

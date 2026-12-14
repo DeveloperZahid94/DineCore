@@ -1,0 +1,137 @@
+<section class="dc-page">
+  <header class="head">
+    <h1><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="coins" [size]="18" /></span>Expenses</h1>
+    <p class="dc-faint">{{ branches.current()?.name }}@if (tab() === 'expenses') { · {{ rangeLabel() }} }</p>
+    @if (canManage()) {
+      <button type="button" class="dc-btn dc-btn--primary add" (click)="add()"><dc-icon name="plus" [size]="16" />Add expense</button>
+    }
+  </header>
+
+  <div class="dc-tabs tabs" role="tablist" aria-label="Expense sections">
+    <button type="button" role="tab" [attr.aria-selected]="tab() === 'expenses'" (click)="tab.set('expenses')"><dc-icon name="receipt" [size]="15" />Expenses</button>
+    <button type="button" role="tab" [attr.aria-selected]="tab() === 'suppliers'" (click)="tab.set('suppliers')"><dc-icon name="store" [size]="15" />Suppliers &amp; credit</button>
+    <button type="button" role="tab" [attr.aria-selected]="tab() === 'report'" (click)="tab.set('report')"><dc-icon name="chart" [size]="15" />Report</button>
+  </div>
+
+  @switch (tab()) {
+    @case ('expenses') {
+      <!-- Filters -->
+      <div class="dc-card filters">
+        <div class="presets" role="group" aria-label="Dates">
+          @for (p of [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', '7 days'], ['30d', '30 days'], ['month', 'This month']]; track p[0]) {
+            <button type="button" [class.on]="preset() === p[0]" [attr.aria-pressed]="preset() === p[0]" (click)="applyPreset($any(p[0]))">{{ p[1] }}</button>
+          }
+        </div>
+        <div class="dates">
+          <label class="dc-field"><span>From</span>
+            <input class="dc-input" type="date" [ngModel]="from()" (ngModelChange)="customRange($event, '')" [max]="to()" /></label>
+          <label class="dc-field"><span>To</span>
+            <input class="dc-input" type="date" [ngModel]="to()" (ngModelChange)="customRange('', $event)" [min]="from()" /></label>
+        </div>
+        <label class="search">
+          <dc-icon name="search" [size]="17" />
+          <span class="dc-sr-only">Search expenses</span>
+          <input type="search" [ngModel]="q()" (ngModelChange)="q.set($event)" placeholder="Category, supplier, note or bill no.…" maxlength="60" autocomplete="off" />
+        </label>
+        <div class="status" role="group" aria-label="Status">
+          @for (s of [['all', 'All'], ['owed', 'Owed'], ['paid', 'Paid'], ['void', 'Void']]; track s[0]) {
+            <button type="button" [class.on]="status() === s[0]" [attr.aria-pressed]="status() === s[0]" (click)="status.set($any(s[0]))">{{ s[1] }}</button>
+          }
+        </div>
+        @if (suppliers().length) {
+          <label class="dc-field sup"><span>Supplier</span>
+            <select class="dc-select" [ngModel]="supplierFilter()" (ngModelChange)="supplierFilter.set($event)">
+              <option value="">All suppliers</option>
+              @for (s of suppliers(); track s.id) { <option [value]="s.id">{{ s.name }}</option> }
+            </select></label>
+        }
+        <button type="button" class="dc-btn csv" (click)="exportCsv()" [disabled]="exporting() || !items().length">
+          <dc-icon name="download" [size]="14" />{{ exporting() ? 'Exporting…' : 'CSV' }}</button>
+      </div>
+
+      @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
+
+      <!-- Summary -->
+      @if (summary(); as s) {
+        <div class="tiles" [class.dim]="loading()">
+          <div class="tile"><span>Spent</span><strong>{{ minor(s.spent) | money: fmt.currency() : fmt.locale() }}</strong>
+            <small>{{ s.count }} expense{{ s.count === 1 ? '' : 's' }}</small></div>
+          <div class="tile ok"><span>Paid</span><strong>{{ minor(s.paid) | money: fmt.currency() : fmt.locale() }}</strong><small>{{ s.paidCount }} fully paid</small></div>
+          <div class="tile warn" [class.zero]="!minor(s.owed)"><span>Still owed</span><strong>{{ minor(s.owed) | money: fmt.currency() : fmt.locale() }}</strong>
+            <small>{{ s.unpaid }} on credit · {{ s.partial }} part paid</small></div>
+          <div class="tile bad" [class.zero]="!s.overdue"><span>Overdue</span><strong>{{ s.overdue }}</strong><small>past their pay-by date</small></div>
+        </div>
+      }
+
+      @if (supplierFilter()) {
+        <p class="chip-row"><span class="fchip">Supplier: {{ supplierName(supplierFilter()) }}
+          <button type="button" (click)="supplierFilter.set('')" aria-label="Clear supplier filter"><dc-icon name="close" [size]="13" /></button></span></p>
+      }
+
+      <!-- List -->
+      <div class="dc-card dc-card--flush list" [class.dim]="loading()">
+        @if (!summary() && loading()) {
+          <div class="pad">@for (i of [1, 2, 3, 4, 5]; track i) { <div class="dc-skeleton sk"></div> }</div>
+        } @else if (!items().length) {
+          <div class="dc-empty"><span class="icon"><dc-icon name="wallet" [size]="36" /></span>
+            <strong>{{ q() || status() !== 'all' || supplierFilter() ? 'No expenses match' : 'No expenses yet' }}</strong>
+            <p>{{ q() || status() !== 'all' || supplierFilter() ? 'Try other dates or filters.' : 'Record what you spend (groceries, gas, salaries…), paid now or on credit.' }}</p>
+            @if (canManage() && !q() && status() === 'all') {
+              <button type="button" class="dc-btn dc-btn--primary" (click)="add()"><dc-icon name="plus" [size]="16" />Add the first expense</button>
+            }
+          </div>
+        } @else {
+          <div class="dc-table-wrap">
+            <table class="dc-table exps">
+              <thead>
+                <tr><th scope="col">Date</th><th scope="col">Expense</th><th scope="col">Status</th>
+                  <th scope="col" class="num">Amount</th><th scope="col" class="num">Owed</th></tr>
+              </thead>
+              <tbody>
+                @for (e of items(); track e.id) {
+                  <tr tabindex="0" (click)="open(e.id)" (keydown.enter)="open(e.id)" [attr.aria-label]="'Open expense ' + e.category + ' ' + e.amount" [class.void]="e.status === 'void'">
+                    <td class="when">{{ e.date }}</td>
+                    <td class="what"><strong>{{ e.category }}</strong>
+                      <small>{{ e.supplier ?? 'No supplier' }}@if (e.description) { · {{ e.description }} }@if (e.reference) { · No. {{ e.reference }} }</small></td>
+                    <td><span class="dc-badge {{ statusMeta[e.status].badge }}">{{ statusMeta[e.status].label }}</span>
+                      @if (e.overdue) { <span class="late" title="Past the pay-by date">Overdue</span> }</td>
+                    <td class="num strong">{{ minor(e.amount) | money: fmt.currency() : fmt.locale() }}</td>
+                    <td class="num" [class.owe]="e.status !== 'void' && minor(e.due) > 0">{{ e.status === 'void' ? '—' : (minor(e.due) | money: fmt.currency() : fmt.locale()) }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+          <dc-pager [total]="total()" [page]="page()" [pageSize]="pageSize()" label="Expense pages"
+                    (pageChange)="goPage($event)" (sizeChange)="setPageSize($event)" />
+        }
+      </div>
+    }
+    @case ('suppliers') {
+      @if (branches.currentId(); as bid) {
+        <dc-suppliers [branchId]="bid" [canManage]="canManage()" [today]="today()" [currency]="fmt.currency()" [locale]="fmt.locale()"
+                      [refresh]="version()" (openExpense)="open($event)" (changed)="afterChangeFromSuppliers()" />
+      }
+    }
+    @case ('report') {
+      <dc-expense-report [tz]="tz()" [currency]="fmt.currency()" [locale]="fmt.locale()" [refresh]="version()" />
+    }
+  }
+</section>
+
+<!-- Add / edit -->
+<dc-sheet [open]="formOpen()" [wide]="true" [label]="editing() ? 'Edit expense' : 'Add expense'" (closed)="formOpen.set(false)">
+  @if (formOpen() && branches.currentId(); as bid) {
+    <dc-expense-form [branchId]="bid" [today]="today()" [currency]="fmt.currency()" [locale]="fmt.locale()"
+                     [suppliers]="suppliers()" [categories]="categories()" [expense]="editing()"
+                     (saved)="onSaved($event)" (cancelled)="formOpen.set(false)" (supplierAdded)="version.set(version() + 1)" />
+  }
+</dc-sheet>
+
+<!-- Detail -->
+<dc-sheet [open]="detailOpen()" label="Expense" (closed)="detailOpen.set(false)">
+  @if (detail(); as d) {
+    <dc-expense-detail [expense]="d" [canManage]="canManage()" [today]="today()" [tz]="tz()" [currency]="fmt.currency()" [locale]="fmt.locale()"
+                       (changed)="onDetailChanged($event)" (edit)="startEdit()" (closed)="detailOpen.set(false)" />
+  }
+</dc-sheet>
