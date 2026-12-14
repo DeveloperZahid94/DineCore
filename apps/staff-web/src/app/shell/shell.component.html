@@ -71,6 +71,32 @@
         <span class="branch static"><dc-icon name="store" [size]="16" />{{ branches.current()?.name }}</span>
       }
 
+      <!-- Clock in / out: everyone; waiters get tables while on shift. -->
+      @if (shifts.shift(); as s) {
+        @if (s.onShift) {
+          <div class="shift">
+            <button type="button" class="shift-btn on" (click)="shiftOpen.set(!shiftOpen())" [attr.aria-expanded]="shiftOpen()" aria-haspopup="true"
+                    [attr.aria-label]="'On shift for ' + shiftFor() + (s.capacity ? ', ' + s.tables.length + ' of ' + s.capacity + ' tables' : '')">
+              <span class="dot" aria-hidden="true"></span><span class="t">{{ shiftFor() }}</span>
+              @if (s.capacity) { <span class="load">{{ s.tables.length }}/{{ s.capacity }}</span> }
+            </button>
+            @if (shiftOpen()) {
+              <div class="shift-pop" role="dialog" aria-label="Your shift">
+                <p><strong>On shift</strong> since {{ s.startedAt | date: 'shortTime' }} · {{ s.branchName }}</p>
+                @if (s.capacity) {
+                  <p class="dc-faint">Your tables ({{ s.tables.length }} of {{ s.capacity }}):
+                    @for (t of s.tables; track t.sessionId; let last = $last) { <b>{{ t.tableLabel }}</b>{{ last ? '' : ', ' }} } @empty { none yet }</p>
+                }
+                <button type="button" class="dc-btn dc-btn--danger dc-btn--block" (click)="endShift()" [disabled]="shifts.busy()">
+                  <dc-icon name="logout" [size]="16" />End shift{{ s.tables.length ? ' & hand over tables' : '' }}</button>
+              </div>
+            }
+          </div>
+        } @else if (branches.currentId()) {
+          <button type="button" class="shift-btn" (click)="startShift()" [disabled]="shifts.busy()"><dc-icon name="clock" [size]="15" />Start shift</button>
+        }
+      }
+
       <span class="live" [class.on]="realtime.connected()" [attr.title]="realtime.connected() ? 'Live updates on' : 'Reconnecting…'">
         <dc-icon [name]="realtime.connected() ? 'wifi' : 'wifiOff'" [size]="15" />{{ realtime.connected() ? 'Live' : 'Offline' }}
       </span>
@@ -87,6 +113,7 @@
           <div class="menu" role="menu">
             <p class="who"><strong>{{ auth.user()?.fullName }}</strong><span>{{ auth.user()?.email }}</span></p>
             <span class="dc-badge dc-badge--brand role">{{ auth.user()?.role?.replace('_', ' ') }}</span>
+            <a role="menuitem" class="dc-btn dc-btn--block" routerLink="/me"><dc-icon name="gauge" [size]="16" />My dashboard</a>
             <a role="menuitem" class="dc-btn dc-btn--block" routerLink="/change-password"><dc-icon name="lock" [size]="16" />Change password</a>
             <button type="button" role="menuitem" class="dc-btn dc-btn--block" (click)="signOut()"><dc-icon name="logout" [size]="16" />Sign out</button>
           </div>
@@ -107,3 +134,6 @@
 </div>
 
 <dc-command-palette [open]="paletteOpen()" [items]="visible()" (closed)="paletteOpen.set(false)" />
+
+<!-- Guest calls ring on every screen until someone accepts. -->
+<dc-call-alarm />

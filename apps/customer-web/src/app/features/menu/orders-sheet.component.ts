@@ -24,7 +24,7 @@ const LABEL: Record<string, string> = {
     <dc-sheet [open]="open()" label="My orders" (closed)="closed.emit()">
       <header class="head">
         <h2>{{ ended() ? 'Thank you!' : 'My orders' }}</h2>
-        <p>Table {{ session()?.tableLabel }} · <span class="live" [class.on]="guest.connected()">{{ guest.connected() ? 'live' : 'reconnecting…' }}</span>
+        <p>Table {{ session()?.tableLabel }}@if (waiterName()) { · <span class="your-waiter"><dc-icon name="user" [size]="13" />{{ waiterName() }}</span> } · <span class="live" [class.on]="guest.connected()">{{ guest.connected() ? 'live' : 'reconnecting…' }}</span>
           @if (session()?.voice?.enabled) {
             <button type="button" class="voice" [class.on]="guest.voiceOn()" (click)="guest.toggleVoice()" [attr.aria-pressed]="guest.voiceOn()"
                     [attr.aria-label]="guest.voiceOn() ? 'Mute spoken updates' : 'Turn on spoken updates'">
@@ -55,12 +55,31 @@ const LABEL: Record<string, string> = {
           </button>
         }
         <div class="services" role="group" aria-label="Ask the staff">
-          <button type="button" [disabled]="busy() || has('waiter')" (click)="ask('waiter')"><dc-icon name="concierge" [size]="22" />{{ has('waiter') ? 'Waiter coming' : 'Call waiter' }}</button>
+          <button type="button" class="call" [class.on]="callOpen()" [disabled]="busy() || has('waiter')" (click)="callOpen.set(!callOpen())"
+                  [attr.aria-expanded]="callOpen()">
+            <dc-icon name="concierge" [size]="22" />{{ has('waiter') ? (waiterCall()?.status === 'acknowledged' ? 'On the way' : 'Calling…') : 'Call waiter' }}</button>
           <button type="button" [disabled]="busy() || has('water')" (click)="ask('water')"><dc-icon name="water" [size]="22" />{{ has('water') ? 'Water coming' : 'Water' }}</button>
           <button type="button" class="bill" [disabled]="busy() || has('bill') || !orders().length" (click)="askBill()">
             <dc-icon name="receipt" [size]="22" />{{ has('bill') ? 'Bill requested' : 'Request bill' }}
           </button>
         </div>
+        @if (callOpen() && !has('waiter')) {
+          <section class="call-pick" aria-label="What do you need?">
+            <p><strong>{{ waiterName() ? 'Call ' + waiterName() : 'Call a waiter' }}</strong> · what do you need?</p>
+            <div class="reasons">
+              @for (r of reasons; track r.text) {
+                <button type="button" [disabled]="busy()" (click)="callWaiter(r.note)"><span aria-hidden="true">{{ r.emoji }}</span>{{ r.text }}</button>
+              }
+            </div>
+          </section>
+        }
+        @if (waiterCall(); as c) {
+          <div class="call-status" [class.coming]="c.status === 'acknowledged'" role="status" aria-live="polite">
+            <span class="cs-dot" aria-hidden="true"></span>
+            <span class="cs-text"><strong>{{ c.status === 'acknowledged' ? (c.comingName ?? 'A waiter') + ' is on the way' : 'Calling ' + (waiterName() ?? 'a waiter') + '…' }}</strong>
+              @if (c.note) { <small>“{{ c.note }}”</small> }</span>
+          </div>
+        }
         @if (guest.canPlay() && !guest.activeOrders().length) {
           <button type="button" class="play-card" (click)="playGames.emit()">
             <span class="pc-ico" aria-hidden="true"><dc-icon name="game" [size]="22" /></span>
@@ -354,6 +373,24 @@ export class OrdersSheetComponent {
     const split = pick === 'equal' ? { mode: 'equal' as const, parts: this.people() } : pick === 'by_guest' ? { mode: 'by_guest' as const } : null;
     await this.run(() => this.guest.requestBill(split));
     this.choosingSplit.set(false);
+  }
+
+  protected readonly callOpen = signal(false);
+  /** Reasons a guest can tap (the waiter sees the text). */
+  protected readonly reasons = [
+    { emoji: '📖', text: 'Help with the menu', note: 'Help with the menu' },
+    { emoji: '✍️', text: 'Ready to order', note: 'Ready to order' },
+    { emoji: '🍴', text: 'Napkins or cutlery', note: 'Napkins or cutlery' },
+    { emoji: '⚠️', text: 'Something is wrong', note: 'Something is wrong' },
+    { emoji: '👋', text: 'Just come over', note: null },
+  ];
+  protected readonly waiterName = computed(() => this.session()?.waiter?.name ?? null);
+  protected readonly waiterCall = computed(() => this.session()?.openRequests.find((r) => r.kind === 'waiter') ?? null);
+
+  protected async callWaiter(note: string | null) {
+    if (this.guest.mode() === 'demo') return;
+    await this.run(() => this.guest.request('waiter', note));
+    this.callOpen.set(false);
   }
 
   protected async ask(kind: 'waiter' | 'water' | 'bill') {

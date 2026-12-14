@@ -50,3 +50,16 @@ section + section h3, .tickets { margin-top: 0; }
 
 .istat { font-weight: 700; color: var(--dc-text-muted);
   &[data-s='preparing'] { color: var(--dc-warning); } &[data-s='ready'] { color: var(--dc-success); } &[data-s='served'] { color: var(--dc-text-faint); } }
+
+// ---------------------------------------------------------------- status bar
+.status-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: var(--dc-space-3); }
+.st { --dot: var(--dc-text-faint); display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--dc-border); background: var(--dc-surface); color: var(--dc-text-muted); font: 700 var(--dc-text-sm) var(--dc-font-sans);
+  i { width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
+  .n { font-weight: 900; color: var(--dc-text); font-variant-numeric: tabular-nums; }
+  &[data-dot='warning'] { --dot: var(--dc-warning); } &[data-dot='info'] { --dot: var(--dc-info); } &[data-dot='success'] { --dot: var(--dc-success); }
+  &[data-dot='danger'] { --dot: var(--dc-danger); }
+  &.zero { opacity: 0.55; }
+  &.on { color: var(--dc-text); border-color: color-mix(in oklab, var(--dc-brand) 60%, transparent); background: color-mix(in oklab, var(--dc-brand) 12%, var(--dc-surface)); opacity: 1; } }
+.st-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.prog { font-size: var(--dc-text-xs); color: var(--dc-text-faint); &.ready { color: var(--dc-success); font-weight: 800; } }

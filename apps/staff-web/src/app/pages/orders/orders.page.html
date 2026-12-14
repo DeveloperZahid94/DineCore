@@ -3,8 +3,8 @@
     <div class="head-title">
       <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="orders" [size]="24" /></span>
       <div>
-      <h1>Orders</h1>
-      <p>{{ total().toLocaleString() }} {{ scope() === 'active' ? 'in progress' : scope() === 'today' ? 'today' : 'in total' }}</p>
+      <h1>{{ mine() ? 'My orders' : 'Orders' }}</h1>
+      <p>{{ mine() ? 'Orders on the tables assigned to you · ' : '' }}{{ total().toLocaleString() }} {{ scope() === 'active' ? 'in progress' : scope() === 'today' ? 'today' : 'in total' }}</p>
       </div>
     </div>
     <div class="actions">
@@ -23,23 +23,37 @@
 
   @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
 
+  <!-- Status at a glance: tap to filter. -->
+  @if (counts(); as c) {
+    <div class="status-bar" role="group" aria-label="Filter by status">
+      <button type="button" class="st" [class.on]="!status()" (click)="status.set(null)"><span class="n">{{ c.all }}</span>All</button>
+      @for (g of shownGroups(); track g.id) {
+        <button type="button" class="st" [attr.data-dot]="g.dot" [class.on]="status() === g.id" [class.zero]="!c[g.id]"
+                (click)="status.set(status() === g.id ? null : g.id)" [attr.aria-pressed]="status() === g.id">
+          <i aria-hidden="true"></i><span class="n">{{ c[g.id] }}</span>{{ g.label }}</button>
+      }
+    </div>
+  }
+
   <div class="dc-card dc-card--flush">
     @if (loading()) {
       <div class="pad">@for (i of [1, 2, 3, 4]; track i) { <div class="dc-skeleton row-sk"></div> }</div>
     } @else if (!filtered().length) {
-      <div class="dc-empty"><span class="icon"><dc-icon name="orders" [size]="40" /></span><strong>No orders</strong><p>{{ search() ? 'Nothing matches your search.' : 'Orders appear here the moment they are placed.' }}</p></div>
+      <div class="dc-empty"><span class="icon"><dc-icon name="orders" [size]="40" /></span><strong>No orders</strong><p>{{ search() ? 'Nothing matches your search.' : status() ? 'No orders with this status.' : mine() ? 'Orders on the tables assigned to you appear here.' : 'Orders appear here the moment they are placed.' }}</p></div>
     } @else {
       <div class="dc-table-wrap">
         <table class="dc-table">
           <thead>
-            <tr><th>Order</th><th>Table</th><th>Status</th><th>Items</th><th>Placed</th><th class="num">Total</th></tr>
+            <tr><th>Order</th><th>Table</th><th>Status</th>@if (!mine()) { <th>Waiter</th> }<th>Items</th><th>Placed</th><th class="num">Total</th></tr>
           </thead>
           <tbody>
             @for (o of filtered(); track o.id) {
               <tr class="clickable" tabindex="0" (click)="open(o.id)" (keydown.enter)="open(o.id)" [attr.aria-label]="'Order ' + o.orderNumber + ', table ' + o.tableLabel">
                 <td data-label="Order"><span><strong>#{{ o.orderNumber }}</strong>@if (o.placedByStaff) { <span class="staff" title="Placed by staff" aria-label="Placed by staff"><dc-icon name="user" [size]="13" /></span> }</span></td>
                 <td data-label="Table">{{ o.tableLabel }}</td>
-                <td data-label="Status"><span class="dc-badge {{ orderStatus[o.status].badge }}">{{ orderStatus[o.status].label }}</span></td>
+                <td data-label="Status"><span class="st-cell"><span class="dc-badge {{ orderStatus[o.status].badge }}">{{ orderStatus[o.status].label }}</span>
+                  <small class="prog" [class.ready]="o.status === 'ready'">{{ progress(o) }}</small></span></td>
+                @if (!mine()) { <td data-label="Waiter">{{ o.waiterName ?? '—' }}</td> }
                 <td data-label="Items">{{ itemCount(o) }}</td>
                 <td data-label="Placed"><span>{{ time(o.placedAt) }} <span class="dc-faint">· {{ wait(o.placedAt) }}</span></span></td>
                 <td data-label="Total" class="num">{{ minor(o.subtotal) | money: fmt.currency() : fmt.locale() }}</td>

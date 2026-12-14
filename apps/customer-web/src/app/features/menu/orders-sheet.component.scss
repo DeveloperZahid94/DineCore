@@ -236,3 +236,31 @@
   .play-hero, .play-hero::before, .ph-icons span, .ph-kicker .dot, .ph-go::after { animation: none !important; }
   .play-hero { transition: none; }
 }
+
+// Cards between the header and the orders keep the same side gutter as everything else
+// (no edge-to-edge cards on phones).
+.play-hero, .play-card, .rate, .split-choice, .wa-optin, .error {
+  width: auto; margin-left: var(--dc-gutter); margin-right: var(--dc-gutter);
+}
+.play-hero, .play-card, .rate { width: calc(100% - 2 * var(--dc-gutter)); }
+.wa-optin { display: block; }
+.rate { margin-bottom: var(--dc-space-3); }
+
+// ---------------------------------------------------------------- call the waiter
+.your-waiter { display: inline-flex; align-items: center; gap: 4px; font-weight: 800; color: var(--dc-violet); }
+.services .call.on { border-color: color-mix(in oklab, var(--dc-brand) 60%, transparent); }
+.call-pick { margin: 0 var(--dc-gutter) var(--dc-space-3); padding: 12px 14px; border-radius: 18px;
+  border: 1px solid color-mix(in oklab, var(--dc-brand) 40%, var(--dc-border)); background: var(--dc-surface-2);
+  p { margin: 0 0 10px; font-size: var(--dc-text-sm); color: var(--dc-text-muted); strong { color: var(--dc-text); } }
+  .reasons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .reasons button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--dc-border-strong); background: var(--dc-surface); color: var(--dc-text); font-weight: 700; font-size: var(--dc-text-sm);
+    &:hover:not(:disabled) { border-color: color-mix(in oklab, var(--dc-brand) 60%, transparent); } } }
+.call-status { display: flex; align-items: center; gap: 12px; margin: 0 var(--dc-gutter) var(--dc-space-3); padding: 12px 14px; border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--dc-warning) 45%, transparent); background: color-mix(in oklab, var(--dc-warning) 10%, var(--dc-surface));
+  .cs-text { display: flex; flex-direction: column; small { color: var(--dc-text-muted); font-size: var(--dc-text-xs); } }
+  .cs-dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--dc-warning); animation: cs-pulse 1.4s ease-out infinite; }
+  &.coming { border-color: color-mix(in oklab, var(--dc-success) 50%, transparent); background: color-mix(in oklab, var(--dc-success) 12%, var(--dc-surface));
+    .cs-dot { background: var(--dc-success); } } }
+@keyframes cs-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--dc-warning) 70%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+@media (prefers-reduced-motion: reduce) { .call-status .cs-dot { animation: none; } }

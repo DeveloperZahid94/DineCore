@@ -227,3 +227,17 @@ main.dc-theme-light { --row-shadow: 0 1px 2px rgb(28 25 23 / 0.06), 0 14px 30px 
     border: 2px solid var(--dc-violet); animation: game-ring 2s ease-out infinite; } }
 @keyframes game-ring { 0% { transform: scale(0.9); opacity: 0.9; } 100% { transform: scale(1.35); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .game-btn.waiting::after { animation: none; opacity: 0.6; } }
+
+// "Ali is your waiter" banner (a few seconds, after a waiter is given to the table).
+.waiter-notice {
+  position: fixed; z-index: var(--dc-z-toast); left: 50%; top: calc(86px + env(safe-area-inset-top)); transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; width: min(calc(100% - 24px), 440px); padding: 10px 10px 10px 12px; border-radius: 18px;
+  border: 1px solid color-mix(in oklab, var(--dc-violet) 50%, var(--dc-border)); background: var(--dc-glass-strong); backdrop-filter: var(--dc-blur);
+  box-shadow: var(--dc-shadow-lg); color: var(--dc-text); animation: wn-in 0.45s var(--dc-ease-spring);
+  .wn-av { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 12px; font-weight: 900;
+    color: var(--dc-violet); background: color-mix(in oklab, var(--dc-violet) 20%, transparent); }
+  .wn-text { flex: 1; display: flex; flex-direction: column; small { color: var(--dc-text-muted); font-size: var(--dc-text-xs); } }
+  button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: var(--dc-text-muted); cursor: pointer; }
+}
+@keyframes wn-in { from { opacity: 0; transform: translate(-50%, -12px) scale(0.97); } }
+@media (prefers-reduced-motion: reduce) { .waiter-notice { animation: none; } }

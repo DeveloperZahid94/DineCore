@@ -1,0 +1,256 @@
+<section class="dc-page">
+  <header class="head">
+    <h1><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="cash" [size]="18" /></span>Payroll</h1>
+    <div class="month" role="group" aria-label="Month">
+      <button type="button" class="nav" (click)="move(-1)" aria-label="Previous month"><dc-icon name="chevronDown" [size]="16" class="left" /></button>
+      <strong>{{ doc()?.label ?? period() }}</strong>
+      <button type="button" class="nav" (click)="move(1)" [disabled]="period() >= thisMonth()" aria-label="Next month"><dc-icon name="chevronDown" [size]="16" class="right" /></button>
+    </div>
+    @if (doc(); as d) {
+      @switch (d.status) {
+        @case ('draft') { <span class="dc-badge dc-badge--info">Draft</span> }
+        @case ('approved') { <span class="dc-badge dc-badge--warning">Approved · not paid</span> }
+        @case ('paid') { <span class="dc-badge dc-badge--success">Paid {{ d.run?.paidOn }}</span> }
+      }
+    }
+    <div class="head-actions">
+      <button type="button" class="dc-btn" (click)="exportCsv()" [disabled]="!doc()?.people.length"><dc-icon name="download" [size]="15" />CSV</button>
+      @if (doc(); as d) {
+        @if (d.status === 'draft') {
+          <button type="button" class="dc-btn dc-btn--primary" (click)="confirmApprove.set(true)" [disabled]="!d.people.length || busy()">
+            <dc-icon name="checkCircle" [size]="16" />Approve {{ d.label }}</button>
+        } @else if (d.status === 'approved') {
+          <button type="button" class="dc-btn" (click)="reopening.set(true)" [disabled]="busy()"><dc-icon name="undo" [size]="15" />Reopen</button>
+          <button type="button" class="dc-btn dc-btn--primary" (click)="openPay()" [disabled]="busy()"><dc-icon name="cash" [size]="16" />Pay salaries</button>
+        }
+      }
+    </div>
+  </header>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
+
+  @if (doc(); as d) {
+    <p class="steps" [attr.data-status]="d.status">
+      <span [class.on]="d.status === 'draft'">1 · Check hours, add bonuses &amp; advances</span>
+      <span [class.on]="d.status === 'approved'">2 · Approve (payslips are fixed)</span>
+      <span [class.on]="d.status === 'paid'">3 · Pay (recorded in Expenses → Salaries)</span>
+    </p>
+    @if (d.status === 'draft' && !d.monthEnded) {
+      <p class="dc-alert dc-alert--info note">{{ d.label }} isn't over yet: pay so far, from shifts already ended. It keeps updating until you approve it.</p>
+    }
+
+    <div class="tiles" [class.dim]="loading()">
+      <div class="tile"><span>People</span><strong>{{ d.totals.people }}</strong><small>{{ hours(d.totals.hours) }} worked</small></div>
+      <div class="tile"><span>Gross pay</span><strong>{{ minor(d.totals.gross) | money: fmt.currency() : fmt.locale() }}</strong><small>before deductions</small></div>
+      <div class="tile warn" [class.zero]="!minor(d.totals.advances) && !minor(d.totals.deductions)"><span>Advances &amp; deductions</span>
+        <strong>{{ minor(d.totals.advances) + minor(d.totals.deductions) | money: fmt.currency() : fmt.locale() }}</strong>
+        <small>{{ minor(d.totals.advances) | money: fmt.currency() : fmt.locale() }} already paid as advances</small></div>
+      <div class="tile ok"><span>{{ d.status === 'paid' ? 'Paid' : 'To pay' }}</span><strong>{{ minor(d.totals.net) | money: fmt.currency() : fmt.locale() }}</strong>
+        <small>@if (d.run?.paidBy) { by {{ d.run.paidBy }} · {{ d.run.method }} } @else { net salaries }</small></div>
+    </div>
+
+    @if (d.withoutPay && d.status === 'draft') {
+      <p class="dc-alert dc-alert--info note">{{ d.withoutPay }} {{ d.withoutPay === 1 ? 'person works' : 'people work' }} here without pay settings, so they are not paid yet — use <b>Set pay</b> below.</p>
+    }
+
+    <div class="dc-card dc-card--flush list" [class.dim]="loading()">
+      <div class="dc-table-wrap">
+        <table class="dc-table pay">
+          <thead><tr>
+            <th scope="col">Person</th><th scope="col">Pay</th><th scope="col" class="num">Worked</th><th scope="col" class="num">Basic + overtime</th>
+            <th scope="col" class="num">Extras</th><th scope="col" class="num">Taken off</th><th scope="col" class="num">Net</th>
+            <th scope="col" class="act"><span class="dc-sr-only">Actions</span></th>
+          </tr></thead>
+          <tbody>
+            @for (x of rows(); track x.person.userId) {
+              @let r = x.row;
+              <tr [class.nopay]="!r">
+                <td><strong>{{ x.person.name }}</strong><small class="dc-faint sub">{{ x.person.roleName }}</small></td>
+                @if (r) {
+                  <td>{{ payType[r.payType].label }}<small class="dc-faint sub">{{ minor(r.rate) | money: fmt.currency() : fmt.locale() }} {{ payType[r.payType].unit }}</small></td>
+                  <td class="num">{{ r.days }}d · {{ hours(r.hours) }}@if (r.overtimeHours > 0) { <small class="ot">+{{ hours(r.overtimeHours) }} OT</small> }
+                    @if (r.paidLeaveDays || r.unpaidLeaveDays) { <small class="leave">🏖️ {{ r.paidLeaveDays + r.unpaidLeaveDays }}d leave@if (r.unpaidLeaveDays) { ({{ r.unpaidLeaveDays }} unpaid) }</small> }</td>
+                  <td class="num">{{ minor(r.basePay) + minor(r.overtimePay) | money: fmt.currency() : fmt.locale() }}</td>
+                  <td class="num" [class.plus]="incentives(r) > 0">
+                    {{ incentives(r) ? '+' : '' }}{{ incentives(r) | money: fmt.currency() : fmt.locale() }}
+                    @if (minor(r.commission) || minor(r.ratingBonus)) {
+                      <small class="dc-faint sub">@if (minor(r.commission)) { {{ r.detail.commissionPct }}% sales }@if (minor(r.ratingBonus)) { · {{ r.detail.fiveStar }}★ }</small>
+                    }
+                  </td>
+                  <td class="num" [class.minus]="minus(r) > 0">{{ minus(r) ? '−' : '' }}{{ minus(r) | money: fmt.currency() : fmt.locale() }}</td>
+                  <td class="num net">{{ minor(r.net) | money: fmt.currency() : fmt.locale() }}</td>
+                } @else {
+                  <td colspan="6" class="dc-faint">No pay settings — not on this month's payroll</td>
+                }
+                <td class="act">
+                  @if (!locked()) {
+                    <button type="button" class="dc-btn dc-btn--sm" (click)="openSettings(x.person)"><dc-icon name="settings" [size]="14" />{{ x.person.pay ? 'Pay' : 'Set pay' }}</button>
+                    @if (r) { <button type="button" class="dc-btn dc-btn--sm" (click)="openAdjust(x.person, r)"><dc-icon name="plus" [size]="14" />Adjust</button> }
+                  } @else if (r?.slipId) {
+                    <button type="button" class="dc-btn dc-btn--sm" (click)="openSlip(r!)"><dc-icon name="receipt" [size]="14" />Payslip</button>
+                  }
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="8"><div class="dc-empty"><span class="icon"><dc-icon name="users" [size]="36" /></span><strong>Nobody to pay yet</strong>
+                <p>People assigned to this branch appear here. Set each person's pay to start.</p></div></td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <p class="dc-faint foot">Hours come from shifts (Start / End shift). Commission is on paid bills of the tables someone served; the 5-star bonus counts 5-star reviews from their tables.</p>
+  } @else if (!error()) {
+    <div class="dc-skeleton" style="height: 320px"></div>
+  }
+</section>
+
+<!-- Pay settings -->
+<dc-sheet [open]="!!settingsFor()" [label]="'Pay for ' + (settingsFor()?.name ?? '')" (closed)="settingsFor.set(null)">
+  @if (settingsFor(); as p) {
+    <form class="form" (ngSubmit)="saveSettings()" novalidate>
+      <h2>Pay for {{ p.name }}</h2>
+      <div class="seg" role="radiogroup" aria-label="How they are paid">
+        @for (t of payTypes; track t) {
+          <button type="button" role="radio" [attr.aria-checked]="draft.payType === t" [class.on]="draft.payType === t" (click)="draft.payType = t">{{ payType[t].label }}</button>
+        }
+      </div>
+      <label class="dc-field"><span>Rate ({{ fmt.currency() }} {{ payType[draft.payType].unit }})</span>
+        <input class="dc-input" name="rate" inputmode="decimal" [(ngModel)]="draft.rate" placeholder="0" /></label>
+      <div class="row2">
+        <label class="dc-field"><span>Overtime after (hours a day)</span>
+          <input class="dc-input" name="ota" inputmode="decimal" [(ngModel)]="draft.overtimeAfter" placeholder="No overtime" /></label>
+        <label class="dc-field"><span>Overtime rate (per hour)</span>
+          <input class="dc-input" name="otr" inputmode="decimal" [(ngModel)]="draft.overtimeRate" [placeholder]="draft.payType === 'hourly' ? 'Same as hourly rate' : '0'" /></label>
+      </div>
+      <h3>Incentives <small class="dc-faint">(optional)</small></h3>
+      <div class="row2">
+        <label class="dc-field"><span>Commission (% of their tables' sales)</span>
+          <input class="dc-input" name="com" inputmode="decimal" [(ngModel)]="draft.commissionPct" placeholder="0" /></label>
+        <label class="dc-field"><span>Bonus per 5-star review</span>
+          <input class="dc-input" name="five" inputmode="decimal" [(ngModel)]="draft.fiveStarBonus" placeholder="0" /></label>
+      </div>
+      <label class="dc-field"><span>Paid leave days per year</span>
+        <input class="dc-input" name="pl" inputmode="decimal" [(ngModel)]="draft.paidLeavePerYear" placeholder="e.g. 14" />
+        <small>Earned a little each day; shown on their dashboard as earned / taken / left.</small></label>
+      <p class="dc-faint small">Changes apply to months that are not approved yet. Paid months never change.</p>
+      <div class="actions"><button type="button" class="dc-btn" (click)="settingsFor.set(null)">Cancel</button>
+        <button type="submit" class="dc-btn dc-btn--primary" [disabled]="busy()"><dc-icon name="save" [size]="16" />Save</button></div>
+    </form>
+  }
+</dc-sheet>
+
+<!-- Bonuses, deductions, advances -->
+<dc-sheet [open]="!!adjustFor()" [label]="'Adjust pay for ' + (adjustFor()?.person.name ?? '')" (closed)="adjustFor.set(null)">
+  @if (adjustFor(); as a) {
+    <div class="form">
+      <h2>{{ a.person.name }} · {{ doc()?.label }}</h2>
+      @if (a.row; as r) {
+        <dl class="sum">
+          <div><dt>Gross</dt><dd>{{ minor(r.gross) | money: fmt.currency() : fmt.locale() }}</dd></div>
+          <div><dt>Taken off</dt><dd>{{ minus(r) | money: fmt.currency() : fmt.locale() }}</dd></div>
+          <div class="net"><dt>Net</dt><dd>{{ minor(r.net) | money: fmt.currency() : fmt.locale() }}</dd></div>
+        </dl>
+        @if (r.detail.adjustments.length) {
+          <ul class="adj">
+            @for (j of r.detail.adjustments; track j.id) {
+              <li>
+                <span class="dc-badge {{ kinds[j.kind].badge }}">{{ kinds[j.kind].label }}</span>
+                <span class="t">{{ kinds[j.kind].sign }} {{ minor(j.amount) | money: fmt.currency() : fmt.locale() }}@if (j.note) { <small>{{ j.note }}</small> }</span>
+                @if (voidingAdj() === j.id) {
+                  <input class="dc-input" maxlength="300" placeholder="Reason" aria-label="Reason to remove" [ngModel]="voidReason()" (ngModelChange)="voidReason.set($event)" />
+                  <button type="button" class="dc-btn dc-btn--danger dc-btn--sm" [disabled]="voidReason().trim().length < 3 || busy()" (click)="voidAdjustment(j.id)">Remove</button>
+                } @else {
+                  <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="voidingAdj.set(j.id); voidReason.set('')">Remove</button>
+                }
+              </li>
+            }
+          </ul>
+        }
+      }
+      <form class="add" (ngSubmit)="addAdjustment()" novalidate>
+        <div class="seg" role="radiogroup" aria-label="Kind">
+          @for (k of kindList; track k) {
+            <button type="button" role="radio" [attr.aria-checked]="adjKind() === k" [class.on]="adjKind() === k" (click)="adjKind.set(k)">{{ kinds[k].label }}</button>
+          }
+        </div>
+        <p class="dc-faint small">
+          @switch (adjKind()) {
+            @case ('bonus') { Added to this month's pay. }
+            @case ('deduction') { Taken off this month's pay (e.g. breakage, unpaid leave). }
+            @case ('advance') { Money given now: recorded in Expenses → Salaries today, and taken off this month's pay. }
+          }
+        </p>
+        <div class="row2">
+          <label class="dc-field"><span>Amount</span><input class="dc-input" name="amt" inputmode="decimal" [ngModel]="adjAmount()" (ngModelChange)="adjAmount.set($event)" /></label>
+          <label class="dc-field"><span>Note</span><input class="dc-input" name="note" maxlength="200" placeholder="Optional" [ngModel]="adjNote()" (ngModelChange)="adjNote.set($event)" /></label>
+        </div>
+        @if (adjKind() === 'advance') {
+          <div class="methods" role="radiogroup" aria-label="Paid by">
+            @for (m of methods; track m.code) {
+              <button type="button" role="radio" class="chip" [class.on]="adjMethod() === m.code" [attr.aria-checked]="adjMethod() === m.code" (click)="adjMethod.set(m.code)">
+                <dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
+            }
+          </div>
+        }
+        <div class="actions"><button type="button" class="dc-btn" (click)="adjustFor.set(null)">Done</button>
+          <button type="submit" class="dc-btn dc-btn--primary" [disabled]="busy() || !adjAmount().trim()"><dc-icon name="plus" [size]="16" />Add {{ kinds[adjKind()].label.toLowerCase() }}</button></div>
+      </form>
+    </div>
+  }
+</dc-sheet>
+
+<!-- Approve -->
+<dc-sheet [open]="confirmApprove()" label="Approve payroll" (closed)="confirmApprove.set(false)">
+  @if (doc(); as d) {
+    <div class="form">
+      <h2>Approve {{ d.label }}?</h2>
+      <p class="dc-muted">{{ d.totals.people }} payslips, {{ minor(d.totals.net) | money: fmt.currency() : fmt.locale() }} to pay. Payslips are fixed after this —
+        you can still reopen until you pay.</p>
+      @if (!d.monthEnded) { <p class="dc-alert dc-alert--info">The month isn't over: shifts after today won't be included.</p> }
+      <div class="actions"><button type="button" class="dc-btn" (click)="confirmApprove.set(false)">Cancel</button>
+        <button type="button" class="dc-btn dc-btn--primary" (click)="approve()" [disabled]="busy()"><dc-icon name="checkCircle" [size]="16" />Approve</button></div>
+    </div>
+  }
+</dc-sheet>
+
+<!-- Pay -->
+<dc-sheet [open]="paying()" label="Pay salaries" (closed)="paying.set(false)">
+  @if (doc(); as d) {
+    <div class="form">
+      <h2>Pay {{ minor(d.totals.net) | money: fmt.currency() : fmt.locale() }}</h2>
+      <p class="dc-muted">Each person's net pay is recorded as a Salaries expense, so it shows in the expense report.</p>
+      <div class="methods" role="radiogroup" aria-label="Paid by">
+        @for (m of methods; track m.code) {
+          <button type="button" role="radio" class="chip" [class.on]="payMethod() === m.code" [attr.aria-checked]="payMethod() === m.code" (click)="payMethod.set(m.code)">
+            <dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
+        }
+      </div>
+      <label class="dc-field"><span>Paid on</span><input class="dc-input" type="date" [ngModel]="payDay()" (ngModelChange)="payDay.set($event)" /></label>
+      <div class="actions"><button type="button" class="dc-btn" (click)="paying.set(false)">Cancel</button>
+        <button type="button" class="dc-btn dc-btn--primary" (click)="pay()" [disabled]="busy()"><dc-icon name="cash" [size]="16" />Mark as paid</button></div>
+    </div>
+  }
+</dc-sheet>
+
+<!-- Reopen -->
+<dc-sheet [open]="reopening()" label="Reopen payroll" (closed)="reopening.set(false)">
+  <div class="form">
+    <h2>Reopen {{ doc()?.label }}?</h2>
+    <p class="dc-muted">The payslips go back to draft so you can change pay settings or adjustments, then approve again.</p>
+    <label class="dc-field"><span>Reason</span><input class="dc-input" maxlength="300" [ngModel]="reopenReason()" (ngModelChange)="reopenReason.set($event)" placeholder="e.g. Forgot a bonus" /></label>
+    <div class="actions"><button type="button" class="dc-btn" (click)="reopening.set(false)">Cancel</button>
+      <button type="button" class="dc-btn dc-btn--danger" (click)="reopen()" [disabled]="busy() || reopenReason().trim().length < 3">Reopen</button></div>
+  </div>
+</dc-sheet>
+
+<!-- Payslip -->
+<dc-sheet [open]="!!slip()" [wide]="true" label="Payslip" (closed)="slip.set(null)">
+  @if (slip(); as s) {
+    <div class="form">
+      <dc-payslip #slipView [slip]="s" />
+      <div class="actions"><button type="button" class="dc-btn" (click)="slip.set(null)">Close</button>
+        <button type="button" class="dc-btn dc-btn--primary" (click)="printSlip()"><dc-icon name="print" [size]="16" />Print / save as PDF</button></div>
+    </div>
+  }
+</dc-sheet>

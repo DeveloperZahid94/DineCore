@@ -10,17 +10,21 @@ import { MenuPickerComponent, type AdminMenu, type PickedLine } from './menu-pic
 import { FloorPlanComponent, type PlanShape, type PlanTable } from './floor-plan.component';
 import { ReservationsComponent, type BookableTable } from './reservations.component';
 import { MOVE_LABEL, isLongStay, isReservedSoon, type TableMove } from './floor-shared';
+import { ServiceTeamComponent, assignLabel, type ServiceBoard } from './service-team.component';
 
 interface FloorSession {
   id: string; status: 'open' | 'bill_requested'; confirmed: boolean; openedAt: string; guests: number;
   activeOrders: number; readyOrders: number; awaitingConfirmation: number; openRequests: string[];
   subtotal: string; billStatus: string | null;
   linkedTables: { tableId: string; label: string }[]; partySize: number | null;
+  waiterId: string | null; waiterName: string | null;
 }
 interface FloorTable {
   id: string; areaId: string; label: string; seats: number; isActive: boolean;
   posX: number | null; posY: number | null; shape: PlanShape;
   session: FloorSession | null;
+  /** Served by another waiter (waiters only see their own tables). */
+  otherWaiter?: boolean;
   /** Merged into another table's session (one bill). */
   linkedTo: { sessionId: string; tableId: string; label: string } | null;
   /** Next booking within three hours. */
@@ -34,15 +38,21 @@ type MoveKind = 'transfer' | 'merge' | 'order';
 interface ServiceRequest {
   id: string; kind: 'waiter' | 'bill' | 'water' | 'cutlery'; note: string | null; status: 'open' | 'acknowledged';
   tableLabel: string; tableId: string; sessionId: string; createdAt: string; acknowledgedAt: string | null; acknowledgedBy: string | null;
+  /** The table's waiter (the call went to them first). */
+  assignedTo: string | null; assignedName: string | null; mine: boolean;
+  /** Still open after the branch's wait, or nobody has the table: everyone should help. */
+  escalated: boolean;
 }
-type TableState = 'free' | 'reserved' | 'linked' | 'occupied' | 'confirm' | 'ready' | 'bill';
+type TableState = 'free' | 'reserved' | 'linked' | 'occupied' | 'confirm' | 'ready' | 'bill' | 'busy';
 type Tab = 'tables' | 'ready' | 'requests' | 'bookings' | 'history';
 
 const STATE_LABEL: Record<TableState, string> = {
   free: 'Free', reserved: 'Reserved', linked: 'Merged', occupied: 'Seated', confirm: 'Confirm order', ready: 'Food ready', bill: 'Bill requested',
+  busy: 'Another waiter',
 };
 const STATE_ICON: Record<TableState, IconName> = {
   free: 'chair', reserved: 'calendarClock', linked: 'merge', occupied: 'users', confirm: 'alert', ready: 'serve', bill: 'receipt',
+  busy: 'lock',
 };
 const VIEW_KEY = 'dc.floor.view';
 const REQUEST_LABEL: Record<ServiceRequest['kind'], { label: string; icon: IconName }> = {
@@ -54,7 +64,7 @@ const REQUEST_LABEL: Record<ServiceRequest['kind'], { label: string; icon: IconN
 
 @Component({
   selector: 'dc-waiter-page',
-  imports: [FormsModule, MoneyPipe, SheetComponent, MenuPickerComponent, IconComponent, SpotlightDirective, RevealDirective, FloorPlanComponent, ReservationsComponent],
+  imports: [FormsModule, MoneyPipe, SheetComponent, MenuPickerComponent, IconComponent, SpotlightDirective, RevealDirective, FloorPlanComponent, ReservationsComponent, ServiceTeamComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './waiter.page.html',
   styleUrl: './waiter.page.scss',
@@ -74,7 +84,10 @@ export class WaiterPage {
   protected readonly requestLabel = REQUEST_LABEL;
   protected readonly stateIcon = STATE_ICON;
   protected readonly moveLabel = MOVE_LABEL;
-  protected readonly legendStates: TableState[] = ['free', 'reserved', 'occupied', 'confirm', 'ready', 'bill', 'linked'];
+  protected get legendStates(): TableState[] {
+    const base: TableState[] = ['free', 'reserved', 'occupied', 'confirm', 'ready', 'bill', 'linked'];
+    return (this.floor()?.tables ?? []).some((t) => t.otherWaiter) ? [...base, 'busy'] : base;
+  }
 
   protected readonly tab = signal<Tab>('tables');
   /** Tables view: the drawn room (default) or the card grid. */
@@ -83,6 +96,14 @@ export class WaiterPage {
   protected readonly floor = signal<Floor | null>(null);
   protected readonly orders = signal<OrderDoc[]>([]);
   protected readonly requests = signal<ServiceRequest[]>([]);
+  /** Calls for me first, then calls that need anyone, then the rest. */
+  protected readonly sortedRequests = computed(() => {
+    const rank = (r: ServiceRequest) => (r.mine ? 0 : r.escalated ? 1 : 2);
+    return [...this.requests()].sort((a, b) => rank(a) - rank(b) || a.createdAt.localeCompare(b.createdAt));
+  });
+  protected readonly board = signal<ServiceBoard | null>(null);
+  protected readonly meId = computed(() => this.auth.user()?.id ?? '');
+  private seenEscalated = new Set<string>();
   protected readonly loading = signal(true);
   protected readonly error = signal('');
   protected readonly now = signal(Date.now());
@@ -138,7 +159,7 @@ export class WaiterPage {
     const area = new Map(f.areas.map((a) => [a.id, a.name]));
     return f.tables
       .filter((t) => t.isActive)
-      .map((t) => ({ id: t.id, label: t.label, seats: t.seats, area: area.get(t.areaId) ?? '', free: !t.session && !t.linkedTo }));
+      .map((t) => ({ id: t.id, label: t.label, seats: t.seats, area: area.get(t.areaId) ?? '', free: !t.session && !t.linkedTo && !t.otherWaiter }));
   });
   /** Tables a party, a merge or an order can go to. */
   protected readonly moveCandidates = computed(() => {
@@ -147,7 +168,7 @@ export class WaiterPage {
     if (!m || !t) return [];
     const linked = new Set(t.session?.linkedTables.map((l) => l.tableId) ?? []);
     return (this.floor()?.tables ?? []).filter((c) => {
-      if (!c.isActive) return false;
+      if (!c.isActive || c.otherWaiter) return false;
       if (m.kind === 'order') return c.label !== m.order?.tableLabel; // anywhere else, incl. tables merged with this one
       if (c.id === t.id) return false;
       if (m.kind === 'transfer') return !c.session && !c.linkedTo;
@@ -160,8 +181,8 @@ export class WaiterPage {
   protected readonly counts = computed(() => {
     const tables = this.floor()?.tables ?? [];
     return {
-      occupied: tables.filter((t) => t.session || t.linkedTo).length,
-      free: tables.filter((t) => !t.session && !t.linkedTo && t.isActive).length,
+      occupied: tables.filter((t) => t.session || t.linkedTo || t.otherWaiter).length,
+      free: tables.filter((t) => !t.session && !t.linkedTo && !t.otherWaiter && t.isActive).length,
       ready: this.readyOrders().length,
       requests: this.requests().length,
     };
@@ -232,13 +253,23 @@ export class WaiterPage {
         firstValueFrom(this.http.get<{ items: OrderDoc[] }>(`${this.api}/api/v1/branches/${b}/orders`, { params: { scope: 'active' } })),
         firstValueFrom(this.http.get<{ items: ServiceRequest[] }>(`${this.api}/api/v1/branches/${b}/requests`)),
       ]);
+      // The service board is extra: the floor still works without it.
+      const board = await firstValueFrom(this.http.get<ServiceBoard>(`${this.api}/api/v1/branches/${b}/service-board`)).catch(() => null);
       if (seq !== this.seq) return;
       // Alert once per batch of dishes that reach the pass.
       const readyKey = (o: OrderDoc) => `${o.id}:${readyItems(o).map((i) => i.id).join(',')}`;
       const newReady = orders.items.filter((o) => isPickupReady(o) && !this.seenReady.has(readyKey(o)));
-      const newReq = requests.items.filter((r) => !this.seenRequests.has(r.id));
+      // Calls routed to me are announced by the shift store; here: calls with no
+      // waiter, and calls another waiter has left too long ("can you help?").
+      const newReq = requests.items.filter((r) => !this.seenRequests.has(r.id) && !r.mine && !r.assignedTo);
+      const newEscalated = requests.items.filter((r) => r.escalated && r.assignedTo && !r.mine && !this.seenEscalated.has(r.id));
+      requests.items.filter((r) => r.escalated).forEach((r) => this.seenEscalated.add(r.id));
       orders.items.filter((o) => isPickupReady(o)).forEach((o) => this.seenReady.add(readyKey(o)));
       requests.items.forEach((r) => this.seenRequests.add(r.id));
+      if (!this.firstLoad && newEscalated.length && !newReady.length && !newReq.length) {
+        navigator.vibrate?.([80, 40, 80]);
+        this.toast.show(`Table ${newEscalated[0].tableLabel} is still waiting for ${newEscalated[0].assignedName ?? 'their waiter'} — can you help?`, 'error', 8000);
+      }
       if (!this.firstLoad && (newReady.length || newReq.length)) {
         navigator.vibrate?.([120, 60, 120]);
         const msg = newReady.length
@@ -250,6 +281,7 @@ export class WaiterPage {
       this.floor.set(floor);
       this.orders.set(orders.items);
       this.requests.set(requests.items);
+      this.board.set(board);
       this.error.set('');
       if (this.tab() === 'history') void this.loadMoves();
     } catch (err) {
@@ -259,10 +291,31 @@ export class WaiterPage {
     }
   }
 
+  /** Give a table to someone, take it yourself, or ('' ) leave it with nobody. */
+  protected async assignWaiter(sessionId: string, waiterId: string) {
+    try {
+      await firstValueFrom(this.http.post(`${this.api}/api/v1/sessions/${sessionId}/assign`, { waiterId: waiterId || null }));
+      const who = this.board()?.assignable.find((a) => a.userId === waiterId);
+      this.toast.success(waiterId === this.meId() ? 'This table is yours'
+        : who && !who.onShift ? `${who.name}'s shift started · the table is theirs`
+        : waiterId ? `Table given to ${who?.name ?? 'them'}` : 'Table has no waiter now');
+      void this.load();
+    } catch (err) {
+      this.toast.error(opsError(err));
+    }
+  }
+
+  protected readonly assignLabel = assignLabel;
+
+  protected firstName(name: string | null) {
+    return (name ?? '').split(/\s+/)[0];
+  }
+
   // ---------------------------------------------------------------- view helpers
   protected state(t: FloorTable): TableState {
     const s = t.session;
     if (!s) {
+      if (t.otherWaiter) return 'busy';
       if (t.linkedTo) return 'linked';
       return isReservedSoon(t.reservation?.startsAt, this.now()) ? 'reserved' : 'free';
     }
@@ -282,6 +335,7 @@ export class WaiterPage {
   }
 
   private planMeta(t: FloorTable, st: TableState): string {
+    if (t.otherWaiter) return 'busy';
     if (t.session) {
       const m = Math.max(0, Math.floor((this.now() - new Date(t.session.openedAt).getTime()) / 60_000));
       return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
@@ -382,6 +436,10 @@ export class WaiterPage {
   }
 
   protected openSheet(t: FloorTable) {
+    if (t.otherWaiter) {
+      this.toast.show(`Table ${t.label} is served by another waiter`, 'info');
+      return;
+    }
     this.selectedId.set(t.id);
     this.picking.set(false);
     this.moving.set(null);

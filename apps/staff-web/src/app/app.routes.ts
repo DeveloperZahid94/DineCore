@@ -64,6 +64,19 @@ export const appRoutes: Route[] = [
         loadComponent: () => import('./pages/expenses/expenses.page').then((m) => m.ExpensesPage),
       },
       {
+        path: 'me',
+        title: 'My dashboard · DineCore',
+        loadComponent: () => import('./pages/my-pay/my-pay.page').then((m) => m.MyPayPage),
+      },
+      { path: 'my-pay', redirectTo: 'me' },
+      {
+        path: 'payroll',
+        title: 'Payroll · DineCore',
+        canActivate: [permissionGuard],
+        data: { perms: ['payroll.manage'] },
+        loadComponent: () => import('./pages/payroll/payroll.page').then((m) => m.PayrollPage),
+      },
+      {
         path: 'menu',
         title: 'Menu · DineCore',
         canActivate: [permissionGuard],

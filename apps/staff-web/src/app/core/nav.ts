@@ -19,8 +19,11 @@ export const NAV: NavItem[] = [
   { path: '/expenses', label: 'Expenses', icon: 'coins', perms: ['expense.read'], group: 'Operations', hint: 'Spending, suppliers & credit' },
   { path: '/menu', label: 'Menu', icon: 'soup', perms: ['menu.read'], group: 'Setup', hint: 'Dishes, prices, photos & 3D' },
   { path: '/tables', label: 'Tables & QR', icon: 'qr', perms: ['table.manage'], group: 'Setup', hint: 'Floor plan & QR cards' },
-  { path: '/staff', label: 'Staff', icon: 'users', perms: ['staff.read'], group: 'Setup', hint: 'Team & roles' },
+  { path: '/staff', label: 'Staff', icon: 'users', perms: ['staff.read'], group: 'Setup', hint: 'Team, shifts & performance' },
+  { path: '/payroll', label: 'Payroll', icon: 'cash', perms: ['payroll.manage'], group: 'Setup', hint: 'Salaries, advances & payslips' },
   { path: '/settings', label: 'Settings', icon: 'settings', perms: ['tenant.manage', 'branch.manage'], group: 'Setup', hint: 'Brand, branches, tax' },
   { path: '/reports', label: 'Reports', icon: 'chart', perms: ['report.read'], group: 'Insights', hint: 'Sales & performance' },
   { path: '/audit', label: 'Audit log', icon: 'audit', perms: ['audit.read'], group: 'Insights', hint: 'Who did what' },
+  // Everyone (no permission needed).
+  { path: '/me', label: 'My dashboard', icon: 'gauge', perms: [], group: 'Insights', hint: 'Your day, rewards, leave, payslips & messages' },
 ];

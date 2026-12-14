@@ -17,6 +17,7 @@ INSERT INTO core.permissions (code, module, description) VALUES
     ('table.manage',      'table',    'Manage dining areas, tables and QR codes'),
     ('table.move',        'table',    'Transfer and merge tables, move orders between tables'),
     ('reservation.manage','table',    'Book, seat and cancel reservations'),
+    ('service.assign',    'service',  'Assign waiters to tables and manage shifts'),
     ('menu.read',         'menu',     'View the menu'),
     ('menu.manage',       'menu',     'Manage categories, items, variants and add-ons'),
     ('order.read',        'order',    'View orders'),
@@ -31,6 +32,7 @@ INSERT INTO core.permissions (code, module, description) VALUES
     ('report.read',       'report',   'View reports and dashboards'),
     ('expense.read',      'expense',  'View expenses, suppliers and the expense report'),
     ('expense.manage',    'expense',  'Add, pay and void expenses; manage suppliers and advances'),
+    ('payroll.manage',    'payroll',  'Pay settings, salary advances, approve and pay the monthly payroll'),
     ('audit.read',        'audit',    'View the audit log'),
     ('ai.use',            'ai',       'Use AI assistants (descriptions, insights)')
 ON CONFLICT (code) DO UPDATE SET module = EXCLUDED.module, description = EXCLUDED.description;
@@ -64,6 +66,7 @@ SELECT r, p FROM (VALUES
     ('branch_manager', 'payment.record'),  ('branch_manager', 'payment.reverse'),
     ('branch_manager', 'report.read'), ('branch_manager', 'ai.use'),
     ('branch_manager', 'expense.read'), ('branch_manager', 'expense.manage'),
+    ('branch_manager', 'service.assign'), ('branch_manager', 'payroll.manage'),
 
     ('kitchen_manager', 'branch.read'), ('kitchen_manager', 'menu.read'), ('kitchen_manager', 'order.read'),
     ('kitchen_manager', 'order.cancel'), ('kitchen_manager', 'kitchen.operate'), ('kitchen_manager', 'kitchen.manage'),

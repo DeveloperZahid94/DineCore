@@ -28,6 +28,12 @@
 \i db/migrations/V016__split_bills.sql
 \i db/migrations/V017__expenses.sql
 \i db/migrations/V018__table_games.sql
+\i db/migrations/V019__service_staff.sql
+\i db/migrations/V020__payroll.sql
+\i db/migrations/V021__leave.sql
+\i db/migrations/V022__assign_fallback.sql
+\i db/migrations/V023__assign_overflow_new_tables.sql
+\i db/migrations/V024__staff_messages.sql
 
 \echo '== functions =='
 \i db/functions/R__10_core_authz.sql
@@ -50,6 +56,10 @@
 \i db/functions/R__54_app_bill_history.sql
 \i db/functions/R__55_app_paged_lists.sql
 \i db/functions/R__56_app_expenses.sql
+\i db/functions/R__57_app_service_staff.sql
+\i db/functions/R__58_app_payroll.sql
+\i db/functions/R__59_app_leave.sql
+\i db/functions/R__62_app_my_dashboard.sql
 \i db/functions/R__60_app_reports.sql
 \i db/functions/R__70_platform.sql
 \i db/functions/R__71_platform_memberships.sql

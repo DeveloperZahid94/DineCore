@@ -7,18 +7,24 @@ import { IconComponent, PagerComponent, RevealDirective, SheetComponent } from '
 import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage, fieldErrors } from '@dinecore/web-core';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { relativeTime } from '../dashboard/shared/format';
+import { StaffShiftsComponent } from './staff-shifts.component';
+import { StaffPerformanceComponent } from './staff-performance.component';
+import { StaffLeaveComponent } from './staff-leave.component';
+import { StaffMessagesComponent } from './staff-messages.component';
 
 interface StaffMember {
   id: string; email: string; fullName: string; phone: string | null; role: string; roleName: string; rank: number;
   status: 'invited' | 'active' | 'disabled'; branchIds: string[]; lastLoginAt: string | null; createdAt: string; version: number; isSelf: boolean;
+  /** Tables at once: null = role default; capacity = what applies. */
+  maxTables: number | null; capacity: number; onShift: boolean;
 }
 interface Role { code: string; name: string; description: string; rank: number; assignable: boolean; permissions: string[] }
 
-interface Draft { email: string; fullName: string; phone: string; role: string; branchIds: string[]; status: 'active' | 'disabled' }
+interface Draft { email: string; fullName: string; phone: string; role: string; branchIds: string[]; status: 'active' | 'disabled'; maxTables: string }
 
 @Component({
   selector: 'dc-staff-page',
-  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, PagerComponent],
+  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, PagerComponent, StaffShiftsComponent, StaffPerformanceComponent, StaffLeaveComponent, StaffMessagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './staff.page.html',
   styleUrl: './staff.page.scss',
@@ -43,6 +49,9 @@ export class StaffPage {
   protected draft: Draft = this.blank();
 
   protected readonly canManage = computed(() => this.auth.can('staff.manage'));
+  protected readonly tab = signal<'team' | 'shifts' | 'leave' | 'messages' | 'performance'>('team');
+  protected readonly leaveWaiting = signal(0);
+  protected readonly canReport = computed(() => this.auth.can('report.read'));
   protected readonly assignable = computed(() => this.roles().filter((r) => r.assignable));
   protected readonly branchName = computed(() => new Map(this.branches.branches().map((b) => [b.id, b.name])));
   protected readonly visible = computed(() => {
@@ -82,7 +91,7 @@ export class StaffPage {
 
   private blank(): Draft {
     const current = this.branches.currentId();
-    return { email: '', fullName: '', phone: '', role: 'waiter', branchIds: current ? [current] : [], status: 'active' };
+    return { email: '', fullName: '', phone: '', role: 'waiter', branchIds: current ? [current] : [], status: 'active', maxTables: '' };
   }
 
   async load() {
@@ -115,7 +124,7 @@ export class StaffPage {
     this.inviteLink.set(null);
     this.draft = s === 'new'
       ? this.blank()
-      : { email: s.email, fullName: s.fullName, phone: s.phone ?? '', role: s.role, branchIds: [...s.branchIds], status: s.status === 'disabled' ? 'disabled' : 'active' };
+      : { email: s.email, fullName: s.fullName, phone: s.phone ?? '', role: s.role, branchIds: [...s.branchIds], status: s.status === 'disabled' ? 'disabled' : 'active', maxTables: s.maxTables == null ? '' : String(s.maxTables) };
     if (s === 'new' && !this.assignable().some((r) => r.code === this.draft.role)) this.draft.role = this.assignable().at(-1)?.code ?? '';
     this.editing.set(s);
   }
@@ -126,6 +135,17 @@ export class StaffPage {
     else this.draft.branchIds.push(id);
   }
 
+  /** '' = role default (null); otherwise a whole number. */
+  private maxTables(): number | null {
+    const v = String(this.draft.maxTables ?? '').trim();
+    return v === '' ? null : Math.max(0, Math.min(50, Math.round(Number(v)) || 0));
+  }
+
+  /** What the role gives when the field is empty. */
+  protected roleDefaultTables(role: string) {
+    return role === 'waiter' ? 4 : 0;
+  }
+
   protected async save() {
     const target = this.editing();
     if (!target) return;
@@ -133,7 +153,7 @@ export class StaffPage {
     this.errors.set({});
     try {
       if (target === 'new') {
-        const parsed = staffInviteSchema.safeParse({ email: this.draft.email, fullName: this.draft.fullName, role: this.draft.role, branchIds: this.draft.branchIds });
+        const parsed = staffInviteSchema.safeParse({ email: this.draft.email, fullName: this.draft.fullName, role: this.draft.role, branchIds: this.draft.branchIds, maxTables: this.maxTables() });
         if (!parsed.success) {
           this.errors.set(Object.fromEntries(parsed.error.issues.map((i) => [i.path.join('.'), i.message])));
           return;
@@ -149,6 +169,7 @@ export class StaffPage {
           role: target.isSelf ? target.role : this.draft.role,
           branchIds: target.isSelf ? target.branchIds : this.draft.branchIds,
           status: target.isSelf ? (target.status === 'disabled' ? 'disabled' : 'active') : this.draft.status,
+          maxTables: this.maxTables(),
         }));
         this.toast.success('Saved');
         this.editing.set(null);

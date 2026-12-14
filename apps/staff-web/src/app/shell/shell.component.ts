@@ -1,15 +1,19 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, computed, inject, signal } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { DatePipe } from '@angular/common';
 import { filter, map } from 'rxjs';
 import { IconComponent } from '@dinecore/ui';
 import { AuthStore, BranchStore, RealtimeService, ToastService, errorMessage } from '@dinecore/web-core';
 import { NAV } from '../core/nav';
 import { CommandPaletteComponent } from './command-palette.component';
+import { ShiftStore } from '../core/shift.store';
+import { CallAlarmService } from '../core/call-alarm.service';
+import { CallAlarmComponent } from './call-alarm.component';
 
 @Component({
   selector: 'dc-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, IconComponent, CommandPaletteComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, IconComponent, CommandPaletteComponent, DatePipe, CallAlarmComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './shell.component.html',
   styleUrl: './shell.component.scss',
@@ -19,6 +23,7 @@ export class ShellComponent {
   protected readonly auth = inject(AuthStore);
   protected readonly branches = inject(BranchStore);
   protected readonly realtime = inject(RealtimeService);
+  protected readonly shifts = inject(ShiftStore);
   private readonly router = inject(Router);
   private readonly toast = inject(ToastService);
 
@@ -35,7 +40,7 @@ export class ShellComponent {
   /** The kitchen display runs edge-to-edge without the sidebar. */
   protected readonly focusMode = computed(() => this.url().startsWith('/kitchen'));
 
-  protected readonly visible = computed(() => NAV.filter((n) => this.auth.canAny(...n.perms)));
+  protected readonly visible = computed(() => NAV.filter((n) => !n.perms.length || this.auth.canAny(...n.perms)));
   protected readonly groups = computed(() =>
     (['Operations', 'Setup', 'Insights'] as const)
       .map((g) => ({ name: g, items: this.visible().filter((n) => n.group === g) }))
@@ -51,6 +56,15 @@ export class ShellComponent {
       .join('')
       .toUpperCase(),
   );
+  protected readonly shiftOpen = signal(false);
+  private readonly tick = signal(Date.now());
+  /** "2h 15m" on shift. */
+  protected readonly shiftFor = computed(() => {
+    const at = this.shifts.shift()?.startedAt;
+    if (!at) return '';
+    const mins = Math.max(0, Math.floor((this.tick() - new Date(at).getTime()) / 60_000));
+    return mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
+  });
   protected readonly tenantInitial = computed(() => (this.auth.user()?.tenantName ?? 'D').charAt(0).toUpperCase());
 
   constructor() {
@@ -61,6 +75,10 @@ export class ShellComponent {
       this.toast.show(`Table ${p.tableLabel ?? '?'} rated their visit ${p.rating}★${p.hasComment ? ' with a comment' : ''} — see Reports → Guest reviews.`, 'error', 9000);
     });
     inject(DestroyRef).onDestroy(offReviews);
+    this.shifts.init();
+    inject(CallAlarmService).init();
+    const clock = setInterval(() => this.tick.set(Date.now()), 30_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(clock));
     this.branches
       .load()
       .catch((err) => this.toast.error(errorMessage(err)))
@@ -68,6 +86,7 @@ export class ShellComponent {
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe(() => {
       this.drawerOpen.set(false);
       this.menuOpen.set(false);
+      this.shiftOpen.set(false);
     });
   }
 
@@ -77,6 +96,16 @@ export class ShellComponent {
       e.preventDefault();
       this.paletteOpen.update((v) => !v);
     }
+  }
+
+  protected async startShift() {
+    const b = this.branches.currentId();
+    if (b) await this.shifts.start(b);
+  }
+
+  protected async endShift() {
+    await this.shifts.end();
+    this.shiftOpen.set(false);
   }
 
   protected selectBranch(event: Event) {

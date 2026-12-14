@@ -121,7 +121,9 @@ BEGIN
                    'role', u.role_code, 'roleName', r.name, 'rank', r.rank, 'status', u.status,
                    'branchIds', coalesce((SELECT jsonb_agg(a.branch_id) FROM core.user_branch_assignments a WHERE a.user_id = u.id), '[]'),
                    'lastLoginAt', u.last_login_at, 'createdAt', u.created_at, 'version', u.version,
-                   'isSelf', u.id = core.ctx_user_id())
+                   'isSelf', u.id = core.ctx_user_id(),
+                   'maxTables', u.max_tables, 'capacity', core.waiter_capacity(u.role_code, u.max_tables),
+                   'onShift', EXISTS (SELECT 1 FROM core.staff_shifts sh WHERE sh.user_id = u.id AND sh.ended_at IS NULL))
                ORDER BY r.rank, u.full_name)
         FROM core.users u JOIN core.roles r ON r.code = u.role_code
         WHERE u.archived_at IS NULL

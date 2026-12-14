@@ -445,6 +445,138 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
   ok((await http('GET', '/whatsapp-messages', { token: b })).body.items.length === 0, 'tenant B sees none of tenant A\'s messages');
 }
 
+// ------------------------------------------------------------------ service staff: shifts, assignment, routed calls
+{
+  const join = async (email, name, maxTables) => {
+    const iv = await http('POST', '/staff', { token: owner, body: { email, fullName: name, role: 'waiter', branchIds: [branchId], maxTables } });
+    const tok = new URL(iv.body.inviteUrl).searchParams.get('token');
+    return { id: iv.body.id, token: (await http('POST', '/auth/invites/accept', { body: { token: tok, password: 'waiter-password-123' } })).body.accessToken };
+  };
+  const ali = await join(`ali-${run}@e2e.test`, 'Ali Raza', 1);
+  const sara = await join(`sara-${run}@e2e.test`, 'Sara Khan', undefined);
+  const staffList = (await http('GET', '/staff', { token: owner })).body.items;
+  ok(staffList.find((x) => x.id === ali.id)?.capacity === 1 && staffList.find((x) => x.id === sara.id)?.capacity === 4,
+     'waiter invited with a table limit (others get the default 4)');
+  const sRow = staffList.find((x) => x.id === sara.id);
+  const raised = await http('PUT', `/staff/${sara.id}`, { token: owner, body: {
+    version: sRow.version, fullName: sRow.fullName, phone: null, role: 'waiter', branchIds: [branchId], status: 'active', maxTables: 10 } });
+  ok(raised.status === 200 && (await http('GET', '/staff', { token: owner })).body.items.find((x) => x.id === sara.id).capacity === 10,
+     'table limit changed from the staff editor');
+  ok((await http('PUT', `/branches/${branchId}/assignment`, { token: owner, body: { mode: 'auto', escalateSeconds: 60 } })).status === 200, 'auto assignment on');
+  const st = await http('POST', `/branches/${branchId}/shifts/start`, { token: ali.token });
+  ok(st.status === 200 && st.body.onShift === true, 'waiter starts a shift');
+  await http('POST', `/branches/${branchId}/shifts/start`, { token: sara.token });
+  ok((await http('POST', `/branches/${branchId}/shifts/start-for`, { token: ali.token, body: { userId: sara.id } })).status === 403,
+     'a waiter cannot start shifts for others');
+  // Two new tables open: one each (Ali's limit is 1).
+  for (const label of ['W1', 'W2']) await http('POST', `/branches/${branchId}/tables`, { token: owner, body: { areaId: area.body.id, label, seats: 2 } });
+  const wfl = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body;
+  const w1 = wfl.tables.find((t) => t.label === 'W1');
+  const w2 = wfl.tables.find((t) => t.label === 'W2');
+  const g1 = (await http('POST', '/public/sessions', { body: { qrToken: w1.qrToken } })).body.guestToken;
+  const g2 = (await http('POST', '/public/sessions', { body: { qrToken: w2.qrToken } })).body.guestToken;
+  const after = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body.tables;
+  const who = (l) => after.find((t) => t.label === l).session?.waiterId;
+  const aliTables = after.filter((t) => t.session?.waiterId === ali.id).length;
+  ok(aliTables === 1 && [who('W1'), who('W2')].every((w) => w === ali.id || w === sara.id),
+     'new tables shared out automatically, never above a waiter\'s limit');
+  // Call from a table Sara serves (Ali, limit 1, may be busy with an older table).
+  const saraLabel = who('W1') === sara.id ? 'W1' : 'W2';
+  const aliGuest = saraLabel === 'W1' ? g1 : g2;
+  const call = await http('POST', '/public/requests', { guest: aliGuest, body: { kind: 'waiter', note: 'Ready to order' } });
+  ok(call.status === 201 || call.status === 200, 'guest calls their waiter with a reason');
+  const aliReqs = (await http('GET', `/branches/${branchId}/requests`, { token: sara.token })).body.items;
+  const mine = aliReqs.find((r) => r.kind === 'waiter' && r.mine);
+  ok(mine && mine.note === 'Ready to order' && mine.escalated === false, 'the call is routed to that waiter');
+  ok((await http('GET', '/public/session', { guest: aliGuest })).body.waiter?.name === 'Sara', 'guest sees their waiter\'s first name only');
+  await http('POST', `/requests/${mine.id}/status`, { token: sara.token, body: { status: 'acknowledged' } });
+  ok((await http('GET', '/public/session', { guest: aliGuest })).body.openRequests.find((r) => r.kind === 'waiter')?.comingName === 'Sara',
+     'guest sees who is on the way');
+  const board = (await http('GET', `/branches/${branchId}/service-board`, { token: owner })).body;
+  ok(board.mode === 'auto' && board.staff.length >= 2 && board.canAssign === true, 'service board shows the team on shift');
+  const aliTable = after.find((t) => t.session?.waiterId === ali.id);
+  const ended = await http('POST', '/me/shift/end', { token: ali.token, body: { note: 'Break' } });
+  ok(ended.status === 200 && ended.body.onShift === false, 'waiter ends the shift');
+  const handed = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body.tables.find((t) => t.id === aliTable.id);
+  ok(handed.session.waiterId === sara.id, 'their table is handed to someone on shift');
+  ok((await http('POST', `/sessions/${handed.session.id}/assign`, { token: sara.token, body: { waiterId: ali.id } })).status === 403,
+     'a waiter cannot give tables to others');
+  ok((await http('POST', `/sessions/${handed.session.id}/assign`, { token: owner, body: { waiterId: ali.id } })).status === 204
+     && (await http('GET', '/me/shift', { token: ali.token })).body.onShift === true,
+     'giving a table to a waiter who is off shift starts their shift');
+  await http('POST', '/me/shift/end', { token: ali.token, body: {} });
+  const perf = await http('GET', `/reports/staff?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: owner });
+  ok(perf.status === 200 && perf.body.people.find((p) => p.userId === sara.id)?.answered === 1, 'performance report counts answered calls');
+  ok((await http('GET', `/reports/staff?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: sara.token })).status === 403,
+     'waiters cannot see the performance report');
+  const shifts = await http('GET', `/branches/${branchId}/shifts?from=${yesterday}&to=${tomorrow}`, { token: owner });
+  ok(shifts.status === 200 && shifts.body.shifts.length >= 2, 'attendance lists the shifts');
+  await http('POST', `/staff/${sara.id}/shift/end`, { token: owner, body: { note: 'Closing' } });
+  ok((await http('GET', `/branches/${branchId}/service-board`, { token: b })).status === 404, 'tenant B cannot see tenant A service board');
+  ok((await http('POST', `/sessions/${handed.session.id}/assign`, { token: b, body: { waiterId: null } })).status === 404, 'tenant B cannot assign tenant A tables');
+}
+
+// ------------------------------------------------------------------ payroll
+{
+  const me = (await http('GET', '/me', { token: chef })).body;
+  const chefId = me.user?.id ?? me.id;
+  const period = today.slice(0, 7);
+  ok((await http('GET', `/branches/${branchId}/payroll?period=${period}`, { token: chef })).status === 403, 'a chef cannot see payroll');
+  const set = await http('PUT', `/staff/${chefId}/pay`, { token: owner, body: { branchId, payType: 'monthly', rate: '60000' } });
+  ok(set.status === 200 && set.body.version === 1, 'monthly salary set for the chef');
+  const adv = await http('POST', '/pay-adjustments', { token: owner, headers: { 'Idempotency-Key': randomUUID() },
+    body: { userId: chefId, period, kind: 'advance', amount: '10000', note: 'Family', method: 'cash' } });
+  ok(adv.status === 201, 'salary advance given');
+  await http('POST', '/pay-adjustments', { token: owner, headers: { 'Idempotency-Key': randomUUID() },
+    body: { userId: chefId, period, kind: 'bonus', amount: '2500', note: 'Great month' } });
+  const draft = (await http('GET', `/branches/${branchId}/payroll?period=${period}`, { token: owner })).body;
+  const row = draft.people.find((p) => p.userId === chefId);
+  ok(draft.status === 'draft' && row?.gross === '62500.00' && row?.net === '52500.00', 'pay sheet: salary + bonus − advance', row);
+  const approved = await http('POST', `/branches/${branchId}/payroll/approve`, { token: owner, body: { period } });
+  ok(approved.status === 200 && approved.body.status === 'approved', 'month approved');
+  ok((await http('POST', '/pay-adjustments', { token: owner, headers: { 'Idempotency-Key': randomUUID() },
+    body: { userId: chefId, period, kind: 'bonus', amount: '1' } })).body.error?.code === 'payroll_locked', 'approved month is locked');
+  const paid = await http('POST', `/pay-runs/${approved.body.run.id}/pay`, { token: owner, body: { version: approved.body.run.version, method: 'bank' } });
+  ok(paid.status === 200 && paid.body.status === 'paid', 'salaries paid');
+  const slipId = paid.body.people.find((p) => p.userId === chefId).slipId;
+  const slip = await http('GET', `/payslips/${slipId}`, { token: owner });
+  ok(slip.status === 200 && slip.body.net === '52500.00' && slip.body.detail.adjustments.length === 2, 'payslip ready to print');
+  const xr = (await http('GET', `/expense-report?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: owner })).body;
+  ok(Number(xr.byCategory.find((c) => c.name === 'Salaries')?.amount) >= 62500, 'advance and salary appear in the expense report');
+  ok((await http('GET', `/payslips/${slipId}`, { token: b })).status === 404, 'tenant B cannot read tenant A payslips');
+
+  // Leave and "My pay" (next month: this month's payroll is already paid and locked).
+  const [y, mo] = period.split('-').map(Number);
+  const next = new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 10);
+  const ask = await http('POST', '/me/leave', { token: chef, body: { branchId, kind: 'paid', from: next, to: next, note: 'Doctor' } });
+  ok(ask.status === 201 && ask.body.status === 'pending', 'staff member asks for leave');
+  ok((await http('POST', '/me/leave', { token: chef, body: { branchId, kind: 'sick', from: next, to: next } })).body.error?.code === 'overlap',
+     'overlapping leave is refused');
+  ok((await http('GET', `/branches/${branchId}/leave`, { token: chef })).status === 403, 'staff cannot see everyone\'s leave');
+  const waiting = (await http('GET', `/branches/${branchId}/leave`, { token: owner })).body.pending;
+  ok(waiting.some((l) => l.id === ask.body.id), 'manager sees the request');
+  const ok1 = await http('POST', `/leave/${ask.body.id}/decide`, { token: owner, body: { version: ask.body.version, approve: true } });
+  ok(ok1.status === 200 && ok1.body.status === 'approved', 'manager approves the leave');
+  const mine = (await http('GET', '/me/pay', { token: chef })).body;
+  ok(mine.leave[0]?.status === 'approved' && mine.payslips.some((p) => p.slipId === slipId), 'staff see their leave and payslips');
+  ok((await http('GET', `/me/payslips/${slipId}`, { token: chef })).body.net === '52500.00', 'staff open their own payslip');
+  ok((await http('GET', `/me/payslips/${slipId}`, { token: b })).status === 404, 'nobody else can open it');
+  ok((await http('PUT', `/staff/${chefId}/pay`, { token: chef, body: { branchId, payType: 'monthly', rate: '1' } })).status === 403,
+     'staff cannot change pay');
+
+  // My dashboard and messages from the owner.
+  const sentMsg = await http('POST', `/branches/${branchId}/messages`, { token: owner, body: { toUserId: null, body: 'Team meeting at 4pm' } });
+  ok(sentMsg.status === 201, 'owner sends a message to everyone');
+  ok((await http('POST', `/branches/${branchId}/messages`, { token: chef, body: { toUserId: null, body: 'hi' } })).status === 403, 'staff cannot send team messages');
+  const dash = await http('GET', `/me/dashboard?branchId=${branchId}`, { token: chef });
+  ok(dash.status === 200 && dash.body.messages.some((m) => m.id === sentMsg.body.id && !m.read) && Array.isArray(dash.body.daily),
+     'staff dashboard shows their numbers and the new message');
+  ok((await http('POST', '/me/messages/read', { token: chef, body: { ids: [sentMsg.body.id] } })).status === 204, 'staff marks the message read');
+  const sentList = (await http('GET', `/branches/${branchId}/messages`, { token: owner })).body;
+  ok(sentList.find((m) => m.id === sentMsg.body.id)?.readBy.includes('Chef'), 'owner sees who read it');
+  ok((await http('GET', `/me/dashboard?branchId=${branchId}`, { token: b })).status === 404, 'tenant B cannot open a tenant A dashboard');
+}
+
 // ------------------------------------------------------------------ games while waiting
 {
   const gt = await http('POST', `/branches/${branchId}/tables`, { token: owner, body: { areaId: area.body.id, label: 'G1', seats: 6, games: true } });

@@ -56,7 +56,7 @@ export function operationsRoutes(db: Database) {
   // Order history, one page at a time (search covers every order, not just the page).
   r.get('/branches/:id/orders/page', requirePermission('order.read'), async (req, res) => {
     const p = ordersPageQuerySchema.parse(req.query);
-    res.json(await db.tenant(T(req), (q) => call(q, 'app.orders_page', [idParam(req), p.scope, p.q || null, p.limit, p.offset])));
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.orders_page', [idParam(req), p.scope, p.q || null, p.limit, p.offset, p.status ?? null])));
   });
   r.get('/orders/:id', requirePermission('order.read'), async (req, res) => {
     res.json(await db.tenant(T(req), (q) => call(q, 'app.order_get', [idParam(req)])));

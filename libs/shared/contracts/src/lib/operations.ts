@@ -14,6 +14,8 @@ export const staffInviteSchema = z.object({
   fullName: name(120),
   role: z.enum(ROLE_CODES),
   branchIds: z.array(z.uuid()).max(100).default([]),
+  /** Tables they serve at once; null = role default (waiters 4, others none). */
+  maxTables: z.number().int().min(0).max(50).nullish(),
 });
 export type StaffInvite = z.infer<typeof staffInviteSchema>;
 
@@ -24,6 +26,8 @@ export const staffUpdateSchema = z.object({
   role: z.enum(ROLE_CODES),
   branchIds: z.array(z.uuid()).max(100).default([]),
   status: z.enum(['active', 'disabled']),
+  /** Omit to keep; null = role default. */
+  maxTables: z.number().int().min(0).max(50).nullish(),
 });
 export type StaffUpdate = z.infer<typeof staffUpdateSchema>;
 
@@ -333,6 +337,7 @@ const pageParams = {
 export const ordersPageQuerySchema = z.object({
   scope: z.enum(['active', 'today', 'all']).default('all'),
   q: z.string().trim().max(40).optional(),
+  status: z.enum(['waiting', 'kitchen', 'ready', 'served', 'cancelled']).optional(),
   ...pageParams,
 });
 export const auditPageQuerySchema = z.object({
@@ -540,3 +545,72 @@ export const expensesQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
 export type ExpenseCreate = z.infer<typeof expenseCreateSchema>;
+
+// ---------------------------------------------------------------- service staff
+export const shiftEndSchema = z.object({ note: z.string().trim().max(200).nullish() });
+export const shiftForSchema = z.object({ userId: z.uuid() });
+export const sessionAssignSchema = z.object({ waiterId: z.uuid().nullable() });
+export const assignmentModeSchema = z.object({
+  mode: z.enum(['auto', 'manual']),
+  escalateSeconds: z.number().int().min(15).max(900).default(90),
+});
+
+// ---------------------------------------------------------------- payroll
+/** A month as "YYYY-MM". */
+export const payPeriodSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-12');
+const optionalNumberText = z.union([z.string().trim().regex(/^\d{1,5}(\.\d{1,2})?$/), z.literal('')]).nullish();
+export const paySettingsSchema = z.object({
+  branchId: z.uuid(),
+  payType: z.enum(['monthly', 'hourly', 'daily']),
+  rate: money,
+  overtimeAfter: optionalNumberText,
+  overtimeRate: z.union([money, z.literal('')]).nullish(),
+  commissionPct: optionalNumberText,
+  fiveStarBonus: z.union([money, z.literal('')]).nullish(),
+  /** Paid leave days earned over a year (built up evenly). */
+  paidLeavePerYear: optionalNumberText,
+  version: z.number().int().min(1).nullish(),
+});
+export const payAdjustmentSchema = z.object({
+  userId: z.uuid(),
+  period: payPeriodSchema,
+  kind: z.enum(['bonus', 'deduction', 'advance']),
+  amount: money,
+  note: z.string().trim().max(200).nullish(),
+  method: z.enum(['cash', 'bank', 'card', 'wallet']).nullish(),
+});
+export const payrollPaySchema = z.object({
+  version: z.number().int().min(1),
+  method: z.enum(['cash', 'bank', 'card', 'wallet']),
+  paidOn: z.iso.date().optional(),
+});
+
+// ---------------------------------------------------------------- leave
+export const leaveKindSchema = z.enum(['paid', 'unpaid', 'sick']);
+export const leaveRequestSchema = z.object({
+  branchId: z.uuid(),
+  kind: leaveKindSchema,
+  from: z.iso.date(),
+  to: z.iso.date(),
+  note: z.string().trim().max(200).nullish(),
+}).refine((v) => v.to >= v.from, { message: 'The last day must be on or after the first day', path: ['to'] });
+export const leaveAddSchema = z.object({
+  userId: z.uuid(),
+  branchId: z.uuid(),
+  kind: leaveKindSchema,
+  from: z.iso.date(),
+  to: z.iso.date(),
+  note: z.string().trim().max(200).nullish(),
+}).refine((v) => v.to >= v.from, { message: 'The last day must be on or after the first day', path: ['to'] });
+export const leaveDecideSchema = z.object({
+  version: z.number().int().min(1),
+  approve: z.boolean(),
+  note: z.string().trim().max(200).nullish(),
+});
+
+// ---------------------------------------------------------------- staff messages
+export const staffMessageSchema = z.object({
+  toUserId: z.uuid().nullable(),
+  body: z.string().trim().min(1, 'Write a message').max(1000),
+});
+export const messagesReadSchema = z.object({ ids: z.array(z.uuid()).min(1).max(200) });

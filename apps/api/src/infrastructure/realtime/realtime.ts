@@ -19,6 +19,8 @@ const GUEST_TOPICS = new Set([
   'order.created', 'order.updated', 'order.ready', 'order.served', 'order.cancelled',
   'service.request.updated', 'bill.generated', 'payment.recorded', 'payment.reversed', 'table.session.closed',
   'table.session.moved', 'table.session.merged', 'order.moved',
+  // First name of the guest's waiter only (no staff ids).
+  'waiter.assigned',
 ]);
 
 const joinSchema = z.object({ branchId: z.uuid() });

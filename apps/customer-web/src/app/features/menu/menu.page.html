@@ -176,6 +176,14 @@
   (ordersRequested)="showOrders()"
   (openItem)="cartOpen.set(false); openItem($event)"
 />
+<!-- Who the waiter is, or that someone accepted a call: a few seconds, on any screen. -->
+@if (store.notice(); as n) {
+  <div class="waiter-notice" role="status" aria-live="polite">
+    <span class="wn-av" aria-hidden="true">{{ n.initial }}</span>
+    <span class="wn-text"><strong>{{ n.title }}</strong><small>{{ n.sub }}</small></span>
+    <button type="button" aria-label="Dismiss" (click)="store.notice.set(null)"><dc-icon name="close" [size]="16" /></button>
+  </div>
+}
 <dc-orders-sheet [open]="ordersOpen()" [currency]="currency()" [locale]="locale()" (closed)="ordersOpen.set(false)"
                  (rateVisit)="ordersOpen.set(false); reviewOpen.set(true)" (playGames)="ordersOpen.set(false); gamesOpen.set(true)" />
 <!-- Games load only when a guest first opens them (separate download). -->

@@ -74,6 +74,7 @@ const clamp = (v: number) => Math.min(96, Math.max(4, Math.round(v * 10) / 10));
     .pt[data-state='ready'] { --c: var(--st-ready, var(--dc-success)); }
     .pt[data-state='bill'] { --c: var(--st-bill, var(--dc-brand)); }
     .pt[data-state='reserved'] { --c: var(--st-reserved, var(--dc-violet)); border-style: dashed; }
+    .pt[data-state='busy'] { --c: var(--st-busy, var(--dc-text-faint)); border-style: dotted; opacity: 0.55; box-shadow: none; }
     .pt[data-state='linked'] { --c: var(--st-linked, var(--dc-violet)); }
     .pt.alert { animation: pulse 2.4s ease-in-out infinite; }
     .pt.inactive { opacity: 0.4; }

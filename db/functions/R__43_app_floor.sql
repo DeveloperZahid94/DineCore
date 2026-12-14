@@ -338,6 +338,7 @@ BEGIN
         LEFT JOIN core.orders o ON o.id = m.order_id
         LEFT JOIN core.users u ON u.id = m.moved_by
         WHERE m.branch_id = p_branch_id
+          AND (app._sees_session(m.to_session_id) OR app._sees_session(m.from_session_id))
           AND m.at >= v_day::timestamp AT TIME ZONE v_tz
           AND m.at <  (v_day + 1)::timestamp AT TIME ZONE v_tz), '[]');
 END $$;

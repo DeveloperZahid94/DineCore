@@ -10,7 +10,11 @@ SET LOCAL ROLE dinecore_exec;
 
 -- Orders of a branch. p_scope: active | today | all.
 -- p_q: "#12" = order 12 only; "12" = order 12 or table 12; "Table 5" / "T5" = that table.
-CREATE OR REPLACE FUNCTION app.orders_page(p_branch_id uuid, p_scope text, p_q text, p_limit int, p_offset int)
+-- p_status: waiting | kitchen | ready | served | cancelled (NULL = all); counts per
+-- status come back too. Waiters get only orders on tables assigned to them.
+DROP FUNCTION IF EXISTS app.orders_page(uuid, text, text, int, int);
+CREATE OR REPLACE FUNCTION app.orders_page(p_branch_id uuid, p_scope text, p_q text, p_limit int, p_offset int,
+                                           p_status text DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -25,9 +29,18 @@ BEGIN
     SELECT timezone INTO v_tz FROM core.branches WHERE id = p_branch_id;
     IF length(v_q) > 40 THEN v_q := left(v_q, 40); END IF;
     RETURN (
-        WITH f AS (
-            SELECT o.id, o.placed_at FROM core.orders o JOIN core.tables t ON t.id = o.table_id
+        WITH a AS (
+            SELECT o.id, o.placed_at,
+                   CASE WHEN o.status IN ('awaiting_confirmation', 'pending') THEN 'waiting'
+                        WHEN o.status IN ('accepted', 'preparing') THEN 'kitchen'
+                        WHEN o.status = 'ready' THEN 'ready'
+                        WHEN o.status IN ('served', 'completed') THEN 'served'
+                        ELSE 'cancelled' END AS grp
+              FROM core.orders o JOIN core.tables t ON t.id = o.table_id
              WHERE o.branch_id = p_branch_id
+               -- Waiters: only orders on tables assigned to them.
+               AND (NOT app._own_tables_only()
+                    OR EXISTS (SELECT 1 FROM core.table_sessions s WHERE s.id = o.session_id AND s.waiter_id = core.ctx_user_id()))
                AND CASE p_scope
                      WHEN 'active' THEN o.status NOT IN ('served', 'completed', 'cancelled')
                      WHEN 'today'  THEN o.order_day = (now() AT TIME ZONE v_tz)::date
@@ -35,11 +48,17 @@ BEGIN
                AND (v_q IS NULL
                     OR (NOT v_hash AND (lower(t.label) = lower(v_q) OR lower('table ' || t.label) = lower(v_q)))
                     OR (v_q ~ '^\d{1,9}$' AND o.order_number = v_q::int))
+        ), f AS (
+            SELECT * FROM a WHERE p_status IS NULL OR a.grp = p_status
         ), page AS (
             SELECT id, placed_at FROM f ORDER BY placed_at DESC, id DESC LIMIT v_limit OFFSET v_offset
         )
         SELECT jsonb_build_object(
             'total', (SELECT count(*) FROM f),
+            'counts', (SELECT jsonb_build_object('all', count(*),
+                           'waiting', count(*) FILTER (WHERE grp = 'waiting'), 'kitchen', count(*) FILTER (WHERE grp = 'kitchen'),
+                           'ready', count(*) FILTER (WHERE grp = 'ready'), 'served', count(*) FILTER (WHERE grp = 'served'),
+                           'cancelled', count(*) FILTER (WHERE grp = 'cancelled')) FROM a),
             'items', coalesce((SELECT jsonb_agg(app._order_doc(page.id, true) ORDER BY page.placed_at DESC, page.id DESC) FROM page), '[]'))
     );
 END $$;

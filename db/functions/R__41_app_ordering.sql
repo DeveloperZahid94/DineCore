@@ -134,6 +134,7 @@ DECLARE
     v_total  int; v_held int; v_served int; v_ready int; v_prep int; v_acc int;
 BEGIN
     SELECT * INTO v_o FROM core.orders WHERE id = p_order_id FOR UPDATE;
+    PERFORM app._assert_sees_session(v_o.session_id);
     IF v_o.status IN ('cancelled', 'completed') THEN RETURN v_o.status; END IF;
 
     SELECT count(*) FILTER (WHERE status <> 'cancelled'),
@@ -432,6 +433,9 @@ AS $$
         'tableLabel', t.label, 'sessionId', o.session_id, 'version', o.version,
         'placedByStaff', o.placed_by_user IS NOT NULL,
         'serveTogether', o.serve_together,
+        -- Staff only: who serves the table.
+        'waiterName', CASE WHEN p_staff THEN (SELECT u.full_name FROM core.table_sessions s JOIN core.users u ON u.id = s.waiter_id
+                                               WHERE s.id = o.session_id) END,
         'itemsTotal', (SELECT count(*) FROM core.order_items x WHERE x.order_id = o.id AND x.status <> 'cancelled'),
         'itemsReady', (SELECT count(*) FROM core.order_items x WHERE x.order_id = o.id AND x.status IN ('ready', 'served')),
         'itemsServed', (SELECT count(*) FROM core.order_items x WHERE x.order_id = o.id AND x.status = 'served'),
@@ -500,6 +504,7 @@ BEGIN
         'voice', app._guest_voice(v_s.branch_id),
         'review', app._guest_review(v_s.id),
         'gamesAllowed', (SELECT t.games_allowed FROM core.tables t WHERE t.id = v_s.table_id),
+        'waiter', (SELECT jsonb_build_object('name', app._first_name(u.full_name)) FROM core.users u WHERE u.id = v_s.waiter_id),
         'split', jsonb_build_object('allowed', (SELECT t.split_bill_allowed FROM core.tables t WHERE t.id = v_s.table_id),
                                     'preference', v_s.split_preference,
                                     'phones', (SELECT count(DISTINCT o.guest_id) FROM core.orders o
@@ -507,7 +512,9 @@ BEGIN
         'orders', coalesce((SELECT jsonb_agg(app._order_doc(o.id, false) ORDER BY o.placed_at DESC)
                             FROM core.orders o WHERE o.session_id = v_s.id), '[]'),
         'openRequests', coalesce((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'kind', r.kind, 'status', r.status,
-                                                                      'createdAt', r.created_at))
+                                                                      'createdAt', r.created_at, 'note', r.note,
+                                                                      'comingName', (SELECT app._first_name(u.full_name) FROM core.users u
+                                                                                      WHERE u.id = r.acknowledged_by)))
                                   FROM core.service_requests r WHERE r.session_id = v_s.id AND r.status <> 'resolved'), '[]'),
         -- The issued bill (itemised, with every tax line) ...
         'bill', CASE WHEN v_bill.id IS NULL THEN NULL ELSE
@@ -566,8 +573,8 @@ BEGIN
     IF p_kind = 'bill' AND NOT EXISTS (SELECT 1 FROM core.orders WHERE session_id = v_s.id AND status <> 'cancelled') THEN
         RAISE EXCEPTION 'There is nothing to pay for yet' USING ERRCODE = 'DC422', HINT = 'nothing_to_bill';
     END IF;
-    INSERT INTO core.service_requests (tenant_id, branch_id, session_id, table_id, kind, note)
-    VALUES (v_s.tenant_id, v_s.branch_id, v_s.id, v_s.table_id, p_kind, left(nullif(trim(p_note), ''), 200))
+    INSERT INTO core.service_requests (tenant_id, branch_id, session_id, table_id, kind, note, assigned_to)
+    VALUES (v_s.tenant_id, v_s.branch_id, v_s.id, v_s.table_id, p_kind, left(nullif(trim(p_note), ''), 200), v_s.waiter_id)
     RETURNING id INTO v_id;
     SELECT label INTO v_label FROM core.tables WHERE id = v_s.table_id;
     IF p_kind = 'bill' THEN
@@ -576,7 +583,8 @@ BEGIN
                           jsonb_build_object('requestId', v_id, 'sessionId', v_s.id, 'tableLabel', v_label));
     END IF;
     PERFORM core.emit('service.request.created', v_s.branch_id, v_s.id,
-                      jsonb_build_object('requestId', v_id, 'kind', p_kind, 'tableLabel', v_label));
+                      jsonb_build_object('requestId', v_id, 'kind', p_kind, 'tableLabel', v_label, 'assignedTo', v_s.waiter_id,
+                                         'note', left(nullif(trim(p_note), ''), 200)));
     RETURN v_id;
 END $$;
 
@@ -622,6 +630,7 @@ BEGIN
     SELECT * INTO v_s FROM core.table_sessions WHERE id = p_session_id AND status <> 'closed' FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Session not found' USING ERRCODE = 'DC404'; END IF;
     PERFORM core.assert_branch(v_s.branch_id);
+    PERFORM app._assert_sees_session(v_s.id);
     UPDATE core.table_sessions SET confirmed = true WHERE id = p_session_id;
     FOR v_o IN SELECT id FROM core.orders WHERE session_id = p_session_id AND status = 'awaiting_confirmation' LOOP
         UPDATE core.kitchen_tickets SET status = 'new', released_at = now() WHERE order_id = v_o AND status = 'held';
@@ -645,6 +654,7 @@ BEGIN
     PERFORM core.assert_permission('order.manage');
     SELECT session_id INTO v_session FROM core.orders WHERE id = p_order_id;
     IF v_session IS NULL THEN RAISE EXCEPTION 'Order not found' USING ERRCODE = 'DC404'; END IF;
+    PERFORM app._assert_sees_session(v_session);
     PERFORM app.session_confirm(v_session);
 END $$;
 
@@ -659,6 +669,7 @@ DECLARE v_session uuid;
 BEGIN
     PERFORM core.assert_permission('order.manage');
     v_session := app.session_open(p_table_id);
+    PERFORM app._assert_sees_session(v_session);
     RETURN app._place_order(v_session, NULL, core.ctx_user_id(), p_idem, p_items, p_note, p_serve_together);
 END $$;
 
@@ -676,6 +687,7 @@ BEGIN
         SELECT jsonb_agg(app._order_doc(o.id, true) ORDER BY o.placed_at DESC)
         FROM (SELECT o.id, o.placed_at FROM core.orders o
               WHERE o.branch_id = p_branch_id
+                AND app._sees_session(o.session_id)        -- waiters: their own tables only
                 AND CASE p_scope
                       WHEN 'active' THEN o.status NOT IN ('served', 'completed', 'cancelled')
                       WHEN 'today'  THEN o.order_day = (now() AT TIME ZONE v_tz)::date
@@ -694,6 +706,7 @@ BEGIN
     PERFORM core.assert_permission('order.read');
     SELECT branch_id INTO v_branch FROM core.orders WHERE id = p_order_id;
     PERFORM core.assert_branch(v_branch);
+    PERFORM app._assert_sees_session((SELECT session_id FROM core.orders WHERE id = p_order_id));
     RETURN app._order_doc(p_order_id, true);
 END $$;
 
@@ -870,6 +883,7 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'Dish not found' USING ERRCODE = 'DC404'; END IF;
     SELECT * INTO v_k FROM core.kitchen_tickets WHERE id = v_i.ticket_id;
     PERFORM core.assert_branch(v_k.branch_id);
+    PERFORM app._assert_sees_session((SELECT session_id FROM core.orders WHERE id = v_i.order_id));
     IF v_k.status NOT IN ('new', 'accepted', 'preparing', 'ready') THEN
         RAISE EXCEPTION 'This ticket is no longer in the kitchen' USING ERRCODE = 'DC422', HINT = 'invalid_transition';
     END IF;
@@ -915,6 +929,10 @@ BEGIN
                 WHERE oi.id = ANY (p_item_ids) LOOP
         PERFORM core.assert_branch(v_b);
     END LOOP;
+    FOR v_b IN SELECT DISTINCT o.session_id FROM core.order_items oi JOIN core.orders o ON o.id = oi.order_id
+                WHERE oi.id = ANY (p_item_ids) LOOP
+        PERFORM app._assert_sees_session(v_b);
+    END LOOP;
     UPDATE core.order_items SET status = 'served', served_at = now()
      WHERE id = ANY (p_item_ids) AND status = 'ready';
     GET DIAGNOSTICS v_n = ROW_COUNT;
@@ -943,6 +961,7 @@ BEGIN
     PERFORM core.assert_permission('service.operate');
     SELECT branch_id INTO v_branch FROM core.orders WHERE id = p_order_id;
     PERFORM core.assert_branch(v_branch);
+    PERFORM app._assert_sees_session((SELECT session_id FROM core.orders WHERE id = p_order_id));
     SELECT array_agg(id) INTO v_ids FROM core.order_items WHERE order_id = p_order_id AND status = 'ready';
     IF v_ids IS NULL THEN
         RAISE EXCEPTION 'Nothing is ready to serve for this order' USING ERRCODE = 'DC422', HINT = 'nothing_ready';
@@ -962,15 +981,25 @@ AS $$
 BEGIN
     IF NOT core.has_permission('bill.manage') THEN PERFORM core.assert_permission('service.operate'); END IF;
     PERFORM core.assert_branch(p_branch_id);
+    -- assignedTo: the table's waiter. escalated: still open after the branch's
+    -- wait, so everyone on the floor should help.
     RETURN coalesce((
         SELECT jsonb_agg(jsonb_build_object('id', r.id, 'kind', r.kind, 'note', r.note, 'status', r.status,
                                             'tableLabel', t.label, 'tableId', r.table_id, 'sessionId', r.session_id,
                                             'createdAt', r.created_at, 'acknowledgedAt', r.acknowledged_at,
-                                            'acknowledgedBy', u.full_name)
+                                            'acknowledgedBy', u.full_name,
+                                            'assignedTo', r.assigned_to, 'assignedName', w.full_name,
+                                            'mine', r.assigned_to = core.ctx_user_id(),
+                                            'escalated', r.status = 'open' AND (r.assigned_to IS NULL
+                                                OR now() - r.created_at > make_interval(secs => b.call_escalate_seconds)))
                          ORDER BY r.created_at)
         FROM core.service_requests r JOIN core.tables t ON t.id = r.table_id
+        JOIN core.branches b ON b.id = r.branch_id
         LEFT JOIN core.users u ON u.id = r.acknowledged_by
-        WHERE r.branch_id = p_branch_id AND r.status <> 'resolved'), '[]');
+        LEFT JOIN core.users w ON w.id = r.assigned_to
+        WHERE r.branch_id = p_branch_id AND r.status <> 'resolved'
+          AND (NOT app._own_tables_only() OR r.assigned_to IS NULL OR r.assigned_to = core.ctx_user_id()
+               OR (r.status = 'open' AND now() - r.created_at > make_interval(secs => b.call_escalate_seconds)))), '[]');
 END $$;
 
 CREATE OR REPLACE FUNCTION app.service_request_update(p_id uuid, p_status text)
@@ -985,6 +1014,12 @@ BEGIN
     SELECT * INTO v_r FROM core.service_requests WHERE id = p_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Request not found' USING ERRCODE = 'DC404'; END IF;
     PERFORM core.assert_branch(v_r.branch_id);
+    -- Waiters answer their own tables, tables nobody has, and calls left too long.
+    IF app._own_tables_only() AND v_r.assigned_to IS NOT NULL AND v_r.assigned_to <> core.ctx_user_id()
+       AND NOT (v_r.status = 'open' AND now() - v_r.created_at >
+                make_interval(secs => (SELECT call_escalate_seconds FROM core.branches WHERE id = v_r.branch_id))) THEN
+        RAISE EXCEPTION 'This table is served by another waiter' USING ERRCODE = 'DC403', HINT = 'not_your_table';
+    END IF;
     IF p_status NOT IN ('acknowledged', 'resolved') OR v_r.status = 'resolved' THEN
         RAISE EXCEPTION 'Invalid request status' USING ERRCODE = 'DC422', HINT = 'invalid_transition';
     END IF;
@@ -995,7 +1030,8 @@ BEGIN
            resolved_by = CASE WHEN p_status = 'resolved' THEN core.ctx_user_id() END
      WHERE id = p_id;
     PERFORM core.emit('service.request.updated', v_r.branch_id, v_r.session_id,
-                      jsonb_build_object('requestId', p_id, 'kind', v_r.kind, 'status', p_status));
+                      jsonb_build_object('requestId', p_id, 'kind', v_r.kind, 'status', p_status,
+                                         'by', app._first_name((SELECT full_name FROM core.users WHERE id = core.ctx_user_id()))));
 END $$;
 
 COMMIT;

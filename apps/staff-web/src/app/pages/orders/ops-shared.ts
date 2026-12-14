@@ -26,7 +26,7 @@ export function isPickupReady(o: { items: OrderItem[]; serveTogether?: boolean }
 export interface OrderTicket { id: string; stationId: string | null; stationName: string | null; status: string }
 export interface OrderEvent { from: string | null; to: string; actorType: string; actorName: string | null; note: string | null; at: string }
 export interface OrderDoc {
-  id: string; orderNumber: number; status: OrderStatus; note: string | null; subtotal: string; placedAt: string;
+  id: string; orderNumber: number; status: OrderStatus; waiterName?: string | null; note: string | null; subtotal: string; placedAt: string;
   acceptedAt: string | null; readyAt: string | null; servedAt: string | null; cancelledAt: string | null;
   cancelReason: string | null; tableLabel: string; sessionId: string; version: number; placedByStaff: boolean;
   items: OrderItem[]; tickets: OrderTicket[] | null; events: OrderEvent[] | null;

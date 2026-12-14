@@ -12,6 +12,28 @@
     }
   </header>
 
+  <div class="dc-tabs tabs" role="tablist" aria-label="Staff sections">
+    <button type="button" role="tab" [attr.aria-selected]="tab() === 'team'" (click)="tab.set('team')"><dc-icon name="users" [size]="15" />Team</button>
+    <button type="button" role="tab" [attr.aria-selected]="tab() === 'shifts'" (click)="tab.set('shifts')"><dc-icon name="clock" [size]="15" />Shifts</button>
+    @if (canManage()) {
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'leave'" (click)="tab.set('leave')"><dc-icon name="calendar" [size]="15" />Leave
+        @if (leaveWaiting()) { <span class="pill">{{ leaveWaiting() }}</span> }</button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'messages'" (click)="tab.set('messages')"><dc-icon name="mail" [size]="15" />Messages</button>
+    }
+    @if (canReport()) {
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'performance'" (click)="tab.set('performance')"><dc-icon name="trophy" [size]="15" />Performance</button>
+    }
+  </div>
+
+  @if (tab() === 'shifts') {
+    <dc-staff-shifts [staff]="staff() ?? []" />
+  } @else if (tab() === 'leave') {
+    <dc-staff-leave [staff]="staff() ?? []" (pendingCount)="leaveWaiting.set($event)" />
+  } @else if (tab() === 'messages') {
+    <dc-staff-messages [staff]="staff() ?? []" />
+  } @else if (tab() === 'performance') {
+    <dc-staff-performance />
+  } @else {
   @if (error()) { <p class="dc-alert" role="alert">{{ error() }} <button type="button" class="dc-btn dc-btn--sm" (click)="load()">Retry</button></p> }
 
   <label class="search"><span class="dc-sr-only">Search staff</span>
@@ -36,6 +58,8 @@
               </div>
               <div class="role">
                 <span class="dc-badge">{{ s.roleName }}</span>
+                @if (s.onShift) { <span class="dc-badge dc-badge--brand on-shift"><span class="dot" aria-hidden="true"></span>On shift</span> }
+                @if (s.capacity) { <span class="dc-faint tables-at-once"><dc-icon name="grid" [size]="12" />{{ s.capacity }} table{{ s.capacity === 1 ? '' : 's' }} at once</span> }
                 <span class="dc-faint branches">
                   @if (!s.branchIds.length) { All branches } @else {
                     @for (b of s.branchIds; track b; let last = $last) { {{ branchName().get(b) ?? 'Other branch' }}{{ last ? '' : ', ' }} }
@@ -66,6 +90,7 @@
         }
       }
     </div>
+  }
   }
 </section>
 
@@ -109,6 +134,11 @@
             <small class="dc-faint">Admins and auditors can work without a branch (they see all).</small>
             @if (errors()['branchIds']) { <span class="dc-error">{{ errors()['branchIds'] }}</span> }
           </fieldset>
+          <label class="dc-field"><span>Tables at once</span>
+            <input class="dc-input tables-input" type="number" name="maxTables" min="0" max="50" inputmode="numeric"
+                   [placeholder]="'Default: ' + roleDefaultTables(draft.role)" [(ngModel)]="draft.maxTables" />
+            <small>How many tables they serve at the same time while on shift. Empty = role default ({{ roleDefaultTables(draft.role) ? roleDefaultTables(draft.role) + ' for waiters' : 'no tables for this role' }}); 0 = never given tables.</small>
+          </label>
           @if (e !== 'new' && e.status !== 'invited') {
             <label class="dc-check"><input type="checkbox" name="status" [ngModel]="draft.status === 'active'" (ngModelChange)="draft.status = $event ? 'active' : 'disabled'" /> Can sign in</label>
           }

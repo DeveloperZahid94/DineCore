@@ -118,11 +118,13 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
   r.post('/staff', requirePermission('staff.manage'), validateBody(staffInviteSchema), async (req, res) => {
     const b = req.body;
     const invite = newOpaqueToken();
-    const result = await db.tenant(T(req), (q) =>
-      call<{ userId: string; tenantName: string; inviterName: string; roleName: string }>(q, 'app.staff_invite', [
+    const result = await db.tenant(T(req), async (q) => {
+      const r = await call<{ userId: string; tenantName: string; inviterName: string; roleName: string }>(q, 'app.staff_invite', [
         b.email, b.fullName, b.role, b.branchIds, invite.hash, new Date(Date.now() + INVITE_TTL_MS),
-      ]),
-    );
+      ]);
+      if (b.maxTables != null) await call(q, 'app.staff_set_capacity', [r.userId, b.maxTables]);
+      return r;
+    });
     const url = `${staffAppUrl}/invite?token=${invite.token}`;
     void mailer.invite(b.email, {
       name: b.fullName, inviter: result.inviterName, restaurant: result.tenantName, role: result.roleName, url,
@@ -146,9 +148,11 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
 
   r.put('/staff/:id', requirePermission('staff.manage'), validateBody(staffUpdateSchema), async (req, res) => {
     const b = req.body;
-    const v = await db.tenant(T(req), (q) =>
-      call<number>(q, 'app.staff_update', [idParam(req), b.version, b.fullName, b.phone ?? null, b.role, b.branchIds, b.status]),
-    );
+    const v = await db.tenant(T(req), async (q) => {
+      const version = await call<number>(q, 'app.staff_update', [idParam(req), b.version, b.fullName, b.phone ?? null, b.role, b.branchIds, b.status]);
+      // The table limit is its own step (same transaction); it returns the latest version.
+      return b.maxTables !== undefined ? call<number>(q, 'app.staff_set_capacity', [idParam(req), b.maxTables]) : version;
+    });
     res.json({ version: v });
   });
 

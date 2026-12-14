@@ -9,6 +9,8 @@ import { ORDER_STATUS, TICKET_STATUS, TenantFormat, debounce, opsError, timeIn, 
 
 type Scope = 'active' | 'today' | 'all';
 
+type StatusGroup = 'waiting' | 'kitchen' | 'ready' | 'served' | 'cancelled';
+
 @Component({
   selector: 'dc-orders-page',
   imports: [FormsModule, MoneyPipe, SheetComponent, IconComponent, PagerComponent],
@@ -30,6 +32,19 @@ export class OrdersPage {
   protected readonly ticketStatus = TICKET_STATUS;
 
   protected readonly scope = signal<Scope>('active');
+  /** Waiters: only orders on their own tables ("My orders"). */
+  protected readonly mine = computed(() =>
+    this.auth.can('service.operate') && !this.auth.can('service.assign') && !this.auth.can('bill.manage'));
+  protected readonly status = signal<StatusGroup | null>(null);
+  protected readonly counts = signal<Record<StatusGroup | 'all', number> | null>(null);
+  protected readonly groups: { id: StatusGroup; label: string; dot: string }[] = [
+    { id: 'waiting', label: 'Waiting', dot: 'warning' }, { id: 'kitchen', label: 'In kitchen', dot: 'info' },
+    { id: 'ready', label: 'Ready', dot: 'success' }, { id: 'served', label: 'Served', dot: 'muted' },
+    { id: 'cancelled', label: 'Cancelled', dot: 'danger' },
+  ];
+  /** Status chips that make sense for the chosen range ("Active" has nothing served). */
+  protected readonly shownGroups = computed(() =>
+    this.scope() === 'active' ? this.groups.filter((g) => ['waiting', 'kitchen', 'ready'].includes(g.id)) : this.groups);
   protected readonly search = signal('');
   protected readonly orders = signal<OrderDoc[]>([]);
   protected readonly loading = signal(true);
@@ -67,6 +82,7 @@ export class OrdersPage {
     effect(() => {
       this.branches.currentId();
       this.scope();
+      this.status();
       untracked(() => {
         this.loading.set(true);
         this.page.set(1);
@@ -97,12 +113,16 @@ export class OrdersPage {
         scope: this.scope(), limit: String(this.pageSize()), offset: String((this.page() - 1) * this.pageSize()),
       };
       if (this.search().trim()) params['q'] = this.search().trim();
+      const st = this.status();
+      if (st && this.shownGroups().some((g) => g.id === st)) params['status'] = st;
       const res = await firstValueFrom(
-        this.http.get<{ items: OrderDoc[]; total: number }>(`${this.api}/api/v1/branches/${b}/orders/page`, { params }),
+        this.http.get<{ items: OrderDoc[]; total: number; counts: Record<StatusGroup | 'all', number> }>(
+          `${this.api}/api/v1/branches/${b}/orders/page`, { params }),
       );
       if (seq !== this.seq) return;
       this.orders.set(res.items);
       this.total.set(res.total);
+      this.counts.set(res.counts);
       // A page emptied by new activity (e.g. orders finished) falls back to the last page.
       if (!res.items.length && res.total > 0 && this.page() > 1) {
         this.page.set(Math.ceil(res.total / this.pageSize()));
@@ -134,6 +154,20 @@ export class OrdersPage {
 
   protected wait(iso: string | null) {
     return waitLabel(iso, this.now());
+  }
+
+  /** "2 of 3 dishes ready" / "All served" — how far along the order is. */
+  protected progress(o: OrderDoc): string {
+    const items = o.items.filter((i) => i.status !== 'cancelled');
+    if (o.status === 'cancelled') return o.cancelReason ? `Cancelled: ${o.cancelReason}` : 'Cancelled';
+    if (o.status === 'awaiting_confirmation') return 'Needs your OK before the kitchen starts';
+    const served = items.filter((i) => i.status === 'served').length;
+    const ready = items.filter((i) => i.status === 'ready').length;
+    const cooking = items.filter((i) => i.status === 'preparing').length;
+    if (items.length && served === items.length) return 'All served';
+    if (ready) return `${ready} of ${items.length} dish${items.length === 1 ? '' : 'es'} ready to serve${served ? ` · ${served} served` : ''}`;
+    if (cooking) return `${cooking} of ${items.length} cooking${served ? ` · ${served} served` : ''}`;
+    return served ? `${served} of ${items.length} served` : 'In the kitchen queue';
   }
 
   protected itemCount(o: OrderDoc) {

@@ -23,6 +23,8 @@ import { deriveKey } from './common/security/secrets';
 import { whatsappRoutes } from './modules/whatsapp/whatsapp.routes';
 import { operationsRoutes } from './modules/operations/operations.routes';
 import { expensesRoutes } from './modules/expenses/expenses.routes';
+import { serviceRoutes } from './modules/service/service.routes';
+import { payrollRoutes } from './modules/payroll/payroll.routes';
 import { publicRoutes } from './modules/public/public.routes';
 import { platformRoutes } from './modules/platform/platform.routes';
 
@@ -124,6 +126,8 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai }: AppDep
   }));
   api.use(operationsRoutes(db));
   api.use(expensesRoutes(db));
+  api.use(serviceRoutes(db));
+  api.use(payrollRoutes(db));
   api.use(whatsappRoutes({
     db, logger,
     secretsKey: env.PLATFORM_MFA_KEY ? deriveKey(env.PLATFORM_MFA_KEY, 'whatsapp-secrets') : null,

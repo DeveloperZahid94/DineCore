@@ -42,6 +42,9 @@
   } @else {
     @switch (tab()) {
       @case ('tables') {
+        @if (branches.currentId(); as bid) {
+          <dc-service-team [board]="board()" [branchId]="bid" [now]="now()" (changed)="load()" />
+        }
         <div class="tools">
           <div class="legend" aria-hidden="true">
             @for (s of legendStates; track s) {
@@ -77,6 +80,8 @@
                   <span class="st"><i></i>{{ stateLabel[state(t)] }}</span>
                   @if (t.session; as s) {
                     <span class="meta"><dc-icon name="clock" [size]="13" />{{ wait(s.openedAt) }} · {{ minor(s.subtotal) | money: fmt.currency() : fmt.locale() }}</span>
+                    <span class="meta who" [class.none]="!s.waiterId" [class.me]="s.waiterId === meId()">
+                      <dc-icon name="user" [size]="13" />{{ s.waiterId === meId() ? 'Yours' : s.waiterName ? firstName(s.waiterName) : 'No waiter yet' }}</span>
                     <span class="badges">
                       @if (longStay(t)) { <span class="dc-badge dc-badge--warning">Long stay</span> }
                       @if (s.linkedTables.length) { <span class="dc-badge dc-badge--plain"><dc-icon name="merge" [size]="12" />+{{ s.linkedTables.length }}</span> }
@@ -84,6 +89,8 @@
                       @if (s.readyOrders) { <span class="dc-badge dc-badge--success">{{ s.readyOrders }} ready</span> }
                       @for (r of s.openRequests; track r) { <span class="dc-badge dc-badge--info dc-badge--plain req-badge" [attr.aria-label]="requestText(r)"><dc-icon [name]="requestIcon(r)" [size]="13" /></span> }
                     </span>
+                  } @else if (t.otherWaiter) {
+                    <span class="meta"><dc-icon name="lock" [size]="13" />Another waiter's table</span>
                   } @else if (t.linkedTo) {
                     <span class="meta"><dc-icon name="merge" [size]="13" />With table {{ t.linkedTo.label }}</span>
                   } @else {
@@ -159,12 +166,21 @@
 
       @case ('requests') {
         <ul class="cards" aria-live="polite">
-          @for (r of requests(); track r.id; let i = $index) {
-            <li class="dc-card card" dcSpotlight dcReveal [dcRevealIndex]="i" [class.acked]="r.status === 'acknowledged'">
+          @for (r of sortedRequests(); track r.id; let i = $index) {
+            <li class="dc-card card" dcSpotlight dcReveal [dcRevealIndex]="i" [class.acked]="r.status === 'acknowledged'"
+                [class.mine]="r.mine && r.status === 'open'" [class.help]="r.escalated && !r.mine" [class.other]="!r.mine && !r.escalated && r.status === 'open'">
               <div class="c-head">
                 <span class="big"><span class="dc-icon-tile dc-icon-tile--info"><dc-icon [name]="requestLabel[r.kind].icon" [size]="18" /></span>Table {{ r.tableLabel }}</span>
                 <span class="dc-faint">{{ wait(r.createdAt) }} ago</span>
               </div>
+              @if (r.status === 'open') {
+                <p class="route">
+                  @if (r.mine) { <span class="dc-badge dc-badge--brand">For you</span> }
+                  @else if (r.escalated && r.assignedTo) { <span class="dc-badge dc-badge--danger">Needs help · {{ firstName(r.assignedName) }} hasn't answered</span> }
+                  @else if (!r.assignedTo) { <span class="dc-badge dc-badge--warning">Anyone · no waiter</span> }
+                  @else { <span class="dc-badge">{{ firstName(r.assignedName) }}'s table</span> }
+                </p>
+              }
               <p class="summary">{{ requestLabel[r.kind].label }}@if (r.note) { — “{{ r.note }}” }</p>
               @if (r.acknowledgedBy) { <p class="dc-faint small">On it: {{ r.acknowledgedBy }}</p> }
               <div class="row">
@@ -193,6 +209,21 @@
           <p class="dc-muted">{{ t.seats }} seats · {{ stateLabel[state(t)] }}@if (t.session?.linkedTables?.length) { · with {{ linkedNames(t) }} }</p>
         </div>
       </header>
+
+      @if (t.session; as ss) {
+        <div class="waiter-row" [class.none]="!ss.waiterId">
+          <span class="wr-ico"><dc-icon name="user" [size]="16" /></span>
+          <span class="wr-text"><small>Waiter</small><strong>{{ ss.waiterId === meId() ? 'You' : ss.waiterName ?? 'Nobody yet' }}</strong></span>
+          @if (board()?.canAssign && board()?.assignable?.length) {
+            <select class="dc-select" aria-label="Change waiter" [ngModel]="ss.waiterId ?? ''" (ngModelChange)="assignWaiter(ss.id, $event)">
+              <option value="">Nobody</option>
+              @for (a of board()?.assignable ?? []; track a.userId) { <option [value]="a.userId">{{ assignLabel(a) }}</option> }
+            </select>
+          } @else if (board()?.canTake && ss.waiterId !== meId()) {
+            <button type="button" class="dc-btn dc-btn--sm" (click)="assignWaiter(ss.id, meId())"><dc-icon name="hand" [size]="14" />Take this table</button>
+          }
+        </div>
+      }
 
       @if (moving(); as mv) {
         <div class="move-pick">

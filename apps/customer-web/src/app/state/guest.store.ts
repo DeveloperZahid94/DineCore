@@ -49,7 +49,9 @@ export interface GuestSession {
   status: 'open' | 'bill_requested' | 'closed';
   tableLabel: string;
   orders: GuestOrder[];
-  openRequests: { id: string; kind: string; status: string }[];
+  openRequests: { id: string; kind: string; status: string; note?: string | null; comingName?: string | null }[];
+  /** The table's waiter (first name only), once one is assigned. */
+  waiter?: { name: string | null } | null;
   /** Issued by the cashier: itemised, with every tax line. */
   bill: (BillBreakdown & {
     billNumber: string; status: string; paid: string; remaining: string; taxRegistration: string | null; createdAt: string;
@@ -82,6 +84,7 @@ export interface GuestVoice { enabled: boolean; placed: string; ready: string; l
 
 const VOICE_KEY = 'dc.guest.voice';
 const SPOKEN_KEY = 'dc.guest.spoken';
+const WAITER_KEY = 'dc.guest.waiter';
 
 interface Stored { guestToken: string; sessionId: string; qrToken: string }
 const KEY = 'dc.guest.v1';
@@ -105,6 +108,10 @@ export class GuestStore {
   private socket?: Socket;
   /** The guest can mute spoken messages on their phone (remembered on this device). */
   readonly voiceOn = signal(localStorage.getItem(VOICE_KEY) !== '0');
+  /** A short banner: who the waiter is, or that they are on their way to a call. */
+  readonly notice = signal<{ initial: string; title: string; sub: string } | null>(null);
+  private announcedWaiter = sessionStorage.getItem(WAITER_KEY);
+  private waiterTimer: ReturnType<typeof setTimeout> | undefined;
   /** Orders already announced as "on its way" (survives a page reload in this tab). */
   private spoken = new Set<string>(JSON.parse(sessionStorage.getItem(SPOKEN_KEY) ?? '[]') as string[]);
   private sessionLoaded = false;
@@ -183,6 +190,8 @@ export class GuestStore {
     try {
       const s = await firstValueFrom(this.http.get<GuestSession>(`${this.api}/api/v1/public/session`, { headers: this.headers() }));
       this.announceOnTheWay(s);
+      this.announceWaiter(s);
+      this.announceAccepted(this.session(), s);
       this.session.set(s);
       if (s.status === 'closed') this.sessionEnded.set(true);
     } catch (err) {
@@ -240,6 +249,45 @@ export class GuestStore {
     speak(text, { lang: v.lang, rate: 0.95, pitch: 1.1, preferFemale: true });
   }
 
+  /** Tell the guest who is looking after them, once per waiter (also after a change). */
+  private announceWaiter(s: GuestSession) {
+    const name = s.waiter?.name ?? null;
+    if (!name || name === this.announcedWaiter || s.status === 'closed') return;
+    this.announcedWaiter = name;
+    try {
+      sessionStorage.setItem(WAITER_KEY, name);
+    } catch {
+      /* private mode */
+    }
+    this.showNotice(name, `${name} is your waiter`, 'and will be with you shortly', `${name} is your waiter today and will be with you shortly.`, s);
+  }
+
+  /** A call this phone made was just accepted: say who is coming. */
+  private announceAccepted(prev: GuestSession | null, s: GuestSession) {
+    if (!prev || s.status === 'closed') return;
+    const was = new Map(prev.openRequests.map((r) => [r.id, r.status]));
+    const accepted = s.openRequests.find((r) => r.status === 'acknowledged' && was.get(r.id) === 'open' && r.kind !== 'bill');
+    if (!accepted) return;
+    const who = accepted.comingName ?? s.waiter?.name ?? 'A waiter';
+    const what: Record<string, [string, string]> = {
+      waiter: [`${who} is on the way`, 'They will be with you shortly'],
+      water: [`${who} is bringing water`, 'It will be with you shortly'],
+      cutlery: [`${who} is bringing cutlery`, 'It will be with you shortly'],
+    };
+    const [title, sub] = what[accepted.kind] ?? what['waiter'];
+    this.showNotice(who, title, sub, `${title}. ${sub}.`, s);
+  }
+
+  private showNotice(name: string, title: string, sub: string, spoken: string, s: GuestSession) {
+    this.notice.set({ initial: name.charAt(0).toUpperCase(), title, sub });
+    clearTimeout(this.waiterTimer);
+    this.waiterTimer = setTimeout(() => this.notice.set(null), 9000);
+    const v = s.voice;
+    if (this.voiceOn() && v?.enabled && this.mode() !== 'demo') {
+      speak(spoken, { lang: v.lang, rate: 0.95, pitch: 1.1, preferFemale: true });
+    }
+  }
+
   /** Food left the kitchen: an order became ready (or, dish by dish, its first dishes did). Once per order. */
   private announceOnTheWay(s: GuestSession) {
     const onTheWay = s.orders.filter((o) =>
@@ -284,8 +332,8 @@ export class GuestStore {
     return firstValueFrom(this.http.post<{ restaurant: string }>(`${this.api}/api/v1/public/whatsapp/stop`, { token }));
   }
 
-  request(kind: 'waiter' | 'bill' | 'water' | 'cutlery') {
-    return firstValueFrom(this.http.post(`${this.api}/api/v1/public/requests`, { kind }, { headers: this.headers() })).finally(
+  request(kind: 'waiter' | 'bill' | 'water' | 'cutlery', note: string | null = null) {
+    return firstValueFrom(this.http.post(`${this.api}/api/v1/public/requests`, { kind, note }, { headers: this.headers() })).finally(
       () => void this.loadSession().catch(() => undefined),
     );
   }
