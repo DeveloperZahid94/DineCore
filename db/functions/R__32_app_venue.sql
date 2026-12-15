@@ -238,6 +238,7 @@ AS $$
 DECLARE v_count int;
 BEGIN
     PERFORM core.assert_permission('table.manage');
+    PERFORM core.assert_module('games');
     PERFORM core.assert_branch(p_branch_id);
     UPDATE core.tables SET games_allowed = coalesce(p_allowed, false)
      WHERE branch_id = p_branch_id AND archived_at IS NULL AND games_allowed IS DISTINCT FROM coalesce(p_allowed, false);

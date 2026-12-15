@@ -1,0 +1,90 @@
+<section class="dc-page">
+  <header class="p-head">
+    <div><h1>Bonuses &amp; advances</h1><p class="dc-muted">Everything added to or taken off pay this month. Advances are paid out now and recovered from the month's salary.</p></div>
+    <div class="month" role="group" aria-label="Month">
+      <button type="button" class="nav" (click)="move(-1)" aria-label="Previous month"><dc-icon name="chevronDown" [size]="16" class="left" /></button>
+      <strong>{{ doc()?.label ?? period() }}</strong>
+      <button type="button" class="nav" (click)="move(1)" [disabled]="period() >= ctxMonth()" aria-label="Next month"><dc-icon name="chevronDown" [size]="16" class="right" /></button>
+    </div>
+    <button type="button" class="dc-btn dc-btn--primary" (click)="openAdd()" [disabled]="locked() || !doc()?.people?.length">
+      <dc-icon name="plus" [size]="16" />Add</button>
+  </header>
+
+  @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
+  @if (locked()) {
+    <p class="dc-alert dc-alert--info">{{ doc()?.label }} is {{ doc()?.status }} — reopen it from the <a [routerLink]="['/payroll/runs', period()]">pay run</a> to change anything.</p>
+  }
+
+  <div class="kinds" role="radiogroup" aria-label="Kind">
+    <button type="button" role="radio" class="kind all" [class.on]="!kind()" [attr.aria-checked]="!kind()" (click)="go({ kind: null })">
+      <span>All</span><strong>{{ lines().length }}</strong><small>entries</small></button>
+    @for (k of kindList; track k) {
+      <button type="button" role="radio" class="kind {{ k }}" [class.on]="kind() === k" [attr.aria-checked]="kind() === k" (click)="go({ kind: k })">
+        <span>{{ k === 'bonus' ? 'Bonuses' : kinds[k].label + 's' }}</span><strong>{{ totals()[k] | money: fmt.currency() : fmt.locale() }}</strong>
+        <small>{{ k === 'bonus' ? 'added to pay' : k === 'deduction' ? 'taken off pay' : 'paid early, taken off pay' }}</small></button>
+    }
+  </div>
+
+  <div class="dc-card dc-card--flush" [class.dim]="loading()">
+    <ul class="lines">
+      @for (l of shown(); track l.id) {
+        <li>
+          <span class="dc-badge {{ kinds[l.kind].badge }}">{{ kinds[l.kind].label }}</span>
+          <span class="who"><strong>{{ l.name }}</strong><small>{{ l.roleName }} · {{ when(l.at) }}@if (l.note) { · {{ l.note }} }</small></span>
+          <span class="amt" [class.plus]="l.kind === 'bonus'">{{ kinds[l.kind].sign }} {{ minor(l.amount) | money: fmt.currency() : fmt.locale() }}</span>
+          @if (!locked()) {
+            @if (voiding() === l.id) {
+              <span class="void">
+                <input class="dc-input" maxlength="300" placeholder="Reason" aria-label="Reason to remove" [ngModel]="reason()" (ngModelChange)="reason.set($event)" />
+                <button type="button" class="dc-btn dc-btn--danger dc-btn--sm" [disabled]="reason().trim().length < 3 || busy()" (click)="remove(l.id)">Remove</button>
+                <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="voiding.set(null)">Keep</button>
+              </span>
+            } @else {
+              <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="voiding.set(l.id); reason.set('')">Remove</button>
+            }
+          }
+        </li>
+      } @empty {
+        <li class="empty"><div class="dc-empty"><span class="icon"><dc-icon name="coins" [size]="36" /></span>
+          <strong>Nothing {{ kind() ? 'of this kind ' : '' }}for {{ doc()?.label ?? 'this month' }}</strong>
+          <p>Add a bonus for great work, a deduction for breakage, or an advance when someone needs money before payday.</p></div></li>
+      }
+    </ul>
+  </div>
+</section>
+
+<dc-sheet [open]="adding()" label="Add bonus, deduction or advance" (closed)="adding.set(false)">
+  <form class="form" (ngSubmit)="add()" novalidate>
+    <h2>Add for {{ doc()?.label }}</h2>
+    <label class="dc-field"><span>Person</span>
+      <select class="dc-select" name="who" [ngModel]="who()" (ngModelChange)="who.set($event)">
+        @for (p of doc()?.people ?? []; track p.userId) { <option [value]="p.userId">{{ p.name }} · {{ p.roleName }}</option> }
+      </select></label>
+    <div class="seg" role="radiogroup" aria-label="Kind">
+      @for (k of kindList; track k) {
+        <button type="button" role="radio" [attr.aria-checked]="addKind() === k" [class.on]="addKind() === k" (click)="addKind.set(k)">{{ kinds[k].label }}</button>
+      }
+    </div>
+    <p class="dc-faint small">
+      @switch (addKind()) {
+        @case ('bonus') { Added to this month's pay. }
+        @case ('deduction') { Taken off this month's pay (e.g. breakage). }
+        @case ('advance') { Money given now: recorded in Expenses → Salaries today, and taken off this month's pay. }
+      }
+    </p>
+    <div class="row2">
+      <label class="dc-field"><span>Amount</span><input class="dc-input" name="amt" inputmode="decimal" [ngModel]="amount()" (ngModelChange)="amount.set($event)" /></label>
+      <label class="dc-field"><span>Note</span><input class="dc-input" name="note" maxlength="200" placeholder="Optional" [ngModel]="note()" (ngModelChange)="note.set($event)" /></label>
+    </div>
+    @if (addKind() === 'advance') {
+      <div class="methods" role="radiogroup" aria-label="Paid by">
+        @for (m of methods; track m.code) {
+          <button type="button" role="radio" class="chip" [class.on]="method() === m.code" [attr.aria-checked]="method() === m.code" (click)="method.set(m.code)">
+            <dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
+        }
+      </div>
+    }
+    <div class="actions"><button type="button" class="dc-btn" (click)="adding.set(false)">Cancel</button>
+      <button type="submit" class="dc-btn dc-btn--primary" [disabled]="busy() || !amount().trim()"><dc-icon name="plus" [size]="16" />Add {{ kinds[addKind()].label.toLowerCase() }}</button></div>
+  </form>
+</dc-sheet>

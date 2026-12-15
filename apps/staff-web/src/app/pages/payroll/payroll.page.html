@@ -1,6 +1,7 @@
 <section class="dc-page">
   <header class="head">
-    <h1><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="cash" [size]="18" /></span>Payroll</h1>
+    <a class="crumb" routerLink="/payroll/runs"><dc-icon name="arrowRight" [size]="14" class="flip" />Pay runs</a>
+    <h1><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon name="cash" [size]="18" /></span>Pay run</h1>
     <div class="month" role="group" aria-label="Month">
       <button type="button" class="nav" (click)="move(-1)" aria-label="Previous month"><dc-icon name="chevronDown" [size]="16" class="left" /></button>
       <strong>{{ doc()?.label ?? period() }}</strong>
@@ -106,39 +107,7 @@
 </section>
 
 <!-- Pay settings -->
-<dc-sheet [open]="!!settingsFor()" [label]="'Pay for ' + (settingsFor()?.name ?? '')" (closed)="settingsFor.set(null)">
-  @if (settingsFor(); as p) {
-    <form class="form" (ngSubmit)="saveSettings()" novalidate>
-      <h2>Pay for {{ p.name }}</h2>
-      <div class="seg" role="radiogroup" aria-label="How they are paid">
-        @for (t of payTypes; track t) {
-          <button type="button" role="radio" [attr.aria-checked]="draft.payType === t" [class.on]="draft.payType === t" (click)="draft.payType = t">{{ payType[t].label }}</button>
-        }
-      </div>
-      <label class="dc-field"><span>Rate ({{ fmt.currency() }} {{ payType[draft.payType].unit }})</span>
-        <input class="dc-input" name="rate" inputmode="decimal" [(ngModel)]="draft.rate" placeholder="0" /></label>
-      <div class="row2">
-        <label class="dc-field"><span>Overtime after (hours a day)</span>
-          <input class="dc-input" name="ota" inputmode="decimal" [(ngModel)]="draft.overtimeAfter" placeholder="No overtime" /></label>
-        <label class="dc-field"><span>Overtime rate (per hour)</span>
-          <input class="dc-input" name="otr" inputmode="decimal" [(ngModel)]="draft.overtimeRate" [placeholder]="draft.payType === 'hourly' ? 'Same as hourly rate' : '0'" /></label>
-      </div>
-      <h3>Incentives <small class="dc-faint">(optional)</small></h3>
-      <div class="row2">
-        <label class="dc-field"><span>Commission (% of their tables' sales)</span>
-          <input class="dc-input" name="com" inputmode="decimal" [(ngModel)]="draft.commissionPct" placeholder="0" /></label>
-        <label class="dc-field"><span>Bonus per 5-star review</span>
-          <input class="dc-input" name="five" inputmode="decimal" [(ngModel)]="draft.fiveStarBonus" placeholder="0" /></label>
-      </div>
-      <label class="dc-field"><span>Paid leave days per year</span>
-        <input class="dc-input" name="pl" inputmode="decimal" [(ngModel)]="draft.paidLeavePerYear" placeholder="e.g. 14" />
-        <small>Earned a little each day; shown on their dashboard as earned / taken / left.</small></label>
-      <p class="dc-faint small">Changes apply to months that are not approved yet. Paid months never change.</p>
-      <div class="actions"><button type="button" class="dc-btn" (click)="settingsFor.set(null)">Cancel</button>
-        <button type="submit" class="dc-btn dc-btn--primary" [disabled]="busy()"><dc-icon name="save" [size]="16" />Save</button></div>
-    </form>
-  }
-</dc-sheet>
+<dc-pay-settings-sheet [person]="settingsFor()" (closed)="settingsFor.set(null)" (saved)="onSaved()" />
 
 <!-- Bonuses, deductions, advances -->
 <dc-sheet [open]="!!adjustFor()" [label]="'Adjust pay for ' + (adjustFor()?.person.name ?? '')" (closed)="adjustFor.set(null)">

@@ -8,6 +8,7 @@ import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { PrintIsolationComponent } from './print-isolation.component';
 import { TenantInfoService } from '../dashboard/shared/tenant-info.service';
 import { FloorPlanComponent, autoPlace, type PlanShape, type PlanTable } from '../waiter/floor-plan.component';
+import { ModulesStore } from '../../core/modules.store';
 
 interface Area { id: string; name: string; sortOrder: number; version: number }
 interface TableRow {
@@ -33,6 +34,7 @@ type Confirm =
   styleUrl: './tables.page.scss',
 })
 export class TablesPage {
+  protected readonly modules = inject(ModulesStore);
   private readonly http = inject(HttpClient);
   private readonly api = inject(API_URL);
   protected readonly auth = inject(AuthStore);

@@ -6,7 +6,7 @@ import { IconComponent } from '@dinecore/ui';
 import { API_URL, BranchStore, ToastService } from '@dinecore/web-core';
 import { opsError } from '../orders/ops-shared';
 import { todayIn } from '../dashboard/shared/format';
-import { LEAVE_KIND, LEAVE_STATUS, type Leave, type LeaveKind } from '../payroll/payroll-shared';
+import { LEAVE_KIND, LEAVE_STATUS, type Leave, type LeaveKind } from './payroll-shared';
 
 interface LeaveDoc { pending: Leave[]; upcoming: Leave[]; recent: Leave[] }
 

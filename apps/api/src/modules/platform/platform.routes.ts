@@ -12,10 +12,12 @@ import {
   membershipCancelSchema,
   membershipResumeSchema,
   planCodeParam,
+  planModulesSchema,
   planSaveSchema,
   platformLoginSchema,
   subscriptionUpdateSchema,
   tenantCreateSchema,
+  tenantModulesSchema,
   tenantStatusSchema,
   userPasswordResetSchema,
 } from '@dinecore/contracts';
@@ -167,6 +169,16 @@ export function platformRoutes(
         ]),
       ),
     );
+  });
+
+  // ------------------------------------------------------------- modules (what each plan / restaurant gets)
+  r.get('/modules', async (req, res) => res.json({ items: await db.platform(P(req), (q) => call(q, 'plat.modules_list')) }));
+  r.put('/plans/:code/modules', validateBody(planModulesSchema), async (req, res) => {
+    const code = planCodeParam.parse(req.params['code']);
+    res.json(await db.platform(P(req), (q) => call(q, 'plat.plan_set_modules', [code, req.body.modules])));
+  });
+  r.put('/tenants/:id/modules', validateBody(tenantModulesSchema), async (req, res) => {
+    res.json({ items: await db.platform(P(req), (q) => call(q, 'plat.tenant_set_modules', [idParam(req), JSON.stringify(req.body.overrides)])) });
   });
 
   // ------------------------------------------------------------- restaurants

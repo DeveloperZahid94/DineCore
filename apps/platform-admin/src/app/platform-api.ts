@@ -66,13 +66,27 @@ export interface TenantDetail extends TenantRow {
   email: EmailSettings | null;
   branchesList: { id: string; name: string; city: string | null; timezone: string; isActive: boolean }[];
   history: { action: string; data: Record<string, unknown>; at: string }[];
+  modules: TenantModule[];
 }
 
 export interface Plan {
   id: string; code: string; name: string; description: string; priceMonthly: string; priceYearly: string; currency: string;
   trialDays: number; maxBranches: number; maxTables: number; maxStaff: number; features: string[];
   sortOrder: number; isActive: boolean; tenants: number;
+  /** Optional module codes the plan includes (core modules are always included). */
+  modules: string[];
 }
+
+/** An optional or core part of DineCore, as the console shows it. */
+export interface AppModule {
+  code: string; name: string; description: string; icon: string; app: 'staff' | 'guest' | 'both';
+  /** Where it shows: staff menu items, guest screens. */
+  menu: string[]; core: boolean; sortOrder: number;
+  /** modules_list: plans that include it. */
+  plans?: number;
+}
+/** A restaurant's module: what its plan says, the admin's override and the result. */
+export interface TenantModule extends AppModule { inPlan: boolean; override: boolean | null; on: boolean }
 
 export interface Credentials { email: string; tempPassword: string; expiresAt: string; loginUrl: string }
 export interface AuditRow { action: string; tenantName: string | null; data: Record<string, unknown>; ip: string | null; at: string; adminEmail: string }
@@ -143,6 +157,10 @@ export class PlatformApi {
   audit = () => this.get<{ items: AuditRow[] }>('/audit').then((r) => r.items);
   plans = () => this.get<{ items: Plan[] }>('/plans').then((r) => r.items);
   savePlan = (code: string, body: unknown) => this.put<Plan>(`/plans/${encodeURIComponent(code)}`, body);
+  modules = () => this.get<{ items: AppModule[] }>('/modules').then((r) => r.items);
+  setPlanModules = (code: string, modules: string[]) => this.put<Plan>(`/plans/${encodeURIComponent(code)}/modules`, { modules });
+  setTenantModules = (id: string, overrides: Record<string, boolean>) =>
+    this.put<{ items: TenantModule[] }>(`/tenants/${id}/modules`, { overrides }).then((r) => r.items);
 
   tenants = (params: Record<string, string>) => this.get<{ total: number; items: TenantRow[] }>('/tenants', params);
   tenant = (id: string) => this.get<TenantDetail>(`/tenants/${id}`);

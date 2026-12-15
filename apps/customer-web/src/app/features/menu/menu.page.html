@@ -46,15 +46,17 @@
 <main id="main" [class.dc-theme-light]="light()">
   <h1 class="dc-sr-only">{{ menu().restaurant.name }} menu</h1>
   <!-- One box: typing filters the dishes; "Ask AI" (or Enter) asks the concierge the same thing. -->
-  <form class="intro search dc-aurora-border" role="search" (submit)="$event.preventDefault(); askAi(query())">
+  <form class="intro search dc-aurora-border" role="search" (submit)="$event.preventDefault(); aiOn() && askAi(query())">
     <dc-icon name="search" [size]="18" />
     <label class="dc-sr-only" for="dish-q">Search dishes or ask the AI</label>
     <input id="dish-q" type="search" [value]="query()" (input)="query.set($any($event.target).value)"
-           [placeholder]="'Search or ask AI: “' + prompt() + '”'" autocomplete="off" enterkeyhint="search" maxlength="200" />
+           [placeholder]="aiOn() ? 'Search or ask AI: “' + prompt() + '”' : 'Search dishes'" autocomplete="off" enterkeyhint="search" maxlength="200" />
     @if (query()) {
       <button type="button" class="clear" (click)="query.set('')" aria-label="Clear search"><dc-icon name="close" [size]="16" /></button>
     }
-    <button type="submit" class="ask" aria-label="Ask AI"><dc-icon name="sparkles" [size]="16" /><span aria-hidden="true">Ask AI</span></button>
+    @if (aiOn()) {
+      <button type="submit" class="ask" aria-label="Ask AI"><dc-icon name="sparkles" [size]="16" /><span aria-hidden="true">Ask AI</span></button>
+    }
   </form>
 
   <!-- Sticky category navigation, with quick diet & allergy filters first -->
@@ -113,6 +115,7 @@
 
 <!-- Floating actions -->
 <div class="dock">
+  @if (aiOn()) {
   <button
     type="button"
     class="fab-ai"
@@ -121,6 +124,7 @@
   >
     <dc-icon name="sparkles" [size]="24" />
   </button>
+  }
   @if (cart.count() > 0) {
   <button
     type="button"

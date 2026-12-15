@@ -9,6 +9,7 @@ import { TenantFormat, opsError } from '../orders/ops-shared';
 import { money, relativeTime } from '../dashboard/shared/format';
 import { ColumnChartComponent, type ChartPoint } from '../dashboard/shared/charts';
 import { LEAVE_KIND, hoursLabel, type LeaveKind } from '../payroll/payroll-shared';
+import { ModulesStore } from '../../core/modules.store';
 
 interface Dash {
   name: string; roleName: string;
@@ -124,6 +125,7 @@ type Metric = 'hours' | 'orders' | 'tables' | 'sales';
           </ul>
         </section>
 
+        @if (modules.has('payroll')) {
         <section class="dc-card">
           <header class="c-head"><h2><dc-icon name="calendar" [size]="18" />Leave {{ d.today.date.slice(0, 4) }}</h2>
             <button type="button" class="dc-btn dc-btn--sm" (click)="askLeave.emit()"><dc-icon name="plus" [size]="14" />Ask for leave</button></header>
@@ -143,6 +145,7 @@ type Metric = 'hours' | 'orders' | 'tables' | 'sales';
             @if (d.leave.pending) { <b>{{ d.leave.pending }} request{{ d.leave.pending === 1 ? '' : 's' }} waiting</b> · }
             @if (d.leave.next; as n) { next: {{ leaveKind[n.kind].label }} {{ n.from | date: 'd MMM' }}@if (n.to !== n.from) { – {{ n.to | date: 'd MMM' }} } }</p>
         </section>
+        }
       </div>
     } @else {
       <div class="dc-skeleton" style="height: 360px"></div>
@@ -202,6 +205,7 @@ type Metric = 'hours' | 'orders' | 'tables' | 'sales';
   `,
 })
 export class MyOverviewComponent {
+  protected readonly modules = inject(ModulesStore);
   private readonly http = inject(HttpClient);
   private readonly api = inject(API_URL);
   private readonly toast = inject(ToastService);

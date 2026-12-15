@@ -65,6 +65,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE l core.staff_leave;
 BEGIN
+    PERFORM core.assert_module('payroll');
     PERFORM core.require_tenant();
     PERFORM core.assert_branch(p_branch_id);
     PERFORM app._check_leave(core.ctx_user_id(), p_branch_id, p_kind, p_from, p_to, NULL);
@@ -84,6 +85,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE l core.staff_leave;
 BEGIN
+    PERFORM core.assert_module('payroll');
     PERFORM core.require_tenant();
     SELECT * INTO l FROM core.staff_leave WHERE id = p_id AND user_id = core.ctx_user_id() FOR UPDATE;
     IF l.id IS NULL THEN RAISE EXCEPTION 'Not found' USING ERRCODE = 'DC404'; END IF;
@@ -103,6 +105,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE v_branch uuid; v_tz text; v_period date;
 BEGIN
+    PERFORM core.assert_module('payroll');
     PERFORM core.require_tenant();
     v_branch := coalesce((SELECT branch_id FROM core.staff_pay WHERE user_id = core.ctx_user_id()),
                          (SELECT branch_id FROM core.user_branch_assignments WHERE user_id = core.ctx_user_id() LIMIT 1));
@@ -140,6 +143,7 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
+    PERFORM core.assert_module('payroll');
     PERFORM core.assert_permission('staff.manage');
     PERFORM core.assert_branch(p_branch_id);
     RETURN jsonb_build_object(
@@ -161,6 +165,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE l core.staff_leave;
 BEGIN
+    PERFORM core.assert_module('payroll');
     PERFORM core.assert_permission('staff.manage');
     SELECT * INTO l FROM core.staff_leave WHERE id = p_id FOR UPDATE;
     IF l.id IS NULL THEN RAISE EXCEPTION 'Not found' USING ERRCODE = 'DC404'; END IF;
@@ -189,6 +194,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE l core.staff_leave;
 BEGIN
+    PERFORM core.assert_module('payroll');
     PERFORM core.assert_permission('staff.manage');
     PERFORM core.assert_branch(p_branch_id);
     IF p_user_id = core.ctx_user_id() AND (SELECT role_code FROM core.users WHERE id = core.ctx_user_id()) <> 'owner' THEN

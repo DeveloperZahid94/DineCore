@@ -216,6 +216,9 @@
         </section>
       }
 
+      @case ('modules') {
+        <dc-tenant-modules [tenantId]="t.id" [planName]="t.planName" [modules]="t.modules" (changed)="load(); changed.emit()" />
+      }
       @case ('email') {
         <dc-email-settings [tenantId]="t.id" [tenantName]="t.name" [settings]="t.email" [defaultTestTo]="t.owner?.email ?? ''" (changed)="load()" />
       }

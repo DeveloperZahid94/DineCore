@@ -29,5 +29,3 @@
 .on-shift { display: inline-flex; align-items: center; gap: 5px; .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; } }
 .tables-at-once { display: inline-flex; align-items: center; gap: 4px; font-size: var(--dc-text-xs); }
 .tables-input { max-width: 160px; }
-.tabs .pill { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px;
-  background: var(--dc-warning); color: var(--dc-bg); font-size: 0.7rem; font-weight: 900; }

@@ -9,6 +9,7 @@ import { TenantInfoService, type TenantInfo } from '../dashboard/shared/tenant-i
 import { WhatsAppSettingsComponent } from './whatsapp-settings.component';
 import { KitchenVoiceSettingsComponent } from './kitchen-voice-settings.component';
 import { TaxSettingsComponent } from './tax-settings.component';
+import { ModulesStore } from '../../core/modules.store';
 
 type Tab = 'restaurant' | 'taxes' | 'whatsapp' | 'branch' | 'billing' | 'kitchen' | 'branches';
 
@@ -29,6 +30,7 @@ const LOCALES = ['en', 'en-PK', 'en-US', 'en-GB', 'en-AE', 'en-IN', 'ur-PK', 'ar
   styleUrl: './settings.page.scss',
 })
 export class SettingsPage {
+  protected readonly modules = inject(ModulesStore);
   private readonly http = inject(HttpClient);
   protected readonly api = inject(API_URL);
   protected readonly auth = inject(AuthStore);

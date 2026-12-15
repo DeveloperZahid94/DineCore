@@ -223,6 +223,9 @@ export class MenuPage {
     queueMicrotask(() => this.selectedItem.set(item));
   }
 
+  /** The AI concierge is a plan module; the menu says if it is off (missing = on). */
+  protected readonly aiOn = computed(() => this.menu().features?.ai !== false);
+
   protected askAi(question?: string) {
     this.conciergeQuestion.set(question?.trim() || null);
     this.conciergeOpen.set(true);

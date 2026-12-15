@@ -26,7 +26,7 @@ AS $$
         'id', p.id, 'code', p.code, 'name', p.name, 'description', p.description,
         'priceMonthly', p.price_monthly::text, 'priceYearly', p.price_yearly::text, 'currency', p.currency,
         'trialDays', p.trial_days, 'maxBranches', p.max_branches, 'maxTables', p.max_tables, 'maxStaff', p.max_staff,
-        'features', p.features, 'sortOrder', p.sort_order, 'isActive', p.is_active,
+        'features', p.features, 'sortOrder', p.sort_order, 'isActive', p.is_active, 'modules', to_jsonb(p.modules),
         'tenants', (SELECT count(*) FROM core.tenants t WHERE t.plan_id = p.id AND t.status <> 'closed'))
 $$;
 REVOKE EXECUTE ON FUNCTION plat._plan_doc(core.subscription_plans) FROM dinecore_app;

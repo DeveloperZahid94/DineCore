@@ -1,4 +1,5 @@
 import type { IconName } from '@dinecore/ui';
+import type { ModuleCode } from './modules.store';
 
 export interface NavItem {
   path: string;
@@ -7,23 +8,25 @@ export interface NavItem {
   perms: string[];
   group: 'Operations' | 'Setup' | 'Insights';
   hint: string;
+  /** Optional module (plan) the page belongs to; hidden when the plan leaves it out. */
+  module?: ModuleCode;
 }
 
 export const NAV: NavItem[] = [
-  { path: '/dashboard', label: 'Dashboard', icon: 'dashboard', perms: ['report.read'], group: 'Operations', hint: 'Today at a glance' },
+  { path: '/dashboard', label: 'Dashboard', icon: 'dashboard', perms: ['report.read'], group: 'Operations', hint: 'Today at a glance', module: 'reports' },
   { path: '/orders', label: 'Orders', icon: 'orders', perms: ['order.read'], group: 'Operations', hint: 'Every order, live' },
   { path: '/kitchen', label: 'Kitchen', icon: 'chef', perms: ['kitchen.operate'], group: 'Operations', hint: 'Kitchen display' },
   { path: '/waiter', label: 'Floor', icon: 'serve', perms: ['service.operate'], group: 'Operations', hint: 'Tables, serving & requests' },
   { path: '/cashier', label: 'Cashier', icon: 'wallet', perms: ['payment.record', 'bill.manage'], group: 'Operations', hint: 'Bills & cash' },
   { path: '/bills', label: 'Bills', icon: 'receipt', perms: ['payment.record', 'bill.manage', 'report.read'], group: 'Operations', hint: 'Bill history & search' },
-  { path: '/expenses', label: 'Expenses', icon: 'coins', perms: ['expense.read'], group: 'Operations', hint: 'Spending, suppliers & credit' },
+  { path: '/expenses', label: 'Expenses', icon: 'coins', perms: ['expense.read'], group: 'Operations', hint: 'Spending, suppliers & credit', module: 'expenses' },
   { path: '/menu', label: 'Menu', icon: 'soup', perms: ['menu.read'], group: 'Setup', hint: 'Dishes, prices, photos & 3D' },
   { path: '/tables', label: 'Tables & QR', icon: 'qr', perms: ['table.manage'], group: 'Setup', hint: 'Floor plan & QR cards' },
   { path: '/staff', label: 'Staff', icon: 'users', perms: ['staff.read'], group: 'Setup', hint: 'Team, shifts & performance' },
-  { path: '/payroll', label: 'Payroll', icon: 'cash', perms: ['payroll.manage'], group: 'Setup', hint: 'Salaries, advances & payslips' },
+  { path: '/payroll', label: 'Payroll', icon: 'cash', perms: ['payroll.manage'], group: 'Setup', hint: 'Pay runs, leave, bonuses, advances & payslips', module: 'payroll' },
   { path: '/settings', label: 'Settings', icon: 'settings', perms: ['tenant.manage', 'branch.manage'], group: 'Setup', hint: 'Brand, branches, tax' },
-  { path: '/reports', label: 'Reports', icon: 'chart', perms: ['report.read'], group: 'Insights', hint: 'Sales & performance' },
-  { path: '/audit', label: 'Audit log', icon: 'audit', perms: ['audit.read'], group: 'Insights', hint: 'Who did what' },
+  { path: '/reports', label: 'Reports', icon: 'chart', perms: ['report.read'], group: 'Insights', hint: 'Sales & performance', module: 'reports' },
+  { path: '/audit', label: 'Audit log', icon: 'audit', perms: ['audit.read'], group: 'Insights', hint: 'Who did what', module: 'audit' },
   // Everyone (no permission needed).
   { path: '/me', label: 'My dashboard', icon: 'gauge', perms: [], group: 'Insights', hint: 'Your day, rewards, leave, payslips & messages' },
 ];

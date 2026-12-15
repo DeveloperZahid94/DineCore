@@ -7,6 +7,7 @@ import { IconComponent } from '@dinecore/ui';
 import { AuthStore, BranchStore, RealtimeService, ToastService, errorMessage } from '@dinecore/web-core';
 import { NAV } from '../core/nav';
 import { CommandPaletteComponent } from './command-palette.component';
+import { ModulesStore } from '../core/modules.store';
 import { ShiftStore } from '../core/shift.store';
 import { CallAlarmService } from '../core/call-alarm.service';
 import { CallAlarmComponent } from './call-alarm.component';
@@ -17,7 +18,7 @@ import { CallAlarmComponent } from './call-alarm.component';
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './shell.component.html',
   styleUrl: './shell.component.scss',
-  host: { '[class.focus-mode]': 'focusMode()' },
+  host: { '[class.focus-mode]': 'focusMode()', '[style.grid-template-columns]': "moduleMode() ? '1fr' : null" },
 })
 export class ShellComponent {
   protected readonly auth = inject(AuthStore);
@@ -39,8 +40,12 @@ export class ShellComponent {
   );
   /** The kitchen display runs edge-to-edge without the sidebar. */
   protected readonly focusMode = computed(() => this.url().startsWith('/kitchen'));
+  /** Payroll is its own workspace with its own menu and top bar (and a link back here). */
+  protected readonly moduleMode = computed(() => this.url().startsWith('/payroll'));
 
-  protected readonly visible = computed(() => NAV.filter((n) => !n.perms.length || this.auth.canAny(...n.perms)));
+  private readonly modules = inject(ModulesStore);
+  protected readonly visible = computed(() =>
+    NAV.filter((n) => this.modules.has(n.module) && (!n.perms.length || this.auth.canAny(...n.perms))));
   protected readonly groups = computed(() =>
     (['Operations', 'Setup', 'Insights'] as const)
       .map((g) => ({ name: g, items: this.visible().filter((n) => n.group === g) }))
@@ -76,6 +81,7 @@ export class ShellComponent {
     });
     inject(DestroyRef).onDestroy(offReviews);
     this.shifts.init();
+    void this.modules.load();
     inject(CallAlarmService).init();
     const clock = setInterval(() => this.tick.set(Date.now()), 30_000);
     inject(DestroyRef).onDestroy(() => clearInterval(clock));

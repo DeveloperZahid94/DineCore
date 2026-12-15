@@ -1,18 +1,20 @@
-import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { IconComponent, RevealDirective, SheetComponent, SpotlightDirective } from '@dinecore/ui';
 import { ToastService, errorMessage, fieldErrors } from '@dinecore/web-core';
-import { PlatformApi, money, type Plan } from './platform-api';
+import { PlatformApi, money, type AppModule, type Plan } from './platform-api';
+import { ModulesMatrixComponent } from './modules-matrix.component';
 
 interface PlanForm {
   code: string; name: string; description: string; priceMonthly: string; priceYearly: string; currency: string;
   trialDays: number; maxBranches: number; maxTables: number; maxStaff: number; features: string; sortOrder: number; isActive: boolean;
+  modules: string[];
 }
 
 /** Membership plans: what restaurants can buy, at what price and with which limits. */
 @Component({
   selector: 'dc-plans',
-  imports: [FormsModule, IconComponent, SheetComponent, SpotlightDirective, RevealDirective],
+  imports: [FormsModule, IconComponent, SheetComponent, SpotlightDirective, RevealDirective, ModulesMatrixComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head">
@@ -43,6 +45,13 @@ interface PlanForm {
             <li><dc-icon name="chair" [size]="14" />{{ p.maxTables }} tables</li>
             <li><dc-icon name="users" [size]="14" />{{ p.maxStaff }} staff</li>
           </ul>
+          <div class="mods">
+            <span class="dc-faint">{{ p.modules.length }} of {{ optional().length }} modules</span>
+            <span class="chips">@for (m of optional(); track m.code) {
+              <span class="chip" [class.on]="p.modules.includes(m.code)" [title]="m.name + (p.modules.includes(m.code) ? ' included' : ' not included')">
+                <dc-icon [name]="$any(m.icon)" [size]="13" />{{ m.name }}</span>
+            }</span>
+          </div>
           @if (p.features.length) {
             <ul class="features">@for (f of p.features; track f) { <li><dc-icon name="check" [size]="14" />{{ f }}</li> }</ul>
           }
@@ -53,6 +62,10 @@ interface PlanForm {
         </article>
       }
     </div>
+
+    @if (modules().length) {
+      <dc-modules-matrix [plans]="plans()" [modules]="modules()" (changed)="changed.emit()" />
+    }
 
     <dc-sheet [open]="!!form()" [label]="editing() ? 'Edit plan' : 'New plan'" (closed)="form.set(null)">
       @if (form(); as f) {
@@ -80,7 +93,18 @@ interface PlanForm {
             <label class="dc-field"><span>Max staff</span><input class="dc-input" type="number" min="1" name="maxStaff" required [(ngModel)]="f.maxStaff" /></label>
             <label class="dc-field"><span>Display order</span><input class="dc-input" type="number" min="0" name="sortOrder" [(ngModel)]="f.sortOrder" /></label>
           </div>
-          <label class="dc-field"><span>Features (one per line)</span>
+          <fieldset class="modpick">
+            <legend>Modules in this plan</legend>
+            <p class="dc-faint">Core modules (ordering, kitchen, floor, cashier, menu, tables, staff, settings) are always included.</p>
+            @for (m of optional(); track m.code) {
+              <label class="pick" [class.on]="f.modules.includes(m.code)">
+                <input type="checkbox" [name]="'mod-' + m.code" [checked]="f.modules.includes(m.code)" (change)="pick(f, m.code, $any($event.target).checked)" />
+                <dc-icon [name]="$any(m.icon)" [size]="16" />
+                <span><strong>{{ m.name }}</strong><small>{{ m.menu.join(' · ') }}</small></span>
+              </label>
+            }
+          </fieldset>
+          <label class="dc-field"><span>Features shown on the plan card (one per line)</span>
             <textarea class="dc-textarea" name="features" rows="5" [(ngModel)]="f.features" placeholder="QR ordering&#10;Kitchen display"></textarea>
           </label>
           <label class="pa-switch"><input type="checkbox" role="switch" name="isActive" [(ngModel)]="f.isActive" />Available for new memberships</label>
@@ -109,6 +133,19 @@ interface PlanForm {
         span { display: inline-flex; align-items: center; gap: 6px; font-size: var(--dc-text-sm); } }
     }
     form.pa-sheet { gap: var(--dc-space-4); }
+    .mods { display: flex; flex-direction: column; gap: 6px; font-size: var(--dc-text-xs);
+      .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+      .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; border: 1px dashed var(--dc-border);
+        color: var(--dc-text-faint); text-decoration: line-through;
+        &.on { border-style: solid; border-color: color-mix(in oklab, var(--dc-brand) 45%, transparent); color: var(--dc-text); text-decoration: none;
+          dc-icon { color: var(--dc-brand-2); } } } }
+    .modpick { margin: 0; padding: 0; border: 0; display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+      legend { font-weight: 800; margin-bottom: 4px; } p { grid-column: 1 / -1; margin: 0 0 4px; font-size: var(--dc-text-xs); }
+      .pick { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; border-radius: var(--dc-radius-md); cursor: pointer;
+        border: 1px solid var(--dc-border); background: var(--dc-surface);
+        input { width: 18px; height: 18px; accent-color: var(--dc-brand); flex: none; }
+        span { display: flex; flex-direction: column; min-width: 0; small { color: var(--dc-text-faint); font-size: var(--dc-text-xs); } }
+        &.on { border-color: color-mix(in oklab, var(--dc-brand) 55%, transparent); background: color-mix(in oklab, var(--dc-brand) 8%, var(--dc-surface)); } } }
   `,
 })
 export class PlansComponent {
@@ -121,6 +158,16 @@ export class PlansComponent {
   protected readonly editing = signal(false);
   protected readonly busy = signal(false);
   protected readonly errors = signal<Record<string, string>>({});
+  protected readonly modules = signal<AppModule[]>([]);
+  protected readonly optional = computed(() => this.modules().filter((m) => !m.core));
+
+  constructor() {
+    this.api.modules().then((m) => this.modules.set(m)).catch((err) => this.toast.error(errorMessage(err)));
+  }
+
+  protected pick(f: PlanForm, code: string, on: boolean) {
+    f.modules = on ? [...f.modules, code] : f.modules.filter((c) => c !== code);
+  }
 
   protected fmt = money;
   protected isFree = (p: Plan) => Number(p.priceMonthly) === 0 && Number(p.priceYearly) === 0;
@@ -132,9 +179,10 @@ export class PlansComponent {
       p
         ? { code: p.code, name: p.name, description: p.description, priceMonthly: p.priceMonthly, priceYearly: p.priceYearly,
             currency: p.currency, trialDays: p.trialDays, maxBranches: p.maxBranches, maxTables: p.maxTables, maxStaff: p.maxStaff,
-            features: p.features.join('\n'), sortOrder: p.sortOrder, isActive: p.isActive }
+            features: p.features.join('\n'), sortOrder: p.sortOrder, isActive: p.isActive, modules: [...p.modules] }
         : { code: '', name: '', description: '', priceMonthly: '0', priceYearly: '0', currency: 'USD', trialDays: 0,
-            maxBranches: 1, maxTables: 30, maxStaff: 25, features: '', sortOrder: this.plans().length, isActive: true },
+            maxBranches: 1, maxTables: 30, maxStaff: 25, features: '', sortOrder: this.plans().length, isActive: true,
+            modules: this.optional().map((m) => m.code) },
     );
   }
 
@@ -148,6 +196,7 @@ export class PlansComponent {
         maxStaff: Number(f.maxStaff), sortOrder: Number(f.sortOrder), isActive: f.isActive,
         features: f.features.split('\n').map((s) => s.trim()).filter(Boolean),
       });
+      await this.api.setPlanModules(f.code.trim().toLowerCase(), f.modules);
       this.toast.success(`Plan "${f.name}" saved`);
       this.form.set(null);
       this.changed.emit();

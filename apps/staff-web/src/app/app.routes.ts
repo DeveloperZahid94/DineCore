@@ -74,7 +74,17 @@ export const appRoutes: Route[] = [
         title: 'Payroll · DineCore',
         canActivate: [permissionGuard],
         data: { perms: ['payroll.manage'] },
-        loadComponent: () => import('./pages/payroll/payroll.page').then((m) => m.PayrollPage),
+        loadComponent: () => import('./pages/payroll/payroll-layout.component').then((m) => m.PayrollLayoutComponent),
+        children: [
+          { path: '', title: 'Payroll · DineCore', loadComponent: () => import('./pages/payroll/payroll-home.page').then((m) => m.PayrollHomePage) },
+          { path: 'runs', title: 'Pay runs · Payroll', loadComponent: () => import('./pages/payroll/payroll-runs.page').then((m) => m.PayrollRunsPage) },
+          { path: 'runs/:period', title: 'Pay run · Payroll', loadComponent: () => import('./pages/payroll/payroll.page').then((m) => m.PayrollPage) },
+          { path: 'employees', title: 'Employees · Payroll', loadComponent: () => import('./pages/payroll/payroll-employees.page').then((m) => m.PayrollEmployeesPage) },
+          { path: 'approvals', title: 'Leave approvals · Payroll', loadComponent: () => import('./pages/payroll/payroll-approvals.page').then((m) => m.PayrollApprovalsPage) },
+          { path: 'adjustments', title: 'Bonuses & advances · Payroll', loadComponent: () => import('./pages/payroll/payroll-adjustments.page').then((m) => m.PayrollAdjustmentsPage) },
+          { path: 'reports', title: 'Reports · Payroll', loadComponent: () => import('./pages/payroll/payroll-reports.page').then((m) => m.PayrollReportsPage) },
+          { path: '**', redirectTo: '' },
+        ],
       },
       {
         path: 'menu',

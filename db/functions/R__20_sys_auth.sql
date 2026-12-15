@@ -23,7 +23,9 @@ LANGUAGE sql STABLE
 SET search_path = pg_catalog, pg_temp
 AS $$
     SELECT u.id, u.tenant_id, u.email::text, u.full_name, u.role_code,
-           coalesce(array_agg(DISTINCT rp.permission_code) FILTER (WHERE rp.permission_code IS NOT NULL), '{}'),
+           -- Permissions of modules that are off for this restaurant are left out (R__09).
+           coalesce(array_agg(DISTINCT rp.permission_code)
+                    FILTER (WHERE rp.permission_code IS NOT NULL AND core.tenant_permission_on(u.tenant_id, rp.permission_code)), '{}'),
            bool_or(rp.permission_code = 'branch.all') IS TRUE,
            coalesce((SELECT array_agg(a.branch_id ORDER BY a.branch_id)
                      FROM core.user_branch_assignments a

@@ -10,6 +10,7 @@ import { todayIn } from '../dashboard/shared/format';
 import { PayslipComponent } from '../payroll/payslip.component';
 import { MyOverviewComponent } from './my-overview.component';
 import { LEAVE_KIND, LEAVE_STATUS, hoursLabel, type Leave, type LeaveKind, type PayStatus, type Payslip } from '../payroll/payroll-shared';
+import { ModulesStore } from '../../core/modules.store';
 
 interface MyPay {
   name: string;
@@ -32,10 +33,12 @@ interface MyPay {
       </header>
       <div class="dc-tabs tabs" role="tablist" aria-label="My dashboard">
         <button type="button" role="tab" [attr.aria-selected]="tab() === 'overview'" (click)="tab.set('overview')"><dc-icon name="gauge" [size]="15" />Overview</button>
-        <button type="button" role="tab" [attr.aria-selected]="tab() === 'pay'" (click)="tab.set('pay')"><dc-icon name="wallet" [size]="15" />Pay &amp; leave</button>
+        @if (modules.has('payroll')) {
+          <button type="button" role="tab" [attr.aria-selected]="tab() === 'pay'" (click)="tab.set('pay')"><dc-icon name="wallet" [size]="15" />Pay &amp; leave</button>
+        }
       </div>
 
-      @if (tab() === 'overview') {
+      @if (tab() === 'overview' || !modules.has('payroll')) {
         <dc-my-overview (askLeave)="tab.set('pay'); asking.set(true)" />
       } @else if (me(); as m) {
         <div class="tiles">
@@ -144,6 +147,7 @@ interface MyPay {
   `,
 })
 export class MyPayPage {
+  protected readonly modules = inject(ModulesStore);
   private readonly http = inject(HttpClient);
   private readonly api = inject(API_URL);
   private readonly toast = inject(ToastService);

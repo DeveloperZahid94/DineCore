@@ -708,6 +708,27 @@ if (process.env.PLATFORM_MFA_KEY) {
   const bad = await http('POST', `/platform/tenants/${newTenant}/email/test`, { token: pt, body: { to: ownerEmail } });
   ok(bad.status === 200 && bad.body.ok === false && typeof bad.body.error === 'string', `bad provider key is reported (${bad.body.error})`);
 
+  // ---- modules: plans tick them, restaurants can be overridden, the database refuses what is off
+  const mods = await http('GET', '/platform/modules', { token: pt });
+  ok(mods.status === 200 && mods.body.items.some((m) => m.code === 'payroll' && !m.core) && mods.body.items.some((m) => m.code === 'ordering' && m.core), 'platform lists the module catalog');
+  ok((await http('GET', '/platform/modules', { token: owner })).status === 401, 'staff cannot read the module catalog');
+  const pm = await http('PUT', `/platform/plans/${planCode}/modules`, { token: pt, body: { modules: ['reports', 'payroll'] } });
+  ok(pm.status === 200 && pm.body.modules.join() === 'reports,payroll', 'plan modules ticked', pm.body);
+  ok((await http('PUT', `/platform/plans/${planCode}/modules`, { token: pt, body: { modules: ['ordering'] } })).status === 400, 'core modules cannot be unticked or listed');
+  ok((await http('GET', `/branches/${branchId}/pay-settings`, { token: owner })).status === 200, 'payroll works while the module is on');
+  const off = await http('PUT', `/platform/tenants/${tenantId}/modules`, { token: pt, body: { overrides: { payroll: false, ai: false } } });
+  ok(off.status === 200 && off.body.items.find((m) => m.code === 'payroll').on === false, 'payroll switched off for one restaurant');
+  ok((await http('GET', `/branches/${branchId}/pay-settings`, { token: owner })).status === 403, 'the database refuses payroll while it is off (even with an old token)');
+  ok(!(await http('GET', '/modules', { token: owner })).body.items.includes('payroll'), 'the staff app is told payroll is off');
+  const aiGuest = (await http('POST', '/public/sessions', { body: { qrToken } })).body.guestToken;
+  ok((await http('GET', '/public/menu', { guest: aiGuest })).body.features?.ai === false, 'the guest menu says the AI concierge is off');
+  ok((await http('POST', '/public/ai/concierge', { guest: aiGuest, body: { question: 'spicy?' } })).status === 403, 'the AI concierge is refused while off');
+  const relog = await http('POST', '/auth/login', { body: { email: `owner-${run}@e2e.test`, password: 'correct-horse-battery' } });
+  ok(relog.status === 200 && !relog.body.user.permissions.includes('payroll.manage'), 'a new sign-in leaves out the switched-off permissions');
+  ok((await http('PUT', `/platform/tenants/${tenantId}/modules`, { token: pt, body: { overrides: { games: 'yes' } } })).status === 400, 'overrides must be true or false');
+  await http('PUT', `/platform/tenants/${tenantId}/modules`, { token: pt, body: { overrides: {} } });
+  ok((await http('GET', `/branches/${branchId}/pay-settings`, { token: owner })).status === 200, 'back on: payroll follows the plan again');
+
   // ---- support password reset, cancellation, resume
   const reset = await http('POST', `/platform/users/${created.body.userId}/reset-password`, { token: pt, body: { sendEmail: false } });
   ok(reset.status === 200 && reset.body.credentials.tempPassword !== temp, 'platform issues a new temporary password');

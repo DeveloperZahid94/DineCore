@@ -66,6 +66,10 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     });
   });
 
+  /** Optional parts of DineCore this restaurant's plan includes (the database enforces them). */
+  r.get('/modules', async (req, res) => {
+    res.json({ items: await db.tenant(T(req), (q) => call<string[]>(q, 'app.my_modules')) });
+  });
   r.get('/tenant', async (req, res) => {
     const [t] = await db.tenant(T(req), (q) => q('SELECT * FROM app.tenant_get()'));
     res.json(t);

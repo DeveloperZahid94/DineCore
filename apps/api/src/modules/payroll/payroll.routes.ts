@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
-  leaveAddSchema, leaveDecideSchema, leaveRequestSchema, messagesReadSchema, staffMessageSchema, payAdjustmentSchema, payPeriodSchema, payrollPaySchema, paySettingsSchema, reasonSchema,
+  leaveAddSchema, leaveDecideSchema, leaveRequestSchema, messagesReadSchema, staffMessageSchema, payAdjustmentSchema, payPeriodSchema, payYearQuerySchema, payrollPaySchema, paySettingsSchema, reasonSchema,
 } from '@dinecore/contracts';
 import { requirePermission, tenantContext } from '../../common/middleware/authenticate';
 import { validateBody } from '../../common/middleware/validate';
@@ -33,6 +33,10 @@ export function payrollRoutes(db: Database) {
   r.get('/branches/:id/payroll', manage, async (req, res) => {
     const { period } = monthQuery.parse(req.query);
     res.json(await db.tenant(T(req), (q) => call(q, 'app.payroll', [idParam(req), firstDay(period)])));
+  });
+  r.get('/branches/:id/payroll/overview', manage, async (req, res) => {
+    const { year } = payYearQuerySchema.parse(req.query);
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.payroll_overview', [idParam(req), year])));
   });
   r.post('/branches/:id/payroll/approve', manage, async (req, res) => {
     const { period } = monthQuery.parse(req.body ?? {});

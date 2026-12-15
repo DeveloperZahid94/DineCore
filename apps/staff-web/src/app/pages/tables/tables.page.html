@@ -17,7 +17,7 @@
 
   @if (error()) { <p class="dc-alert" role="alert">{{ error() }} <button type="button" class="dc-btn dc-btn--sm" (click)="load()">Retry</button></p> }
 
-  @if (floor()?.tables?.length && !arranging()) {
+  @if (floor()?.tables?.length && !arranging() && modules.has('games')) {
     <div class="dc-card games-bar">
       <span class="dc-icon-tile dc-icon-tile--violet"><dc-icon name="game" [size]="16" /></span>
       <p><strong>Play while you wait</strong>
@@ -82,7 +82,7 @@
                   <span class="t-label">{{ t.label }}</span>
                   <span class="dc-faint seats"><dc-icon name="users" [size]="13" />{{ t.seats }}</span>
                   @if (t.splitBillAllowed) { <span class="dc-badge dc-badge--info" title="Guests can split the bill"><dc-icon name="split" [size]="12" />Split</span> }
-                  @if (t.gamesAllowed) { <span class="dc-badge dc-badge--brand" title="Guests can play games while they wait"><dc-icon name="game" [size]="12" />Games</span> }
+                  @if (t.gamesAllowed && modules.has('games')) { <span class="dc-badge dc-badge--brand" title="Guests can play games while they wait"><dc-icon name="game" [size]="12" />Games</span> }
                   @if (t.session) { <span class="dc-badge dc-badge--success">In use</span> }
                   @else if (!t.isActive) { <span class="dc-badge">Inactive</span> }
                 </div>
@@ -163,8 +163,10 @@
     </label>
     <label class="dc-check split-opt"><input type="checkbox" name="splitBill" [(ngModel)]="tableDraft.splitBill" />
       <span><strong>Allow split bills</strong><small class="dc-faint">Guests can ask to split equally or each pay for their own; the cashier collects part by part.</small></span></label>
-    <label class="dc-check split-opt"><input type="checkbox" name="games" [(ngModel)]="tableDraft.games" />
-      <span><strong>Allow games while waiting</strong><small class="dc-faint">After ordering, guests can open small games on their phone (memory, catch, tic-tac-toe). Great for family tables.</small></span></label>
+    @if (modules.has('games')) {
+      <label class="dc-check split-opt"><input type="checkbox" name="games" [(ngModel)]="tableDraft.games" />
+        <span><strong>Allow games while waiting</strong><small class="dc-faint">After ordering, guests can open small games on their phone (memory, catch, tic-tac-toe). Great for family tables.</small></span></label>
+    }
     @if (!isNewTable()) { <label class="dc-check"><input type="checkbox" name="isActive" [(ngModel)]="tableDraft.isActive" /> Accepting guests</label> }
     @else { <p class="dc-faint">A secure QR code is created automatically.</p> }
     <div class="actions"><button type="button" class="dc-btn" (click)="tableEdit.set(null)">Cancel</button>

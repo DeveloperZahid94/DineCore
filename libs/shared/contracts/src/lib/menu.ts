@@ -93,6 +93,8 @@ export const publicMenuSchema = z.object({
     logoUrl: z.string().nullable(),
   }),
   table: z.object({ label: z.string(), branchName: z.string() }),
+  /** Optional guest features of the restaurant's plan (modules). Missing = on. */
+  features: z.object({ ai: z.boolean(), games: z.boolean(), whatsapp: z.boolean() }).partial().optional(),
   categories: z.array(publicMenuCategorySchema),
   items: z.array(publicMenuItemSchema),
 });

@@ -16,8 +16,6 @@
     <button type="button" role="tab" [attr.aria-selected]="tab() === 'team'" (click)="tab.set('team')"><dc-icon name="users" [size]="15" />Team</button>
     <button type="button" role="tab" [attr.aria-selected]="tab() === 'shifts'" (click)="tab.set('shifts')"><dc-icon name="clock" [size]="15" />Shifts</button>
     @if (canManage()) {
-      <button type="button" role="tab" [attr.aria-selected]="tab() === 'leave'" (click)="tab.set('leave')"><dc-icon name="calendar" [size]="15" />Leave
-        @if (leaveWaiting()) { <span class="pill">{{ leaveWaiting() }}</span> }</button>
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'messages'" (click)="tab.set('messages')"><dc-icon name="mail" [size]="15" />Messages</button>
     }
     @if (canReport()) {
@@ -27,8 +25,6 @@
 
   @if (tab() === 'shifts') {
     <dc-staff-shifts [staff]="staff() ?? []" />
-  } @else if (tab() === 'leave') {
-    <dc-staff-leave [staff]="staff() ?? []" (pendingCount)="leaveWaiting.set($event)" />
   } @else if (tab() === 'messages') {
     <dc-staff-messages [staff]="staff() ?? []" />
   } @else if (tab() === 'performance') {

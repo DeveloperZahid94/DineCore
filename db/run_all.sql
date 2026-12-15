@@ -34,8 +34,10 @@
 \i db/migrations/V022__assign_fallback.sql
 \i db/migrations/V023__assign_overflow_new_tables.sql
 \i db/migrations/V024__staff_messages.sql
+\i db/migrations/V025__modules.sql
 
 \echo '== functions =='
+\i db/functions/R__09_core_modules.sql
 \i db/functions/R__10_core_authz.sql
 \i db/functions/R__20_sys_auth.sql
 \i db/functions/R__22_sys_invites.sql
@@ -60,9 +62,12 @@
 \i db/functions/R__58_app_payroll.sql
 \i db/functions/R__59_app_leave.sql
 \i db/functions/R__62_app_my_dashboard.sql
+\i db/functions/R__63_app_payroll_overview.sql
+\i db/functions/R__64_app_modules.sql
 \i db/functions/R__60_app_reports.sql
 \i db/functions/R__70_platform.sql
 \i db/functions/R__71_platform_memberships.sql
+\i db/functions/R__72_platform_modules.sql
 
 \echo '== seed =='
 \i db/seed/R__reference_data.sql

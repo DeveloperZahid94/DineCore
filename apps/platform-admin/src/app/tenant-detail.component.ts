@@ -6,17 +6,18 @@ import { ToastService, errorMessage } from '@dinecore/web-core';
 import { CredentialsCardComponent } from './credentials-card.component';
 import { EmailSettingsComponent } from './email-settings.component';
 import { InvoiceListComponent } from './invoice-list.component';
+import { TenantModulesComponent } from './tenant-modules.component';
 import {
   PlatformApi, SUBSCRIPTION_BADGE, SUBSCRIPTION_LABEL, money,
   type Credentials, type Plan, type TenantDetail, type TenantStatus, type TenantUser,
 } from './platform-api';
 
-type Section = 'overview' | 'membership' | 'invoices' | 'users' | 'email';
+type Section = 'overview' | 'membership' | 'modules' | 'invoices' | 'users' | 'email';
 
 /** Everything the platform admin can do for one restaurant. */
 @Component({
   selector: 'dc-tenant-detail',
-  imports: [FormsModule, DatePipe, DecimalPipe, IconComponent, CredentialsCardComponent, EmailSettingsComponent, InvoiceListComponent],
+  imports: [FormsModule, DatePipe, DecimalPipe, IconComponent, CredentialsCardComponent, EmailSettingsComponent, InvoiceListComponent, TenantModulesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './tenant-detail.component.html',
   styleUrl: './tenant-detail.component.scss',
@@ -34,9 +35,10 @@ export class TenantDetailComponent implements OnInit {
   protected readonly busy = signal(false);
   protected readonly subLabel = SUBSCRIPTION_LABEL;
   protected readonly subBadge = SUBSCRIPTION_BADGE;
-  protected readonly sections: { id: Section; label: string; icon: 'gauge' | 'layers' | 'receipt' | 'users' | 'mail' }[] = [
+  protected readonly sections: { id: Section; label: string; icon: 'gauge' | 'layers' | 'receipt' | 'users' | 'mail' | 'grid' }[] = [
     { id: 'overview', label: 'Overview', icon: 'gauge' },
     { id: 'membership', label: 'Membership', icon: 'layers' },
+    { id: 'modules', label: 'Modules', icon: 'grid' },
     { id: 'invoices', label: 'Invoices', icon: 'receipt' },
     { id: 'users', label: 'Users', icon: 'users' },
     { id: 'email', label: 'Email', icon: 'mail' },

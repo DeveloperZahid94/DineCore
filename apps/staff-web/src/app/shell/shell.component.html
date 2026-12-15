@@ -1,5 +1,6 @@
 <a class="skip" href="#content">Skip to content</a>
 
+@if (!moduleMode()) {
 <aside class="sidebar" [class.open]="drawerOpen()" aria-label="Main navigation">
   <div class="glow" aria-hidden="true"></div>
   <div class="brand">
@@ -44,7 +45,9 @@
 </aside>
 <button class="scrim" type="button" aria-label="Close menu" [class.show]="drawerOpen()" (click)="drawerOpen.set(false)"></button>
 
+}
 <div class="main">
+  @if (!moduleMode()) {
   <header class="topbar">
     <button class="dc-btn dc-btn--ghost dc-btn--icon menu-btn" type="button" aria-label="Open menu" (click)="drawerOpen.set(true)">
       <dc-icon name="menu" />
@@ -121,6 +124,7 @@
       </div>
     </div>
   </header>
+  }
 
   <main id="content" tabindex="-1">
     @if (loading()) {

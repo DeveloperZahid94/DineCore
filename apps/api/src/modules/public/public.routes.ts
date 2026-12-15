@@ -139,8 +139,9 @@ export function publicRoutes(db: Database, ai: AiService | undefined) {
   });
 
   r.post('/ai/concierge', guestAuth, limit(10, 12, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(conciergeSchema), async (req, res) => {
-    if (!ai) throw new AppError(503, 'ai_disabled', 'The AI assistant is not available here.');
     const menu = await db.guest(G(req), (q) => call<PublicMenu>(q, 'app.guest_menu'));
+    if (menu.features?.ai === false) throw new AppError(403, 'module_off', 'The AI assistant is not part of this restaurant\'s plan.');
+    if (!ai) throw new AppError(503, 'ai_disabled', 'The AI assistant is not available here.');
     res.json(await ai.concierge(req.body.question, menu));
   });
 

@@ -9,7 +9,6 @@ import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { relativeTime } from '../dashboard/shared/format';
 import { StaffShiftsComponent } from './staff-shifts.component';
 import { StaffPerformanceComponent } from './staff-performance.component';
-import { StaffLeaveComponent } from './staff-leave.component';
 import { StaffMessagesComponent } from './staff-messages.component';
 
 interface StaffMember {
@@ -24,7 +23,7 @@ interface Draft { email: string; fullName: string; phone: string; role: string; 
 
 @Component({
   selector: 'dc-staff-page',
-  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, PagerComponent, StaffShiftsComponent, StaffPerformanceComponent, StaffLeaveComponent, StaffMessagesComponent],
+  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, PagerComponent, StaffShiftsComponent, StaffPerformanceComponent, StaffMessagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './staff.page.html',
   styleUrl: './staff.page.scss',
@@ -49,8 +48,7 @@ export class StaffPage {
   protected draft: Draft = this.blank();
 
   protected readonly canManage = computed(() => this.auth.can('staff.manage'));
-  protected readonly tab = signal<'team' | 'shifts' | 'leave' | 'messages' | 'performance'>('team');
-  protected readonly leaveWaiting = signal(0);
+  protected readonly tab = signal<'team' | 'shifts' | 'messages' | 'performance'>('team');
   protected readonly canReport = computed(() => this.auth.can('report.read'));
   protected readonly assignable = computed(() => this.roles().filter((r) => r.assignable));
   protected readonly branchName = computed(() => new Map(this.branches.branches().map((b) => [b.id, b.name])));

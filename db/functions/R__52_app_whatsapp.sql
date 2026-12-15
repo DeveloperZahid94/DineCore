@@ -21,7 +21,7 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
-    IF p_phone IS NULL OR NOT EXISTS (
+    IF p_phone IS NULL OR NOT core.tenant_module_on(p_tenant, 'whatsapp') OR NOT EXISTS (
         SELECT 1 FROM core.whatsapp_contacts c WHERE c.tenant_id = p_tenant AND c.phone = p_phone AND c.opted_in) THEN
         RETURN;
     END IF;
@@ -291,6 +291,7 @@ AS $$
 DECLARE v_old core.tenant_whatsapp_settings%ROWTYPE; v_provider text := p_doc->>'provider'; v_secret text;
 BEGIN
     PERFORM core.assert_permission('tenant.manage');
+    PERFORM core.assert_module('whatsapp');
     SELECT * INTO v_old FROM core.tenant_whatsapp_settings WHERE tenant_id = core.ctx_tenant_id() FOR UPDATE;
     IF coalesce(v_old.version, 0) <> p_version THEN
         RAISE EXCEPTION 'These settings were changed by someone else. Reload and try again.' USING ERRCODE = 'DC409', HINT = 'version_conflict';
@@ -374,7 +375,7 @@ LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
     SELECT jsonb_build_object(
-        'enabled', coalesce((SELECT s.is_enabled AND (s.send_order_updates OR s.send_receipts)
+        'enabled', core.tenant_module_on(core.ctx_tenant_id(), 'whatsapp') AND coalesce((SELECT s.is_enabled AND (s.send_order_updates OR s.send_receipts)
                                FROM core.tenant_whatsapp_settings s WHERE s.tenant_id = core.ctx_tenant_id()), false),
         'defaultCountryCode', coalesce((SELECT s.default_country_code FROM core.tenant_whatsapp_settings s
                                         WHERE s.tenant_id = core.ctx_tenant_id()), '92'),
@@ -392,7 +393,8 @@ AS $$
 DECLARE v_s core.table_sessions;
 BEGIN
     v_s := app._require_guest(true);
-    IF NOT coalesce((SELECT is_enabled FROM core.tenant_whatsapp_settings WHERE tenant_id = v_s.tenant_id), false) THEN
+    IF NOT core.tenant_module_on(v_s.tenant_id, 'whatsapp')
+       OR NOT coalesce((SELECT is_enabled FROM core.tenant_whatsapp_settings WHERE tenant_id = v_s.tenant_id), false) THEN
         RAISE EXCEPTION 'WhatsApp updates are not available here' USING ERRCODE = 'DC422', HINT = 'whatsapp_off';
     END IF;
     IF p_wording IS NULL OR length(trim(p_wording)) < 20 THEN

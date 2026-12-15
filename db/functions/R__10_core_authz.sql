@@ -7,7 +7,7 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
--- Does the current user hold a permission?
+-- Does the current user hold a permission (and is its module on)?
 CREATE OR REPLACE FUNCTION core.has_permission(p_code text) RETURNS boolean
 LANGUAGE sql STABLE
 SET search_path = pg_catalog, pg_temp
@@ -22,6 +22,8 @@ AS $$
           AND u.archived_at IS NULL
           AND rp.permission_code = p_code
     )
+    -- ...and the module that owns it (if any) is on for this restaurant (R__09).
+    AND core.tenant_permission_on(core.ctx_tenant_id(), p_code)
 $$;
 
 -- Raise DC403 unless the current user holds the permission.

@@ -422,6 +422,12 @@ export const planSaveSchema = z.object({
   isActive: z.boolean().default(true),
 });
 export const planCodeParam = planCode;
+
+/** Modules (optional parts of DineCore) a plan includes. Core modules are always on and cannot be listed. */
+const moduleCode = z.string().regex(/^[a-z][a-z0-9_]{1,29}$/, 'Unknown module');
+export const planModulesSchema = z.object({ modules: z.array(moduleCode).max(50) });
+/** Per-restaurant overrides: true = on even if the plan leaves it out, false = off even if the plan has it. */
+export const tenantModulesSchema = z.object({ overrides: z.record(moduleCode, z.boolean()) });
 export type PlanSave = z.infer<typeof planSaveSchema>;
 
 /** Platform admin onboards a restaurant; the owner gets a temporary password. */
@@ -558,6 +564,8 @@ export const assignmentModeSchema = z.object({
 // ---------------------------------------------------------------- payroll
 /** A month as "YYYY-MM". */
 export const payPeriodSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use a month like 2026-12');
+/** Payroll home page: the year to show ("2026"). */
+export const payYearQuerySchema = z.object({ year: z.coerce.number().int().min(2000).max(2100) });
 const optionalNumberText = z.union([z.string().trim().regex(/^\d{1,5}(\.\d{1,2})?$/), z.literal('')]).nullish();
 export const paySettingsSchema = z.object({
   branchId: z.uuid(),

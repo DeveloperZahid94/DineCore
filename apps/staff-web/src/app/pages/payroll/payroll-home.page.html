@@ -1,0 +1,163 @@
+<div class="welcome">
+  <h1>Welcome {{ firstName() }}!</h1>
+  <a class="link" routerLink="/payroll/runs">All pay runs <dc-icon name="arrowRight" [size]="15" /></a>
+</div>
+
+@if (ctx.error()) { <p class="dc-alert pad" role="alert">{{ ctx.error() }}</p> }
+
+<div class="grid">
+  <div class="col">
+    <!-- The pay run that needs attention -->
+    <section>
+      <h2 class="sec">Process pay run for <strong>{{ run()?.label ?? focus() }}</strong>
+        @if (run(); as r) {
+          @switch (r.status) {
+            @case ('draft') { <span class="dc-badge dc-badge--info">{{ r.monthEnded ? 'Ready to approve' : 'In progress' }}</span> }
+            @case ('approved') { <span class="dc-badge dc-badge--warning">Approved</span> }
+            @case ('paid') { <span class="dc-badge dc-badge--success">Paid</span> }
+          }
+        }
+      </h2>
+      <div class="run dc-card" [attr.data-status]="run()?.status ?? 'draft'">
+        @if (run(); as r) {
+          <dl class="figs">
+            <div><dt>Employees' net pay</dt><dd>{{ minor(r.totals.net) | money: fmt.currency() : fmt.locale() }}</dd></div>
+            <div><dt>{{ r.status === 'paid' ? 'Paid on' : 'Payment date' }}</dt>
+              <dd>{{ r.run?.paidOn ? date(r.run!.paidOn!) : payDay(focus()) }}</dd></div>
+            <div><dt>No. of employees</dt><dd>{{ r.totals.people }}</dd></div>
+          </dl>
+          <a class="dc-btn dc-btn--primary go" [routerLink]="['/payroll/runs', focus()]">
+            @switch (r.status) {
+              @case ('draft') { Review &amp; approve }
+              @case ('approved') { View details &amp; pay }
+              @case ('paid') { View payslips }
+            }
+          </a>
+          <p class="hint"><dc-icon name="info" [size]="15" />
+            @switch (r.status) {
+              @case ('draft') {
+                @if (r.monthEnded) { {{ r.label }} is over. Check hours, add bonuses or advances, then approve to fix the payslips. }
+                @else { Pay so far from shifts already worked. It keeps updating until you approve it after the month ends. }
+              }
+              @case ('approved') { Pay your employees by {{ payDay(focus()) }}, then record it here once you have made the payment. }
+              @case ('paid') { All done for {{ r.label }}. Salaries are recorded in Expenses → Salaries. }
+            }
+          </p>
+        } @else {
+          <div class="dc-skeleton" style="height: 120px"></div>
+        }
+      </div>
+    </section>
+
+    <div class="pair">
+      <!-- Deduction summary -->
+      <section>
+        <header class="sec-head"><h2 class="sec">Deduction summary</h2>
+          <label class="pick"><span class="dc-sr-only">Month</span>
+            <select [value]="sumMonth()" (change)="sumMonth.set($any($event.target).value)">
+              <option value="this">This month</option><option value="last">Previous month</option>
+            </select><dc-icon name="chevronDown" [size]="14" /></label>
+        </header>
+        <div class="dc-card trio">
+          @if (sum(); as s) {
+            <div class="stat">
+              <span class="ic ded"><dc-icon name="minus" [size]="18" /></span>
+              <span class="k ded">Deductions</span>
+              <strong>{{ minor(s.totals.deductions) | money: fmt.currency() : fmt.locale() }}</strong>
+              <a [routerLink]="['/payroll/adjustments']" [queryParams]="{ period: sumPeriod(), kind: 'deduction' }">View details</a>
+            </div>
+            <div class="stat">
+              <span class="ic adv"><dc-icon name="wallet" [size]="18" /></span>
+              <span class="k adv">Advances</span>
+              <strong>{{ minor(s.totals.advances) | money: fmt.currency() : fmt.locale() }}</strong>
+              <a [routerLink]="['/payroll/adjustments']" [queryParams]="{ period: sumPeriod(), kind: 'advance' }">View details</a>
+            </div>
+            <div class="stat">
+              <span class="ic ext"><dc-icon name="trophy" [size]="18" /></span>
+              <span class="k ext">Bonuses &amp; extras</span>
+              <strong>{{ extras() | money: fmt.currency() : fmt.locale() }}</strong>
+              <a [routerLink]="['/payroll/adjustments']" [queryParams]="{ period: sumPeriod(), kind: 'bonus' }">View details</a>
+            </div>
+          } @else {
+            <p class="dc-faint none">No payroll for this month.</p>
+          }
+        </div>
+      </section>
+
+      <!-- Employee summary -->
+      <section>
+        <header class="sec-head"><h2 class="sec">Employee summary</h2></header>
+        <div class="dc-card people">
+          @if (ctx.overview(); as o) {
+            <span class="k">On payroll</span>
+            <strong class="big">{{ o.staff.onPayroll }}</strong>
+            <span class="mix">{{ o.staff.monthly }} monthly · {{ o.staff.daily }} daily · {{ o.staff.hourly }} hourly</span>
+            @if (o.staff.withoutPay) {
+              <a class="warn" routerLink="/payroll/employees" [queryParams]="{ show: 'nopay' }">{{ o.staff.withoutPay }} without pay set</a>
+            }
+            <a routerLink="/payroll/employees">View employees</a>
+          } @else { <div class="dc-skeleton" style="height: 120px; width: 100%"></div> }
+        </div>
+      </section>
+    </div>
+
+    <!-- Payroll cost summary -->
+    <section>
+      <header class="sec-head"><h2 class="sec">Payroll cost summary</h2>
+        <label class="pick"><span class="dc-sr-only">Year</span>
+          <select [value]="ctx.year()" (change)="setYear($any($event.target).value)">
+            @for (y of years(); track y) { <option [value]="y">{{ y === ctx.thisYear() ? 'This year' : y }}</option> }
+          </select><dc-icon name="chevronDown" [size]="14" /></label>
+      </header>
+      <div class="dc-card cost" [class.dim]="ctx.loading()">
+        <div class="legend">
+          <span><i class="net"></i>Net pay <b>{{ yearTotals().net | money: fmt.currency() : fmt.locale() }}</b></span>
+          <span><i class="gross"></i>Gross <b>{{ yearTotals().gross | money: fmt.currency() : fmt.locale() }}</b></span>
+          <span><i class="off"></i>Taken off <b>{{ yearTotals().off | money: fmt.currency() : fmt.locale() }}</b></span>
+        </div>
+        <dc-column-chart [points]="points()" ariaLabel="Net pay per month" labelHeader="Month" valueHeader="Net pay" [format]="axis" [height]="260"
+                         emptyText="No payroll this year yet." />
+      </div>
+    </section>
+  </div>
+
+  <!-- To do -->
+  <aside class="todo" aria-label="To do tasks">
+    <h2>To do tasks</h2>
+    @if (ctx.overview(); as o) {
+      @for (p of o.todo.toPay; track p.runId) {
+        <div class="task">
+          <span class="t-ic pay"><dc-icon name="cash" [size]="18" /></span>
+          <div><strong>{{ p.label }} salaries</strong><p>Approved · {{ minor(p.net) | money: fmt.currency() : fmt.locale() }} to pay</p>
+            <a class="dc-btn dc-btn--sm" [routerLink]="['/payroll/runs', key(p.period)]">Pay now</a></div>
+        </div>
+      }
+      @for (p of o.todo.toApprove; track p.period) {
+        <div class="task">
+          <span class="t-ic appr"><dc-icon name="checkCircle" [size]="18" /></span>
+          <div><strong>{{ p.label }} pay run</strong><p>Month ended · not approved</p>
+            <a class="dc-btn dc-btn--sm" [routerLink]="['/payroll/runs', key(p.period)]">Review</a></div>
+        </div>
+      }
+      @if (o.todo.pendingLeave) {
+        <div class="task">
+          <span class="t-ic leave"><dc-icon name="calendar" [size]="18" /></span>
+          <div><strong>{{ o.todo.pendingLeave }} leave request{{ o.todo.pendingLeave === 1 ? '' : 's' }}</strong><p>Pending approval</p>
+            <a class="dc-btn dc-btn--sm" routerLink="/payroll/approvals">Approve</a></div>
+        </div>
+      }
+      @if (o.staff.withoutPay) {
+        <div class="task">
+          <span class="t-ic set"><dc-icon name="userPlus" [size]="18" /></span>
+          <div><strong>{{ o.staff.withoutPay }} {{ o.staff.withoutPay === 1 ? 'person' : 'people' }} without pay</strong><p>Not on payroll until pay is set</p>
+            <a class="dc-btn dc-btn--sm" routerLink="/payroll/employees" [queryParams]="{ show: 'nopay' }">Set pay</a></div>
+        </div>
+      }
+      @if (todoEmpty()) {
+        <div class="clear"><dc-icon name="checkAll" [size]="28" /><strong>All caught up</strong><p>Nothing is waiting for you.</p></div>
+      }
+    } @else {
+      <div class="dc-skeleton" style="height: 220px"></div>
+    }
+  </aside>
+</div>

@@ -1,6 +1,9 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { map } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
@@ -10,13 +13,11 @@ import { todayIn } from '../dashboard/shared/format';
 import { downloadCsv } from '../dashboard/shared/csv';
 import { METHODS, cleanAmount, type PayMethod } from '../expenses/expense-shared';
 import { PayslipComponent } from './payslip.component';
+import { PaySettingsSheetComponent } from './pay-settings-sheet.component';
+import { PayrollContext } from './payroll-context';
 import {
-  ADJUST_KIND, PAY_TYPE, hoursLabel, shiftMonth, type Adjustment, type PayPerson, type PayRow, type PayType, type Payroll, type Payslip,
+  ADJUST_KIND, PAY_TYPE, hoursLabel, shiftMonth, type Adjustment, type PayPerson, type PayRow, type Payroll, type Payslip,
 } from './payroll-shared';
-
-interface SettingsDraft {
-  payType: PayType; rate: string; overtimeAfter: string; overtimeRate: string; commissionPct: string; fiveStarBonus: string; paidLeavePerYear: string;
-}
 
 /**
  * Monthly payroll for a branch: pay worked out from shifts (plus commission
@@ -25,15 +26,18 @@ interface SettingsDraft {
  */
 @Component({
   selector: 'dc-payroll-page',
-  imports: [FormsModule, IconComponent, MoneyPipe, SheetComponent, PayslipComponent],
+  imports: [FormsModule, RouterLink, IconComponent, MoneyPipe, SheetComponent, PayslipComponent, PaySettingsSheetComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './payroll.page.html',
-  styleUrl: './payroll.page.scss',
+  styleUrls: ['./payroll.page.scss', './payroll-forms.scss'],
 })
 export class PayrollPage {
   private readonly http = inject(HttpClient);
   private readonly api = inject(API_URL);
   private readonly toast = inject(ToastService);
+  private readonly router = inject(Router);
+  /** The payroll workspace's shared overview (refreshed after every change here). */
+  private readonly ctx = inject(PayrollContext, { optional: true });
   protected readonly branches = inject(BranchStore);
   protected readonly fmt = inject(TenantFormat);
   protected readonly minor = toMinor;
@@ -41,12 +45,16 @@ export class PayrollPage {
   protected readonly kinds = ADJUST_KIND;
   protected readonly methods = METHODS;
   protected readonly hours = hoursLabel;
-  protected readonly payTypes: PayType[] = ['monthly', 'daily', 'hourly'];
   protected readonly kindList: Adjustment['kind'][] = ['bonus', 'deduction', 'advance'];
 
   protected readonly tz = computed(() => this.branches.current()?.timezone ?? 'UTC');
   protected readonly thisMonth = computed(() => todayIn(this.tz()).slice(0, 7));
-  protected readonly period = signal(todayIn(this.tz()).slice(0, 7));
+  /** "2026-12", from the URL (/payroll/runs/2026-12). */
+  private readonly param = toSignal(inject(ActivatedRoute).paramMap.pipe(map((m) => m.get('period'))), { initialValue: null });
+  protected readonly period = computed(() => {
+    const p = this.param();
+    return p && /^\d{4}-(0[1-9]|1[0-2])$/.test(p) && p <= this.thisMonth() ? p : this.thisMonth();
+  });
   protected readonly doc = signal<Payroll | null>(null);
   protected readonly people = signal<PayPerson[]>([]);
   protected readonly loading = signal(false);
@@ -69,7 +77,6 @@ export class PayrollPage {
 
   // Pay settings sheet
   protected readonly settingsFor = signal<PayPerson | null>(null);
-  protected draft: SettingsDraft = this.blankDraft();
   // Adjustments sheet
   protected readonly adjustFor = signal<{ person: PayPerson; row: PayRow | null } | null>(null);
   protected readonly adjKind = signal<Adjustment['kind']>('bonus');
@@ -111,6 +118,7 @@ export class PayrollPage {
       ]);
       this.doc.set(doc);
       this.people.set(people);
+      void this.ctx?.reload();
     } catch (err) {
       this.error.set(opsError(err));
     } finally {
@@ -120,48 +128,17 @@ export class PayrollPage {
 
   protected move(by: number) {
     const next = shiftMonth(this.period(), by);
-    if (next <= this.thisMonth()) this.period.set(next);
+    if (next <= this.thisMonth()) void this.router.navigate(['/payroll/runs', next]);
   }
 
   // ---------------------------------------------------------------- pay settings
-  private blankDraft(): SettingsDraft {
-    return { payType: 'monthly', rate: '', overtimeAfter: '', overtimeRate: '', commissionPct: '', fiveStarBonus: '', paidLeavePerYear: '' };
-  }
-
   protected openSettings(p: PayPerson) {
-    const s = p.pay;
-    this.draft = s
-      ? { payType: s.payType, rate: s.rate, overtimeAfter: s.overtimeAfter == null ? '' : String(s.overtimeAfter),
-          overtimeRate: s.overtimeRate ?? '', commissionPct: s.commissionPct === '0.00' ? '' : s.commissionPct,
-          fiveStarBonus: s.fiveStarBonus === '0.00' ? '' : s.fiveStarBonus,
-          paidLeavePerYear: s.paidLeavePerYear ? String(s.paidLeavePerYear) : '' }
-      : { ...this.blankDraft(), payType: p.role === 'waiter' || p.role === 'chef' ? 'daily' : 'monthly' };
     this.settingsFor.set(p);
   }
 
-  protected async saveSettings() {
-    const p = this.settingsFor();
-    const rate = cleanAmount(this.draft.rate);
-    if (!p || !rate) return this.toast.error('Enter the pay rate.');
-    this.busy.set(true);
-    try {
-      await firstValueFrom(this.http.put(`${this.api}/api/v1/staff/${p.userId}/pay`, {
-        branchId: this.branches.currentId(), payType: this.draft.payType, rate,
-        overtimeAfter: String(this.draft.overtimeAfter ?? '').trim() || null,
-        overtimeRate: cleanAmount(this.draft.overtimeRate) ?? null,
-        commissionPct: String(this.draft.commissionPct ?? '').trim() || null,
-        fiveStarBonus: cleanAmount(this.draft.fiveStarBonus) ?? null,
-        paidLeavePerYear: String(this.draft.paidLeavePerYear ?? '').trim() || null,
-        version: p.pay?.version ?? null,
-      }));
-      this.toast.success(`Pay saved for ${p.name}`);
-      this.settingsFor.set(null);
-      await this.load();
-    } catch (err) {
-      this.toast.error(opsError(err));
-    } finally {
-      this.busy.set(false);
-    }
+  protected async onSaved() {
+    this.settingsFor.set(null);
+    await this.load();
   }
 
   // ---------------------------------------------------------------- adjustments
@@ -231,6 +208,7 @@ export class PayrollPage {
     try {
       this.doc.set(await firstValueFrom(this.http.post<Payroll>(`${this.api}/api/v1/branches/${b}/payroll/approve`, { period: this.period() })));
       this.toast.success('Approved · payslips are ready');
+      void this.ctx?.reload();
       this.confirmApprove.set(false);
     } catch (err) {
       this.toast.error(opsError(err));
@@ -253,6 +231,7 @@ export class PayrollPage {
         version: run.version, method: this.payMethod(), paidOn: this.payDay() || undefined,
       })));
       this.toast.success('Salaries paid · recorded in Expenses → Salaries');
+      void this.ctx?.reload();
       this.paying.set(false);
     } catch (err) {
       this.toast.error(opsError(err));

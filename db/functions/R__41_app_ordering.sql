@@ -85,6 +85,10 @@ BEGIN
              WHERE z.r <= 2 GROUP BY z.menu_item_id) y;
 
     RETURN jsonb_build_object(
+        -- Optional guest features of the restaurant's plan (V025 modules).
+        'features', jsonb_build_object('ai', core.tenant_module_on(v_s.tenant_id, 'ai'),
+                                       'games', core.tenant_module_on(v_s.tenant_id, 'games'),
+                                       'whatsapp', core.tenant_module_on(v_s.tenant_id, 'whatsapp')),
         'restaurant', jsonb_build_object('name', v_t.name, 'tagline', v_t.settings->>'tagline', 'currency', v_t.currency,
                                          'locale', v_t.locale, 'brandColor', v_t.brand_color, 'logoUrl', v_t.logo_url),
         'table', jsonb_build_object('label', (SELECT label FROM core.tables WHERE id = v_s.table_id), 'branchName', v_b.name),
@@ -503,7 +507,7 @@ BEGIN
         'whatsapp', app._guest_whatsapp(v_s.id),
         'voice', app._guest_voice(v_s.branch_id),
         'review', app._guest_review(v_s.id),
-        'gamesAllowed', (SELECT t.games_allowed FROM core.tables t WHERE t.id = v_s.table_id),
+        'gamesAllowed', (SELECT t.games_allowed AND core.tenant_module_on(v_s.tenant_id, 'games') FROM core.tables t WHERE t.id = v_s.table_id),
         'waiter', (SELECT jsonb_build_object('name', app._first_name(u.full_name)) FROM core.users u WHERE u.id = v_s.waiter_id),
         'split', jsonb_build_object('allowed', (SELECT t.split_bill_allowed FROM core.tables t WHERE t.id = v_s.table_id),
                                     'preference', v_s.split_preference,

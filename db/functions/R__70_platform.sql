@@ -234,6 +234,7 @@ BEGIN
     RETURN (
         SELECT plat._tenant_summary(t.id) || jsonb_build_object(
             'limits', jsonb_build_object('branches', p.max_branches, 'tables', p.max_tables, 'staff', p.max_staff),
+            'modules', plat._tenant_modules_doc(t.id),   -- R__72
             'usage', jsonb_build_object(
                 'branches', (SELECT count(*) FROM core.branches b WHERE b.tenant_id = t.id AND b.archived_at IS NULL),
                 'tables', (SELECT count(*) FROM core.tables x WHERE x.tenant_id = t.id AND x.archived_at IS NULL),
