@@ -32,7 +32,10 @@ const envSchema = z.object({
   MAIL_FROM: z.string().default('DineCore <no-reply@dinecore.local>'),
   MEDIA_DIR: z.string().default('var/media'),
 
-  /** 32-byte key (base64) encrypting platform admins' TOTP secrets. Platform API is off without it. */
+  /**
+   * 32-byte key (base64). Restaurants' email and WhatsApp secrets are encrypted with keys derived
+   * from it. Platform API is off without it. (The name is historical: sign-in no longer uses MFA.)
+   */
   PLATFORM_MFA_KEY: z
     .string()
     .optional()

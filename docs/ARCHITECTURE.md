@@ -38,12 +38,12 @@ This is the original product plan as revised by the architecture review. Decisio
 | 2 Restaurant setup | Branches and billing settings, dining areas, tables, revocable QR codes with a printable sheet, kitchen stations, menu (categories, variants, add-ons, photos, 3D models, per-branch sold-out) | ✅ Done |
 | 3 Ordering core | QR → table session → live menu → idempotent orders with server-side pricing and snapshots → per-station tickets → transactional outbox → Socket.IO; anti-prank confirmation; Claude AI concierge | ✅ Done |
 | 4 Service & billing | Kitchen display, waiter floor, service requests, bills (locked, versioned), idempotent cash payments, reversals, receipts, session close | ✅ Done |
-| 5 Insights & platform | Dashboard, reports in branch-local dates, AI menu writer, audit log, platform admin with mandatory TOTP, suspension, plans | ✅ Done |
+| 5 Insights & platform | Dashboard, reports in branch-local dates, AI menu writer, audit log, platform admin, suspension, plans | ✅ Done |
 | 6 Hardening | CSP-locked containers, CI (SQL tests, API e2e, cross-browser e2e, gitleaks, audit), k6 script, deployment and security docs | ✅ Done · ⏳ penetration test, restore drill and pilot restaurant (operational) |
 
 ### Planned for v1.1
 * Paired kitchen and waiter devices (revocable device tokens instead of personal sign-ins)
-* Optional TOTP for restaurant owners
+* Optional TOTP for restaurant owners and platform admins
 * Single-item cancellation and partial refunds
 * ESC/POS kitchen and receipt printers
 * Socket.IO adapter and Redis rate-limit store for more than one API instance

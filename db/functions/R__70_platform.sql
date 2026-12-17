@@ -16,7 +16,7 @@ AS $$
     FROM core.platform_admins WHERE email = lower(trim(p_email))
 $$;
 
--- p_success = password AND TOTP verified by the API.
+-- p_success = password verified by the API.
 CREATE OR REPLACE FUNCTION sys.platform_login_complete(
     p_admin_id uuid, p_success boolean, p_token_hash bytea, p_expires_at timestamptz, p_ip inet
 )

@@ -5,11 +5,11 @@
  *
  * Asks for the Neon connection string, then creates the same three least-privilege
  * roles as db/bootstrap/00_roles.sql, with fresh random passwords, for the
- * database named in that string (it must be empty). Also generates the production signing and MFA keys.
+ * database named in that string (it must be empty). Also generates the production signing and encryption keys.
  * Tables are NOT created here: CI applies the migrations.
  *
  * Results go to var/deploy/ (git-ignored). Refuses to run twice, because new
- * keys would sign everybody out and break enrolled authenticator apps.
+ * keys would sign everybody out and make stored provider secrets unreadable.
  */
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';

@@ -227,7 +227,7 @@ To create your own admin account, run this once:
 node tools/platform/create-admin.mjs --email you@example.com --name "Your Name"
 ```
 
-It prints a **password** and a **TOTP secret** once only. Add the secret to an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password and so on), then sign in at http://localhost:4202 with your email, password and the 6-digit code.
+It prints a **password** once only. Save it in a password manager, then sign in at http://localhost:4202 with your email and password.
 
 ### What the platform admin can do
 

@@ -7,7 +7,7 @@ Multi-tenant SaaS restaurant platform. Guests scan a table QR code, browse a 3D/
 | Frontend | Angular 22 (standalone, signals, zoneless), Nx monorepo, custom design system |
 | Backend | Node 24, Express 5, TypeScript strict, Zod, Socket.IO |
 | Database | PostgreSQL 18. **All data access through stored functions**, Row-Level Security, transactional outbox |
-| Auth | Argon2id, EdDSA JWT (15 min, in memory), rotating refresh cookies with reuse detection, TOTP for platform admins |
+| Auth | Argon2id, EdDSA JWT (15 min, in memory), rotating refresh cookies with reuse detection |
 | AI | Claude (server-side only): menu concierge and menu copywriter |
 | 3D / AR | `@google/model-viewer`, lazy-loaded |
 | Quality | SQL security tests, 50-check API e2e, Playwright (Chrome, Firefox, Safari, mobile), gitleaks, npm audit |
@@ -28,7 +28,7 @@ npm run seed:demo                    # (second terminal) demo restaurant "Spice 
 **Demo accounts** (after `npm run seed:demo`, password `demo-password-123`):
 `owner@spiceroute.demo`, `chef@spiceroute.demo`, `waiter@spiceroute.demo`, `cashier@spiceroute.demo`, `kitchen@spiceroute.demo`.
 
-**Platform admin:** `npm run platform:create-admin -- --email you@example.com --name "Your Name"` prints a one-time password and a TOTP secret. Add the secret to an authenticator app.
+**Platform admin:** `npm run platform:create-admin -- --email you@example.com --name "Your Name"` prints the password once.
 
 **AI features:** set `ANTHROPIC_API_KEY` in `.env` (or sign in with `ant auth login` and set `AI_ENABLED=true`). Without it the concierge falls back to on-device suggestions.
 

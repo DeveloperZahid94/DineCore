@@ -52,7 +52,7 @@ Because `onrender.com` addresses count as separate sites, each app sends `/api` 
 | `STAFF_APP_URL` | yes | e.g. `https://app.example.com` (emails) |
 | `SMTP_URL`, `MAIL_FROM` | yes | Transactional email |
 | `TRUST_PROXY` | yes behind a proxy | Number of proxies, so client IPs and rate limits are correct |
-| `PLATFORM_MFA_KEY` | to enable the platform admin | 32-byte base64 (`npm run keys:mfa`). **Losing it means re-enrolling every admin's MFA.** |
+| `PLATFORM_MFA_KEY` | to enable the platform admin | 32-byte base64 (`npm run keys:mfa`). Encrypts restaurants' email and WhatsApp secrets. **Losing it means entering those again.** |
 | `ANTHROPIC_API_KEY` | optional | Enables AI (concierge, menu writer). `AI_MODEL` defaults to `claude-opus-5-5`. |
 | `MEDIA_DIR` | optional | Defaults to `/data/media` in the image |
 
@@ -64,7 +64,7 @@ Store secrets in your platform's secret manager and inject them as environment v
 2. Apply the schema: `DATABASE_MIGRATION_URL=… npm run db:migrate` (or run the `migrate` service in the compose file). The SQL can also be run by hand: see `db/README.md`.
 3. Start the API and the three web containers.
 4. Create the first platform admin **on a trusted machine**:
-   `npm run platform:create-admin -- --email ops@example.com --name "Ops"`. Store the password and enrol the TOTP secret immediately; both are shown only once.
+   `npm run platform:create-admin -- --email ops@example.com --name "Ops"`. Store the password immediately; it is shown only once.
 5. Smoke test: `API_URL=https://api.example.com npm run test:api`. It creates two test restaurants; suspend or close them in the platform admin afterwards.
 
 ## Releases

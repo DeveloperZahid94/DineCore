@@ -8,7 +8,7 @@
  *   chef@spiceroute.demo    Chef
  *   waiter@spiceroute.demo  Waiter
  *   cashier@spiceroute.demo Cashier
- *   ops@dinecore.demo       Platform admin (dev only; fixed TOTP secret for the quick-login link)
+ *   ops@dinecore.demo       Platform admin (dev only; used by the quick-login link)
  * Platform billing demo: Spice Route on the Growth plan with an open invoice,
  * plus "Harbour Grill", onboarded by the platform with a temporary password.
  * Re-running is safe: it signs in to the existing demo instead of failing.
@@ -17,7 +17,6 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { generate } from 'otplib';
 
 const BASE = process.env.API_URL ?? 'http://localhost:3000';
 const API = `${BASE}/api/v1`;
@@ -57,7 +56,7 @@ if (process.env.PLATFORM_MFA_KEY && process.env.DATABASE_MIGRATION_URL) {
 async function seedPlatformBilling() {
   if (!process.env.PLATFORM_MFA_KEY) return;
   const login = await http('POST', '/platform/auth/login', {
-    body: { email: 'ops@dinecore.demo', password: PASSWORD, totp: await generate({ secret: 'DINECOREDEMOPLATFORMTOTPSECRETKY' }) },
+    body: { email: 'ops@dinecore.demo', password: PASSWORD },
   });
   if (login.status !== 200) return console.warn('Platform demo admin could not sign in; skipping billing demo');
   const P = { token: login.body.accessToken };

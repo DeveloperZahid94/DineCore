@@ -10,7 +10,7 @@ interface PlatformSession {
   admin: { id: string; email: string; fullName: string };
 }
 
-/** Platform-admin session: separate realm, MFA on every sign-in, token in memory only. */
+/** Platform-admin session: separate realm, token in memory only. */
 @Injectable({ providedIn: 'root' })
 export class PlatformAuth {
   private readonly http = inject(HttpClient);
@@ -29,10 +29,10 @@ export class PlatformAuth {
     await this.refresh();
   }
 
-  async login(email: string, password: string, totp: string) {
+  async login(email: string, password: string) {
     this.set(
       await firstValueFrom(
-        this.http.post<PlatformSession>(`${this.api}/api/v1/platform/auth/login`, { email, password, totp }, { withCredentials: true }),
+        this.http.post<PlatformSession>(`${this.api}/api/v1/platform/auth/login`, { email, password }, { withCredentials: true }),
       ),
     );
   }

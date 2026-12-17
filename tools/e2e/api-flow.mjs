@@ -10,7 +10,6 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { io } from 'socket.io-client';
-import { generate } from 'otplib';
 import sharp from 'sharp';
 
 const root = resolve(import.meta.dirname, '..', '..');
@@ -632,14 +631,13 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
   ok((await http('POST', `/bills/${sb.body.id}/split`, { token: b, body: { mode: 'none' } })).status === 404, 'tenant B cannot touch tenant A split bills');
 }
 
-// ------------------------------------------------------------------ platform (MFA) & suspension
+// ------------------------------------------------------------------ platform & suspension
 if (process.env.PLATFORM_MFA_KEY) {
   const out = execFileSync(process.execPath, [join(root, 'tools/platform/create-admin.mjs'), '--email', `ops-${run}@e2e.test`, '--name', 'Ops'], { encoding: 'utf8' });
   const password = /Password \(shown once\):\s+(\S+)/.exec(out)[1];
-  const secret = /TOTP secret:\s+(\S+)/.exec(out)[1];
-  ok((await http('POST', '/platform/auth/login', { body: { email: `ops-${run}@e2e.test`, password, totp: '000000' } })).status === 401, 'platform login rejects a wrong TOTP');
-  const pl = await http('POST', '/platform/auth/login', { body: { email: `ops-${run}@e2e.test`, password, totp: await generate({ secret }) } });
-  ok(pl.status === 200, 'platform admin signs in with password + TOTP');
+  ok((await http('POST', '/platform/auth/login', { body: { email: `ops-${run}@e2e.test`, password: `${password}x` } })).status === 401, 'platform login rejects a wrong password');
+  const pl = await http('POST', '/platform/auth/login', { body: { email: `ops-${run}@e2e.test`, password } });
+  ok(pl.status === 200, 'platform admin signs in with email + password');
   const pt = pl.body.accessToken;
   ok((await http('GET', '/me', { token: pt })).status === 401, 'platform token is not a staff token');
   ok((await http('GET', '/platform/overview', { token: owner })).status === 401, 'staff token is not a platform token');

@@ -3,7 +3,7 @@
  * Creates a ready-to-use local .env from .env.example:
  *   - random database passwords (superuser, owner, app role)
  *   - a fresh Ed25519 key pair for access tokens
- *   - a platform-admin MFA encryption key
+ *   - a key that encrypts restaurants' email and WhatsApp secrets
  *
  *   npm run setup                 (refuses to overwrite an existing .env)
  *   npm run setup -- --force      (replace it; you must then recreate the database volume)

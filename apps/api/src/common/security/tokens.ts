@@ -94,7 +94,7 @@ export class TokenService {
 
   /** Platform-admin tokens use a different audience: they can never be used as staff tokens (or vice versa). */
   signPlatformToken(admin: { id: string; email: string }): Promise<string> {
-    return new SignJWT({ email: admin.email, mfa: true })
+    return new SignJWT({ email: admin.email })
       .setProtectedHeader({ alg: ALG, typ: 'JWT' })
       .setSubject(admin.id)
       .setIssuer(ISSUER)
@@ -110,7 +110,7 @@ export class TokenService {
       audience: PLATFORM_AUDIENCE,
       algorithms: [ALG],
     });
-    if (typeof payload.sub !== 'string' || payload['mfa'] !== true) throw new Error('Malformed token');
+    if (typeof payload.sub !== 'string') throw new Error('Malformed token');
     return { adminId: payload.sub, email: String(payload['email']), expiresAt: payload.exp ?? 0 };
   }
 }

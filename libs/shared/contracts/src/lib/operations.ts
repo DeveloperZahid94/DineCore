@@ -398,7 +398,6 @@ export const conciergeSchema = z.object({ question: z.string().trim().min(2).max
 export const platformLoginSchema = z.object({
   email: emailSchema,
   password: z.string().min(1).max(128),
-  totp: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code'),
 });
 export const tenantStatusSchema = z.object({ status: z.enum(['active', 'suspended', 'closed']), reason: z.string().trim().min(3).max(300) });
 const planCode = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{1,29}$/, 'Use 2–30 lowercase letters, numbers, - or _');

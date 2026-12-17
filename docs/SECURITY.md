@@ -19,7 +19,7 @@ DineCore holds the data of many independent restaurants, so tenant isolation and
 | Remote prank orders from a photographed QR | 256-bit QR tokens, revocable and regenerable. Per-branch "waiter confirms first order" switch (held tickets stay out of the kitchen). Join and order rate limits. Sessions end when the table is closed | `T002` #28–31 |
 | Malicious uploads | Type checked by magic bytes, never filename or MIME. Images re-encoded with sharp (strips EXIF and payloads). Size limits. Random names under a per-tenant folder | API e2e (text file posing as PNG → 415) |
 | Financial record tampering | No `DELETE` for the app. Payments are immutable (trigger); reversals are append-only with a required reason. Audit log is append-only (trigger, even for the owner) | `T002`, triggers in `V002`/`V004` |
-| Platform admin compromise | Separate realm and token audience; mandatory TOTP; lockout; every action audited with a reason. Platform console should sit behind an IP allow-list | API e2e (wrong TOTP rejected; tokens not interchangeable) |
+| Platform admin compromise | Separate realm and token audience; generated 144-bit password; lockout (no second factor, by the owner's decision of 2026-12-17); every action audited with a reason. Platform console should sit behind an IP allow-list | API e2e (wrong password rejected; tokens not interchangeable) |
 | Temporary passwords leak | Generated server-side from a CSPRNG (~92 bits), shown once, stored only as Argon2id. They expire after 72 h and unlock **only** the change-password endpoint: the API, the socket server and the staff app all refuse other access (`password_change_required`). Changing it signs out every other session | `T003` #6, API e2e (temporary password unlocks nothing else) |
 | Restaurant email-provider keys stolen from the DB | Brevo/SendGrid API keys and SMTP passwords are encrypted by the API (AES-256-GCM) with a key **derived by HKDF from `PLATFORM_MFA_KEY`** for this purpose only, so the database never holds them in clear text. They are write-only: no endpoint returns them, only the last 4 characters. Platform tables are unreachable for the API role | `T003` #1, API e2e (secret never returned) |
 | Cancelled restaurant keeps working | Closing a restaurant (cancellation or status "closed") revokes all staff sessions; sign-in and refresh are refused (`membership_ended`) | API e2e (cancelled restaurant cannot sign in) |
@@ -31,14 +31,14 @@ DineCore holds the data of many independent restaurants, so tenant isolation and
 
 * Never log credentials: headers are not logged at all, and error bodies never contain SQL or stack traces.
 * Platform-admin creation is a CLI action on a trusted machine (`tools/platform/create-admin.mjs`). The API role cannot create admins.
-* Rotating `PLATFORM_MFA_KEY` makes stored TOTP secrets, restaurant email keys **and** WhatsApp tokens unreadable: re-enrol admins and re-enter provider keys after a rotation.
-* Only platform admins (MFA) can set a restaurant's SMTP host. In production, restrict the API's outbound traffic to the email providers you use.
+* Rotating `PLATFORM_MFA_KEY` makes restaurant email keys **and** WhatsApp tokens unreadable: re-enter provider keys after a rotation.
+* Only platform admins can set a restaurant's SMTP host. In production, restrict the API's outbound traffic to the email providers you use.
 * Secrets come from environment variables or a secret manager. `.env` is git-ignored and CI scans for secrets (gitleaks).
 * Dependencies: `npm audit --omit=dev --audit-level=high` runs in CI. npm install scripts are deny-by-default (`allowScripts` in `package.json`).
 
 ## Known gaps / next steps
 
-* MFA for restaurant owners (TOTP, optional) is not built yet; platform admins already require it.
+* MFA for restaurant owners (TOTP, optional) is not built yet. Platform admins sign in with a password only.
 * Kitchen screens sign in as a chef. Paired, revocable device tokens are planned for v1.1.
 * WhatsApp: replying "STOP" in WhatsApp is not processed yet (needs an inbound webhook); guests stop via the link in every message or the guest app. Delivery receipts (delivered / read) are not tracked yet.
 * Access tokens stay valid for up to 15 minutes after a user is disabled. Refresh is blocked immediately.

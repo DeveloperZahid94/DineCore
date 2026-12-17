@@ -3,7 +3,7 @@ import { hkdfSync, randomInt } from 'node:crypto';
 /**
  * Derives a purpose-specific 32-byte key (base64) from the platform master key
  * with HKDF-SHA256. Each purpose gets an independent key, so a key used for
- * email-provider secrets can never decrypt TOTP secrets, and vice versa.
+ * email-provider secrets can never decrypt WhatsApp secrets, and vice versa.
  */
 export function deriveKey(masterKeyB64: string, purpose: string): string {
   const master = Buffer.from(masterKeyB64, 'base64');

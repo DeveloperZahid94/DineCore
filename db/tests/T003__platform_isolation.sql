@@ -2,7 +2,7 @@
 -- Platform realm isolation + password change. Run AS THE API ROLE
 -- (dinecore_app). Leaves no data. Positive platform flows (create tenant,
 -- invoices, reminders, email settings) are covered end-to-end over HTTP in
--- tools/e2e/api-flow.mjs, because they need a real MFA-verified admin.
+-- tools/e2e/api-flow.mjs, because they need a real signed-in admin.
 -- =============================================================================
 \set ON_ERROR_STOP on
 BEGIN;

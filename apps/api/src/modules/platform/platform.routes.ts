@@ -26,7 +26,7 @@ import { requireTrustedOrigin } from '../../common/middleware/trusted-origin';
 import { idParam, requestMeta } from '../../common/http';
 import { AppError } from '../../common/errors';
 import { hashPassword, verifyPassword } from '../../common/security/passwords';
-import { decryptSecret, encryptSecret, verifyTotp } from '../../common/security/mfa';
+import { encryptSecret } from '../../common/security/mfa';
 import { TEMP_PASSWORD_TTL_MS, deriveKey, generateTempPassword, secretHint } from '../../common/security/secrets';
 import {
   PLATFORM_REFRESH_TTL_MS,
@@ -47,9 +47,9 @@ declare module 'express-serve-static-core' {
 
 const COOKIE = 'dc_prt';
 const COOKIE_PATH = '/api/v1/platform/auth';
-const INVALID = () => new AppError(401, 'invalid_credentials', 'Incorrect email, password or code');
+const INVALID = () => new AppError(401, 'invalid_credentials', 'Incorrect email or password');
 
-/** DineCore super-admin API. Separate realm, separate token audience, mandatory TOTP. */
+/** DineCore super-admin API. Separate realm, separate token audience. */
 export function platformRoutes(
   db: Database,
   tokens: TokenService,
@@ -82,21 +82,12 @@ export function platformRoutes(
 
   r.post('/auth/login', limiter, validateBody(platformLoginSchema), async (req, res) => {
     const [acct] = await db.system(requestMeta(req), (q) =>
-      q<{ admin_id: string; password_hash: string; mfa_secret_enc: string; status: string; locked_until: Date | null }>(
+      q<{ admin_id: string; password_hash: string; status: string; locked_until: Date | null }>(
         'SELECT * FROM sys.platform_login_lookup($1)', [req.body.email],
       ),
     );
-    const passwordOk = await verifyPassword(acct?.password_hash, req.body.password);
+    const ok = await verifyPassword(acct?.password_hash, req.body.password);
     if (!acct) throw INVALID();
-    let totpOk = false;
-    if (passwordOk) {
-      try {
-        totpOk = await verifyTotp(decryptSecret(acct.mfa_secret_enc, opts.mfaKey), req.body.totp);
-      } catch {
-        totpOk = false;
-      }
-    }
-    const ok = passwordOk && totpOk;
     const refresh = newOpaqueToken();
     const expires = new Date(Date.now() + PLATFORM_REFRESH_TTL_MS);
     const [admin] = await db.system(requestMeta(req), (q) =>
