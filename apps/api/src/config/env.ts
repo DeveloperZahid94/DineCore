@@ -51,7 +51,9 @@ export type Env = z.infer<typeof envSchema> & { aiEnabled: boolean };
 
 /** Validates configuration at startup. Never prints secret values. */
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const parsed = envSchema.safeParse(source);
+  // Hosting dashboards store an optional setting left empty as "": treat that as not set.
+  const given = Object.fromEntries(Object.entries(source).filter(([, v]) => v !== ''));
+  const parsed = envSchema.safeParse(given);
   if (!parsed.success) {
     const problems = parsed.error.issues.map((i) => `  - ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid configuration:\n${problems}`);

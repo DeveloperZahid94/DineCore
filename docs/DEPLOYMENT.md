@@ -21,6 +21,26 @@ admin.example.com -> platform:8080 (IP-restricted)
 
 All four hosts must share the same registrable domain (`example.com`), so the `SameSite=Strict` refresh cookie works.
 
+## Render + Neon (free plan)
+
+`render.yaml` describes three static sites and the API; the database is a Neon project. On every push to `main`, GitHub Actions runs all tests, then applies the migrations to Neon (job `production-database`). Render deploys only after every check has passed.
+
+Because `onrender.com` addresses count as separate sites, each app sends `/api` and `/media` through its own address (Render rewrites), which keeps the `SameSite=Strict` cookie working. Websockets connect to the API directly.
+
+**First time**
+
+1. Neon: create an empty project (PostgreSQL 18, in the same region as `render.yaml`) and copy its connection string.
+2. `node tools/deploy/neon-setup.mjs` creates the roles and the production keys. The values go to `var/deploy/` (git-ignored).
+3. GitHub → Settings → Secrets and variables → Actions: add `NEON_DATABASE_MIGRATION_URL`.
+4. Push to `main` and wait until all checks are green.
+5. Render → New → Blueprint: pick the repository and paste the values it asks for.
+6. `node --env-file=var/deploy/production.env tools/platform/create-admin.mjs --email you@example.com --name "Your Name"`
+7. `node tools/deploy/check.mjs` checks the live system from outside.
+
+**Email.** Render's free plan blocks SMTP ports 25, 465 and 587. Use a provider that offers port 2525, for example `SMTP_URL=smtp://LOGIN:KEY@smtp-relay.brevo.com:2525?requireTLS=true` (write `@` in the login as `%40`). Without email, staff invitations and password resets are not delivered.
+
+**Limits of the free plans.** The API sleeps after 15 minutes without visitors and takes about a minute to wake. Uploaded photos are lost whenever it restarts or sleeps, until media moves to object storage. Neon allows 100 compute hours a month, so do not add an uptime pinger that keeps the API awake.
+
 ## Configuration (`.env.production`, never committed)
 
 | Variable | Required | Purpose |

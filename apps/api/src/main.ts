@@ -24,7 +24,7 @@ async function main() {
     ...(env.NODE_ENV === 'development' ? { transport: { target: 'pino-pretty' } } : {}),
   });
 
-  const db = new Database(env.DATABASE_URL);
+  const db = new Database(env.DATABASE_URL, (err) => logger.warn({ err: err.message }, 'Idle database connection lost'));
   const tokens = await TokenService.create(env.JWT_PRIVATE_KEY, env.JWT_PUBLIC_KEY);
   // Restaurant email-provider secrets are encrypted with a key derived from the platform master key.
   const mailer = new Mailer(

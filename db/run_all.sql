@@ -35,6 +35,7 @@
 \i db/migrations/V023__assign_overflow_new_tables.sql
 \i db/migrations/V024__staff_messages.sql
 \i db/migrations/V025__modules.sql
+\i db/migrations/V026__record_modules.sql
 
 \echo '== functions =='
 \i db/functions/R__09_core_modules.sql

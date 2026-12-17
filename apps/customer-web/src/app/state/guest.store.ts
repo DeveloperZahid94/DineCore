@@ -3,7 +3,7 @@ import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { io, type Socket } from 'socket.io-client';
 import type { GuestSuggestion, PlaceOrder, PublicMenu } from '@dinecore/contracts';
-import { API_URL, fillTemplate, mediaUrl, speak, warmUpVoices } from '@dinecore/web-core';
+import { API_URL, REALTIME_URL, fillTemplate, mediaUrl, speak, warmUpVoices } from '@dinecore/web-core';
 import { DEMO_MENU } from '../data/demo-menu';
 
 export type GuestOrderStatus =
@@ -97,6 +97,7 @@ const KEY = 'dc.guest.v1';
 export class GuestStore {
   private readonly http = inject(HttpClient);
   private readonly api = inject(API_URL);
+  private readonly realtimeUrl = inject(REALTIME_URL);
   private readonly zone = inject(NgZone);
 
   readonly mode = signal<'live' | 'demo'>('live');
@@ -353,7 +354,7 @@ export class GuestStore {
   private connect() {
     if (this.socket || !this.stored()) return;
     let first = true;
-    this.socket = io(`${this.api}/guest`, {
+    this.socket = io(`${this.realtimeUrl}/guest`, {
       path: '/realtime',
       transports: ['websocket'],
       auth: (cb) => cb({ guestToken: this.stored()?.guestToken }),

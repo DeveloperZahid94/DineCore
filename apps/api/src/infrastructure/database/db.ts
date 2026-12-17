@@ -45,7 +45,7 @@ export async function call<T = unknown>(q: Query, fn: string, args: unknown[] = 
 export class Database {
   readonly pool: pg.Pool;
 
-  constructor(connectionString: string) {
+  constructor(connectionString: string, onIdleError: (err: Error) => void = () => undefined) {
     this.pool = new pg.Pool({
       connectionString,
       max: 20,
@@ -53,6 +53,9 @@ export class Database {
       connectionTimeoutMillis: 5_000,
       application_name: 'dinecore-api',
     });
+    // A server restart or scale-to-zero drops idle connections. The pool replaces
+    // them, but without a handler the event would stop the whole process.
+    this.pool.on('error', onIdleError);
   }
 
   /** Staff work: calls `app.*` functions as a tenant user. */

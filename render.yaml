@@ -1,0 +1,116 @@
+# Render Blueprint: free plan. Database: Neon. See "Render + Neon" in docs/DEPLOYMENT.md.
+#
+# Deploys start only after every GitHub check on `main` has passed, and the last
+# check applies the database migrations. So the order is: tests, database, apps.
+#
+# If a name is taken on onrender.com, Render adds a suffix. Then replace that
+# address everywhere in this file, because rewrites cannot use variables.
+services:
+  - type: web
+    name: dinecore-api
+    runtime: docker
+    plan: free
+    region: ohio # same region as the Neon database (aws-us-east-2)
+    branch: main
+    autoDeployTrigger: checksPass
+    dockerfilePath: ./deploy/docker/api.Dockerfile
+    healthCheckPath: /health
+    buildFilter:
+      paths: [apps/api/**, libs/shared/**, deploy/docker/api.Dockerfile, package.json, package-lock.json, nx.json, tsconfig.base.json, render.yaml]
+    envVars:
+      - { key: NODE_ENV, value: production }
+      - { key: PORT, value: '3000' }
+      - { key: API_PORT, value: '3000' }
+      # Proxies in front of the API. Check with: node tools/deploy/check.mjs
+      - { key: TRUST_PROXY, value: '1' }
+      - { key: CORS_ORIGINS, value: 'https://dinecore-order.onrender.com,https://dinecore-staff.onrender.com,https://dinecore-admin.onrender.com' }
+      - { key: PUBLIC_ORDER_URL, value: 'https://dinecore-order.onrender.com' }
+      - { key: STAFF_APP_URL, value: 'https://dinecore-staff.onrender.com' }
+      # Secrets: typed into Render once, never stored here.
+      - { key: DATABASE_URL, sync: false }
+      - { key: JWT_PRIVATE_KEY, sync: false }
+      - { key: JWT_PUBLIC_KEY, sync: false }
+      - { key: PLATFORM_MFA_KEY, sync: false }
+      - { key: SMTP_URL, sync: false }
+      - { key: MAIL_FROM, sync: false }
+
+  - type: web
+    name: dinecore-order
+    runtime: static
+    branch: main
+    autoDeployTrigger: checksPass
+    buildCommand: npm ci --ignore-scripts --no-audit --no-fund && npx nx build customer-web --configuration=production && node tools/deploy/static-site.mjs customer-web
+    staticPublishPath: ./dist/apps/customer-web/browser
+    buildFilter:
+      paths: [apps/customer-web/**, libs/**, tools/deploy/static-site.mjs, package.json, package-lock.json, nx.json, tsconfig.base.json, render.yaml]
+    envVars:
+      - { key: NODE_VERSION, value: '24' }
+      - { key: NX_DAEMON, value: 'false' }
+      - { key: API_ORIGIN, value: 'https://dinecore-api.onrender.com' }
+    routes:
+      - { type: rewrite, source: '/api/*', destination: 'https://dinecore-api.onrender.com/api/*' }
+      - { type: rewrite, source: '/media/*', destination: 'https://dinecore-api.onrender.com/media/*' }
+      - { type: rewrite, source: '/*', destination: /index.html }
+    headers:
+      # raw.githubusercontent.com: the demo menu's 3D model only.
+      - { path: '/*', name: Content-Security-Policy, value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://dinecore-api.onrender.com wss://dinecore-api.onrender.com https://raw.githubusercontent.com; worker-src 'self' blob:; media-src 'self' blob: https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests" }
+      - { path: '/*', name: X-Content-Type-Options, value: nosniff }
+      - { path: '/*', name: Referrer-Policy, value: strict-origin-when-cross-origin }
+      - { path: '/*', name: X-Frame-Options, value: DENY }
+      - { path: '/*', name: Permissions-Policy, value: 'camera=(self), microphone=(), geolocation=(), payment=()' }
+      - { path: '/*', name: Cross-Origin-Opener-Policy, value: same-origin }
+      - { path: '/*', name: Strict-Transport-Security, value: max-age=31536000 }
+
+  - type: web
+    name: dinecore-staff
+    runtime: static
+    branch: main
+    autoDeployTrigger: checksPass
+    buildCommand: npm ci --ignore-scripts --no-audit --no-fund && npx nx build staff-web --configuration=production && node tools/deploy/static-site.mjs staff-web
+    staticPublishPath: ./dist/apps/staff-web/browser
+    buildFilter:
+      paths: [apps/staff-web/**, libs/**, tools/deploy/static-site.mjs, package.json, package-lock.json, nx.json, tsconfig.base.json, render.yaml]
+    envVars:
+      - { key: NODE_VERSION, value: '24' }
+      - { key: NX_DAEMON, value: 'false' }
+      - { key: API_ORIGIN, value: 'https://dinecore-api.onrender.com' }
+    routes:
+      - { type: rewrite, source: '/api/*', destination: 'https://dinecore-api.onrender.com/api/*' }
+      - { type: rewrite, source: '/media/*', destination: 'https://dinecore-api.onrender.com/media/*' }
+      - { type: rewrite, source: '/*', destination: /index.html }
+    headers:
+      - { path: '/*', name: Content-Security-Policy, value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://dinecore-api.onrender.com wss://dinecore-api.onrender.com; worker-src 'self' blob:; media-src 'self' blob: https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests" }
+      - { path: '/*', name: X-Content-Type-Options, value: nosniff }
+      - { path: '/*', name: Referrer-Policy, value: strict-origin-when-cross-origin }
+      - { path: '/*', name: X-Frame-Options, value: DENY }
+      - { path: '/*', name: Permissions-Policy, value: 'camera=(self), microphone=(), geolocation=(), payment=()' }
+      - { path: '/*', name: Cross-Origin-Opener-Policy, value: same-origin }
+      - { path: '/*', name: Strict-Transport-Security, value: max-age=31536000 }
+      - { path: '/*', name: X-Robots-Tag, value: 'noindex, nofollow' }
+
+  - type: web
+    name: dinecore-admin
+    runtime: static
+    branch: main
+    autoDeployTrigger: checksPass
+    buildCommand: npm ci --ignore-scripts --no-audit --no-fund && npx nx build platform-admin --configuration=production && node tools/deploy/static-site.mjs platform-admin
+    staticPublishPath: ./dist/apps/platform-admin/browser
+    buildFilter:
+      paths: [apps/platform-admin/**, libs/**, tools/deploy/static-site.mjs, package.json, package-lock.json, nx.json, tsconfig.base.json, render.yaml]
+    envVars:
+      - { key: NODE_VERSION, value: '24' }
+      - { key: NX_DAEMON, value: 'false' }
+      - { key: API_ORIGIN, value: 'https://dinecore-api.onrender.com' }
+    routes:
+      - { type: rewrite, source: '/api/*', destination: 'https://dinecore-api.onrender.com/api/*' }
+      - { type: rewrite, source: '/media/*', destination: 'https://dinecore-api.onrender.com/media/*' }
+      - { type: rewrite, source: '/*', destination: /index.html }
+    headers:
+      - { path: '/*', name: Content-Security-Policy, value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://dinecore-api.onrender.com wss://dinecore-api.onrender.com; worker-src 'self' blob:; media-src 'self' blob: https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests" }
+      - { path: '/*', name: X-Content-Type-Options, value: nosniff }
+      - { path: '/*', name: Referrer-Policy, value: strict-origin-when-cross-origin }
+      - { path: '/*', name: X-Frame-Options, value: DENY }
+      - { path: '/*', name: Permissions-Policy, value: 'camera=(self), microphone=(), geolocation=(), payment=()' }
+      - { path: '/*', name: Cross-Origin-Opener-Policy, value: same-origin }
+      - { path: '/*', name: Strict-Transport-Security, value: max-age=31536000 }
+      - { path: '/*', name: X-Robots-Tag, value: 'noindex, nofollow' }

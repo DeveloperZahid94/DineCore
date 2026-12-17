@@ -87,16 +87,21 @@ SELECT r, p FROM (VALUES
 
 -- Built-in membership plans. Inserted once; after that the platform admin owns
 -- them (Plans tab in the console), so a re-run never overwrites their edits.
+-- They start with every optional module, as V025 gave the plans that existed then.
 INSERT INTO core.subscription_plans
-    (code, name, max_branches, max_tables, max_staff, price_monthly, price_yearly, currency, trial_days, sort_order, description, features) VALUES
+    (code, name, max_branches, max_tables, max_staff, price_monthly, price_yearly, currency, trial_days, sort_order, description, features, modules) VALUES
     ('trial',    'Free Trial', 1,   15,   10,   0,    0, 'USD', 30, 0, 'Try everything free for 30 days.',
-        '["QR ordering","Kitchen display","Cashier & bills"]'),
+        '["QR ordering","Kitchen display","Cashier & bills"]',
+        ARRAY(SELECT code FROM core.app_modules WHERE NOT is_core ORDER BY sort_order)),
     ('starter',  'Starter',    1,   30,   25,  29,  290, 'USD',  0, 1, 'One restaurant, QR ordering, kitchen and cashier.',
-        '["QR ordering","Kitchen display","Cashier & bills","Email support"]'),
+        '["QR ordering","Kitchen display","Cashier & bills","Email support"]',
+        ARRAY(SELECT code FROM core.app_modules WHERE NOT is_core ORDER BY sort_order)),
     ('growth',   'Growth',     5,  150,  150,  79,  790, 'USD',  0, 2, 'Up to 5 branches with reports and AI menu tools.',
-        '["Everything in Starter","Up to 5 branches","Reports & exports","AI menu tools"]'),
+        '["Everything in Starter","Up to 5 branches","Reports & exports","AI menu tools"]',
+        ARRAY(SELECT code FROM core.app_modules WHERE NOT is_core ORDER BY sort_order)),
     ('business', 'Business',  50, 2000, 2000, 199, 1990, 'USD',  0, 3, 'Chains and groups: 50 branches, priority support.',
-        '["Everything in Growth","Up to 50 branches","Priority support","Custom email domain"]')
+        '["Everything in Growth","Up to 50 branches","Priority support","Custom email domain"]',
+        ARRAY(SELECT code FROM core.app_modules WHERE NOT is_core ORDER BY sort_order))
 ON CONFLICT (code) DO NOTHING;
 
 COMMIT;

@@ -2,7 +2,7 @@ import { Injectable, NgZone, effect, inject, signal } from '@angular/core';
 import { io, type Socket } from 'socket.io-client';
 import { AuthStore } from './auth.store';
 import { BranchStore } from './branch.store';
-import { API_URL } from './config';
+import { REALTIME_URL } from './config';
 
 export interface RealtimeEvent {
   topic: string;
@@ -19,7 +19,7 @@ type Handler = (e: RealtimeEvent) => void;
  */
 @Injectable({ providedIn: 'root' })
 export class RealtimeService {
-  private readonly api = inject(API_URL);
+  private readonly url = inject(REALTIME_URL);
   private readonly auth = inject(AuthStore);
   private readonly branches = inject(BranchStore);
   private readonly zone = inject(NgZone);
@@ -57,7 +57,7 @@ export class RealtimeService {
   private connect() {
     if (this.socket) return;
     let first = true;
-    this.socket = io(`${this.api}/staff`, {
+    this.socket = io(`${this.url}/staff`, {
       path: '/realtime',
       transports: ['websocket'],
       // Called on every (re)connect, so an expired token is replaced transparently.
