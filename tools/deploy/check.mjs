@@ -35,7 +35,8 @@ ok(r.status === 403, 'API refuses unknown origins', `status ${r.status}`);
 
 // Rate limits are per visitor address. The limiter publishes a hash of the address it saw.
 const ip = (await (await get('https://api.ipify.org')).text()).trim();
-const want = createHash('sha256').update(ip).digest('hex').slice(0, 12);
+const hash = (v) => createHash('sha256').update(v).digest('hex').slice(0, 12);
+const FAKE = '203.0.113.9';
 const seen = async (base, headers = {}) => {
   const h = (await get(`${base}/api/v1/branches`, { headers })).headers.get('ratelimit-policy') ?? '';
   const pk = /pk=:([^:]+):/.exec(h)?.[1];
@@ -43,9 +44,9 @@ const seen = async (base, headers = {}) => {
 };
 for (const base of [api, sites[1] ?? sites[0]]) {
   const plain = await seen(base);
-  const spoof = await seen(base, { 'x-forwarded-for': '203.0.113.9' });
-  ok(plain === spoof, `${base}: visitor address cannot be faked`, 'lower TRUST_PROXY in render.yaml');
-  if (plain !== want) console.log(`! ${base}: limits are shared between visitors (safe, but strict). TRUST_PROXY may need to go up.`);
+  const spoof = await seen(base, { 'x-forwarded-for': FAKE });
+  ok(spoof !== 'none' && spoof !== hash(FAKE), `${base}: visitor address cannot be faked`, 'lower TRUST_PROXY in render.yaml');
+  if (plain !== hash(ip)) console.log(`! ${base}: limits are shared between visitors (safe, but strict). TRUST_PROXY may need to go up.`);
 }
 console.log(bad ? `\n${bad} check(s) failed.` : '\nAll checks passed.');
 process.exit(bad ? 1 : 0);

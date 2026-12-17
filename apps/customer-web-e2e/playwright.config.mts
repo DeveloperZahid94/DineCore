@@ -32,8 +32,9 @@ export default defineConfig({
     trace: 'on-first-retry',
   },
   webServer: {
+    // CI tests the production build. (Nx's file server answers deep links such as /demo with a blank 404.)
     command: isCI
-      ? 'npx nx run customer-web:serve-static'
+      ? 'npx nx build customer-web && npx vite preview --outDir dist/apps/customer-web/browser --port 4200 --strictPort'
       : 'npx nx run customer-web:serve',
     url: getReadyUrl('http://localhost:4200'),
     reuseExistingServer: true,

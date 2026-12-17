@@ -36,6 +36,7 @@ jobs:
   build:
     name: Database, lint, test, build, e2e
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:18-alpine
@@ -47,6 +48,10 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres -d dinecore"
           --health-interval 5s --health-timeout 3s --health-retries 20
+      # Catches the emails the API sends during the end-to-end test.
+      mail:
+        image: axllent/mailpit:latest
+        ports: ['1026:1025', '8026:8025']
     env:
       # Throwaway credentials for the CI database only.
       DATABASE_MIGRATION_URL: postgresql://dinecore_owner:ci-owner@localhost:5432/dinecore
