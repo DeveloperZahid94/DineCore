@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { formatMoney, toMinor } from '@dinecore/domain';
@@ -88,6 +88,45 @@ export interface AppModule {
 /** A restaurant's module: what its plan says, the admin's override and the result. */
 export interface TenantModule extends AppModule { inPlan: boolean; override: boolean | null; on: boolean }
 
+// ---- migrations
+export interface MigrationItem {
+  path: string; kind: 'migration' | 'repeatable'; name: string; version: string | null;
+  state: 'applied' | 'pending' | 'edited' | 'older'; isNew: boolean; appliedAt: string | null; destructive: boolean;
+}
+export interface MigrationRun {
+  id: string; source: 'console' | 'command'; actor: string; startedAt: string; durationMs: number;
+  applied: string[]; failedFile: string | null; error: string | null;
+}
+export interface MigrationsOverview {
+  canApply: boolean; problem: string | null; hash: string; items: MigrationItem[];
+  unknown: { version: string; name: string; appliedAt: string }[];
+  runs: MigrationRun[];
+  checks: { name: string; ok: boolean; found: string[] }[];
+  running: { current: string; done: number; total: number } | null;
+  last: { at: string; ok: boolean; message: string } | null;
+}
+
+// ---- messages, pauses, maintenance
+export interface Notice {
+  id: string; tenantId: string | null; tenantName: string | null; tone: 'info' | 'warning' | 'danger'; message: string; guestMessage: string | null;
+  startsAt: string; stopsAt: string | null; endsAt: string | null; untilPaid: boolean; cancelledAt: string | null; createdAt: string; createdBy: string;
+  state: 'planned' | 'showing' | 'stopped' | 'over';
+}
+export interface NoticesOverview { total: number; items: Notice[]; restaurants: { id: string; name: string }[] }
+
+// ---- SQL editor and backups
+export interface SqlTable { name: string; update: boolean; delete: boolean; columns: { name: string; type: string }[] }
+export interface SqlResult { columns: string[]; rows: (string | null)[][]; more: boolean }
+export interface SqlPreview { rows: number; sample: Record<string, unknown>[] }
+export interface BackupSettings { enabled: boolean; everyHours: number; keep: number }
+export interface StoredBackup { id: string; at: string; automatic: boolean; rows: number; bytes: number }
+export interface BackupsOverview {
+  settings: BackupSettings;
+  databaseBytes: number;
+  backupBytes: number;
+  restaurants: { id: string; name: string; status: TenantStatus; backups: StoredBackup[] }[];
+}
+
 export interface Credentials { email: string; tempPassword: string; expiresAt: string; loginUrl: string }
 export interface AuditRow { action: string; tenantName: string | null; data: Record<string, unknown>; ip: string | null; at: string; adminEmail: string }
 
@@ -154,7 +193,7 @@ export class PlatformApi {
   }
 
   overview = () => this.get<Overview>('/overview');
-  audit = () => this.get<{ items: AuditRow[] }>('/audit').then((r) => r.items);
+  audit = (limit: number, offset: number) => this.get<{ items: AuditRow[]; total: number }>('/audit', { limit: String(limit), offset: String(offset) });
   plans = () => this.get<{ items: Plan[] }>('/plans').then((r) => r.items);
   savePlan = (code: string, body: unknown) => this.put<Plan>(`/plans/${encodeURIComponent(code)}`, body);
   modules = () => this.get<{ items: AppModule[] }>('/modules').then((r) => r.items);
@@ -181,6 +220,45 @@ export class PlatformApi {
   remind = (id: string) => this.post<{ sent: number; failed: number }>(`/invoices/${id}/remind`);
   recordPayment = (id: string, body: unknown) => this.post<Invoice>(`/invoices/${id}/payment`, body);
   voidInvoice = (id: string, reason: string) => this.post<Invoice>(`/invoices/${id}/void`, { reason });
+
+  sqlTables = () => this.get<{ tables: SqlTable[]; restaurants: { id: string; name: string }[] }>('/sql/tables');
+  sqlRead = (sql: string, tenantId: string | null) => this.post<SqlResult>('/sql/read', { sql, tenantId });
+  sqlPreview = (sql: string, tenantId: string | null) => this.post<SqlPreview>('/sql/preview', { sql, tenantId });
+  sqlExecute = (sql: string, tenantId: string | null, expectedRows: number, password: string) =>
+    this.post<SqlPreview>('/sql/execute', { sql, tenantId, expectedRows, password });
+
+  notices = (limit: number, offset: number) => this.get<NoticesOverview>('/notices', { limit: String(limit), offset: String(offset) });
+  createNotice = (body: unknown) => this.post<Notice>('/notices', body);
+  endNotice = (id: string) => this.post(`/notices/${id}/end`);
+
+  migrations = () => this.get<MigrationsOverview>('/migrations');
+  migrationFile = (path: string) => this.get<{ path: string; sql: string }>('/migrations/file', { path });
+  applyMigrations = (hash: string, backup: boolean, password: string) => this.post<{ started: true }>('/migrations/apply', { hash, backup, password });
+
+  backups = () => this.get<BackupsOverview>('/backups');
+  saveBackupSettings = (s: BackupSettings) => this.put('/backups/settings', s);
+  createBackup = (tenantId: string) => this.post<{ id: string }>(`/tenants/${tenantId}/backups`);
+  /** Saves a backup file to this computer: a fresh one (tenants/<id>/backup-file) or a stored one (backups/<id>/file). */
+  async downloadBackup(path: string, password: string) {
+    let res;
+    try {
+      res = await firstValueFrom(this.http.post(`${this.base}/${path}`, { password }, { responseType: 'blob', observe: 'response' }));
+    } catch (err) {
+      // Asked for a file, so an error body arrives as a file too: turn it back into the usual error.
+      if (err instanceof HttpErrorResponse && err.error instanceof Blob) {
+        const text = await err.error.text();
+        let error: unknown = null;
+        try { error = JSON.parse(text); } catch { /* not JSON: keep the generic message */ }
+        throw new HttpErrorResponse({ status: err.status, statusText: err.statusText, url: err.url ?? undefined, error });
+      }
+      throw err;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(res.body as Blob);
+    a.download = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'dinecore-backup.json.gz';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  }
 
   saveEmail = (tenantId: string, body: unknown) => this.put(`/tenants/${tenantId}/email`, body);
   removeEmail = (tenantId: string) => firstValueFrom(this.http.delete<void>(`${this.base}/tenants/${tenantId}/email`));

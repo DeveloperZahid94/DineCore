@@ -44,18 +44,23 @@ $$;
 -- -----------------------------------------------------------------------------
 -- Restaurant (tenant) profile
 -- -----------------------------------------------------------------------------
+DROP FUNCTION IF EXISTS app.tenant_get();
 CREATE OR REPLACE FUNCTION app.tenant_get()
 RETURNS TABLE (
     id uuid, name text, slug text, status text, currency text, locale text,
     logo_url text, brand_color text, plan_code text, plan_name text,
-    plan_expires_at timestamptz, max_branches int, max_tables int, max_staff int, version int, tagline text
+    plan_expires_at timestamptz, max_branches int, max_tables int, max_staff int, version int, tagline text,
+    plan_state text, used_branches int, used_tables int, used_staff int
 )
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
     SELECT t.id, t.name, t.slug::text, t.status, t.currency::text, t.locale,
            t.logo_url, t.brand_color, p.code, p.name,
-           t.plan_expires_at, p.max_branches, p.max_tables, p.max_staff, t.version, t.settings->>'tagline'
+           t.plan_expires_at, p.max_branches, p.max_tables, p.max_staff, t.version, t.settings->>'tagline', core.plan_state(t),
+           (SELECT count(*)::int FROM core.branches WHERE archived_at IS NULL),
+           (SELECT count(*)::int FROM core.tables WHERE archived_at IS NULL),
+           (SELECT count(*)::int FROM core.users WHERE archived_at IS NULL)
     FROM core.tenants t
     JOIN core.subscription_plans p ON p.id = t.plan_id
     WHERE t.id = core.require_tenant()

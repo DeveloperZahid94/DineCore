@@ -399,6 +399,41 @@ export const platformLoginSchema = z.object({
   email: emailSchema,
   password: z.string().min(1).max(128),
 });
+/** Longer than for staff: this account reaches every restaurant. */
+export const platformChangePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(12, 'Use at least 12 characters').max(128, 'Use at most 128 characters'),
+});
+const sqlStatement = { sql: z.string().trim().min(1).max(20_000), tenantId: z.uuid().nullable() };
+export const sqlRunSchema = z.object(sqlStatement);
+/** Writes need the number of rows shown in the preview and the admin's password again. */
+export const sqlExecuteSchema = z.object({ ...sqlStatement, expectedRows: z.number().int().min(1).max(5000), password: z.string().min(1).max(128) });
+export const passwordConfirmSchema = z.object({ password: z.string().min(1).max(128) });
+export const backupSettingsSchema = z.object({
+  enabled: z.boolean(),
+  everyHours: z.number().int().min(6).max(720),
+  keep: z.number().int().min(1).max(30),
+});
+/** `hash` is the list of changes the admin saw: nothing else is applied. */
+export const migrationsApplySchema = z.object({ hash: z.string().length(64), backup: z.boolean(), password: z.string().min(1).max(128) });
+export const migrationFileQuery = z.object({ path: z.string().min(1).max(200) });
+/** A message to one restaurant or to all. With `stopsAt` the service stops then; stopping needs the password. */
+export const noticeCreateSchema = z.object({
+  tenantId: z.uuid().nullable(),
+  tone: z.enum(['info', 'warning', 'danger']),
+  message: z.string().trim().min(3, 'Write a message').max(300),
+  guestMessage: z.string().trim().max(300).refine((v) => !v || v.length >= 3, 'Too short').nullish(),
+  startsAt: z.iso.datetime({ offset: true }).nullish(),
+  stopsAt: z.iso.datetime({ offset: true }).nullish(),
+  endsAt: z.iso.datetime({ offset: true }).nullish(),
+  untilPaid: z.boolean().default(false),
+  password: z.string().max(128).optional(),
+}).refine((v) => !v.untilPaid || v.tenantId, { message: 'Choose one restaurant', path: ['tenantId'] });
+
+/** What the staff and guest apps show. Guests get their own text, never the one for staff. */
+export interface ServiceNotice { id: string; tone: 'info' | 'warning' | 'danger'; message: string; stopsAt: string | null; endsAt: string | null }
+export interface ServiceStatus { stopped: { message: string; until: string | null; everyone: boolean } | null; notices: ServiceNotice[] }
+
 export const tenantStatusSchema = z.object({ status: z.enum(['active', 'suspended', 'closed']), reason: z.string().trim().min(3).max(300) });
 const planCode = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_-]{1,29}$/, 'Use 2–30 lowercase letters, numbers, - or _');
 const reason = z.string().trim().min(3, 'Give a short reason').max(300);

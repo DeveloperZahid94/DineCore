@@ -27,7 +27,7 @@
 
   <div class="dc-card dc-card--flush" [class.dim]="loading()">
     <ul class="lines">
-      @for (l of shown(); track l.id) {
+      @for (l of shownPage.items(); track l.id) {
         <li>
           <span class="dc-badge {{ kinds[l.kind].badge }}">{{ kinds[l.kind].label }}</span>
           <span class="who"><strong>{{ l.name }}</strong><small>{{ l.roleName }} · {{ when(l.at) }}@if (l.note) { · {{ l.note }} }</small></span>
@@ -50,6 +50,7 @@
           <p>Add a bonus for great work, a deduction for breakage, or an advance when someone needs money before payday.</p></div></li>
       }
     </ul>
+    <dc-pages [of]="shownPage" label="Bonus and advance pages" />
   </div>
 </section>
 

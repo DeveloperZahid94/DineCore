@@ -1,4 +1,5 @@
-import { pageCount, pageWindow } from './pager';
+import { signal } from '@angular/core';
+import { pageCount, pageWindow, paged } from './pager';
 
 describe('pageWindow', () => {
   it('shows every page when there are few', () => {
@@ -17,5 +18,36 @@ describe('pageWindow', () => {
     expect(pageCount(0, 25)).toBe(1);
     expect(pageCount(25, 25)).toBe(1);
     expect(pageCount(26, 25)).toBe(2);
+  });
+});
+
+describe('paged', () => {
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+
+  it('shows 15 rows a page and keeps the page when the data refreshes', () => {
+    const data = signal(rows(40));
+    const p = paged(() => data());
+    expect(p.items()).toEqual(rows(15));
+    p.go(3);
+    expect(p.items()).toEqual([31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
+    data.set(rows(41));
+    expect(p.page()).toBe(3);
+  });
+
+  it('steps back when the page is gone, and starts again after a new search', () => {
+    const data = signal(rows(40));
+    const search = signal('');
+    const p = paged(() => data(), () => search());
+    p.go(3);
+    data.set(rows(20));
+    expect(p.page()).toBe(2);
+    search.set('x');
+    expect(p.page()).toBe(1);
+  });
+
+  it('copes with data that is not loaded yet', () => {
+    const p = paged<number>(() => null);
+    expect(p.items()).toEqual([]);
+    expect(p.total()).toBe(0);
   });
 });

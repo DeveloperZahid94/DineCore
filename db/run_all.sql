@@ -36,6 +36,10 @@
 \i db/migrations/V024__staff_messages.sql
 \i db/migrations/V025__modules.sql
 \i db/migrations/V026__record_modules.sql
+\i db/migrations/V027__sql_editor_backups.sql
+\i db/migrations/V028__migration_history.sql
+\i db/migrations/V029__plans_and_speed.sql
+\i db/migrations/V030__platform_notices.sql
 
 \echo '== functions =='
 \i db/functions/R__09_core_modules.sql
@@ -69,6 +73,10 @@
 \i db/functions/R__70_platform.sql
 \i db/functions/R__71_platform_memberships.sql
 \i db/functions/R__72_platform_modules.sql
+\i db/functions/R__80_platform_sql.sql
+\i db/functions/R__81_platform_backups.sql
+\i db/functions/R__82_platform_migrations.sql
+\i db/functions/R__83_platform_notices.sql
 
 \echo '== seed =='
 \i db/seed/R__reference_data.sql

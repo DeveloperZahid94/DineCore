@@ -16,7 +16,7 @@ services:
     dockerfilePath: ./deploy/docker/api.Dockerfile
     healthCheckPath: /health
     buildFilter:
-      paths: [apps/api/**, libs/shared/**, deploy/docker/api.Dockerfile, package.json, package-lock.json, nx.json, tsconfig.base.json, render.yaml]
+      paths: [apps/api/**, db/**, libs/shared/**, deploy/docker/api.Dockerfile, package.json, package-lock.json, nx.json, tsconfig.base.json, render.yaml]
     envVars:
       - { key: NODE_ENV, value: production }
       - { key: PORT, value: '3000' }

@@ -332,7 +332,7 @@ BEGIN
                        'days', count(DISTINCT (sh.started_at AT TIME ZONE v_tz)::date),
                        'onShift', bool_or(sh.ended_at IS NULL)) AS p
               FROM core.staff_shifts sh JOIN core.users u ON u.id = sh.user_id JOIN core.roles r ON r.code = u.role_code
-             WHERE sh.branch_id = p_branch_id AND (sh.started_at AT TIME ZONE v_tz)::date BETWEEN p_from AND p_to
+             WHERE sh.branch_id = p_branch_id AND sh.started_at >= p_from::timestamp AT TIME ZONE v_tz AND sh.started_at < (p_to + 1)::timestamp AT TIME ZONE v_tz
              GROUP BY u.id, u.full_name, r.name) x), '[]'),
         'shifts', coalesce((SELECT jsonb_agg(jsonb_build_object(
                         'id', sh.id, 'userId', sh.user_id, 'name', u.full_name, 'startedAt', sh.started_at, 'endedAt', sh.ended_at,
@@ -340,7 +340,7 @@ BEGIN
                         'note', sh.end_note, 'endedBySomeoneElse', sh.ended_by IS NOT NULL AND sh.ended_by <> sh.user_id)
                         ORDER BY sh.started_at DESC)
                     FROM (SELECT * FROM core.staff_shifts s WHERE s.branch_id = p_branch_id
-                            AND (s.started_at AT TIME ZONE v_tz)::date BETWEEN p_from AND p_to
+                            AND s.started_at >= p_from::timestamp AT TIME ZONE v_tz AND s.started_at < (p_to + 1)::timestamp AT TIME ZONE v_tz
                           ORDER BY s.started_at DESC LIMIT 300) sh JOIN core.users u ON u.id = sh.user_id), '[]'));
 END $$;
 
@@ -360,24 +360,36 @@ BEGIN
         WITH br AS (SELECT id, timezone, call_escalate_seconds FROM core.branches WHERE id = ANY (v_branches)),
         sess AS (
             SELECT s.* FROM core.table_sessions s JOIN br ON br.id = s.branch_id
-             WHERE s.waiter_id IS NOT NULL AND (s.opened_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to
+             WHERE s.waiter_id IS NOT NULL AND s.opened_at >= p_from::timestamp AT TIME ZONE br.timezone AND s.opened_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
         ), calls AS (
             SELECT q.*, br.call_escalate_seconds AS target FROM core.service_requests q JOIN br ON br.id = q.branch_id
-             WHERE (q.created_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to
+             WHERE q.created_at >= p_from::timestamp AT TIME ZONE br.timezone AND q.created_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
         ), shifts AS (
             SELECT sh.* FROM core.staff_shifts sh JOIN br ON br.id = sh.branch_id
-             WHERE (sh.started_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to
+             WHERE sh.started_at >= p_from::timestamp AT TIME ZONE br.timezone AND sh.started_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
         ), people AS (
             SELECT DISTINCT x.uid FROM (
                 SELECT waiter_id AS uid FROM sess UNION SELECT assigned_to FROM calls WHERE assigned_to IS NOT NULL
                 UNION SELECT acknowledged_by FROM calls WHERE acknowledged_by IS NOT NULL UNION SELECT user_id FROM shifts) x
+        ), on_shift AS (
+            SELECT user_id, sum(extract(epoch FROM coalesce(ended_at, now()) - started_at)) AS secs FROM shifts GROUP BY 1
+        ), served AS (
+            SELECT waiter_id, count(*) AS n FROM sess GROUP BY 1
+        ), seated AS (
+            SELECT sess.waiter_id, count(*) AS n FROM sess JOIN core.session_guests g ON g.session_id = sess.id GROUP BY 1
+        ), ordered AS (
+            SELECT sess.waiter_id, count(*) AS n FROM sess JOIN core.orders o ON o.session_id = sess.id WHERE o.status <> 'cancelled' GROUP BY 1
+        ), sold AS (
+            SELECT sess.waiter_id, sum(b.total) AS total FROM sess JOIN core.bills b ON b.session_id = sess.id WHERE b.status = 'paid' GROUP BY 1
+        ), rated AS (
+            SELECT sess.waiter_id, round(avg(rv.rating), 2) AS rating, count(*) AS n FROM core.reviews rv JOIN sess ON sess.id = rv.session_id GROUP BY 1
         ), rows AS (
             SELECT u.id, u.full_name, r.name AS role_name,
-                round(coalesce((SELECT sum(extract(epoch FROM coalesce(ended_at, now()) - started_at)) FROM shifts WHERE user_id = u.id), 0) / 3600, 1) AS hours,
-                (SELECT count(*) FROM sess WHERE waiter_id = u.id) AS tables,
-                (SELECT count(*) FROM core.session_guests g JOIN sess ON sess.id = g.session_id WHERE sess.waiter_id = u.id) AS guests,
-                (SELECT count(*) FROM core.orders o JOIN sess ON sess.id = o.session_id WHERE sess.waiter_id = u.id AND o.status <> 'cancelled') AS orders,
-                (SELECT coalesce(sum(b.total), 0) FROM core.bills b JOIN sess ON sess.id = b.session_id WHERE sess.waiter_id = u.id AND b.status = 'paid') AS sales,
+                round(coalesce(on_shift.secs, 0) / 3600, 1) AS hours,
+                coalesce(served.n, 0) AS tables,
+                coalesce(seated.n, 0) AS guests,
+                coalesce(ordered.n, 0) AS orders,
+                coalesce(sold.total, 0) AS sales,
                 (SELECT count(*) FROM calls WHERE assigned_to = u.id) AS calls,
                 (SELECT count(*) FROM calls WHERE acknowledged_by = u.id) AS answered,
                 (SELECT round(avg(extract(epoch FROM acknowledged_at - created_at))) FROM calls WHERE acknowledged_by = u.id) AS avg_response,
@@ -386,9 +398,11 @@ BEGIN
                 (SELECT count(*) FROM calls WHERE assigned_to = u.id
                     AND NOT coalesce(acknowledged_by = u.id AND acknowledged_at - created_at <= make_interval(secs => target), false)
                     AND (acknowledged_at IS NOT NULL OR now() - created_at > make_interval(secs => target))) AS missed,
-                (SELECT round(avg(rv.rating), 2) FROM core.reviews rv JOIN sess ON sess.id = rv.session_id WHERE sess.waiter_id = u.id) AS rating,
-                (SELECT count(*) FROM core.reviews rv JOIN sess ON sess.id = rv.session_id WHERE sess.waiter_id = u.id) AS reviews
+                rated.rating,
+                coalesce(rated.n, 0) AS reviews
               FROM people p JOIN core.users u ON u.id = p.uid JOIN core.roles r ON r.code = u.role_code
+              LEFT JOIN on_shift ON on_shift.user_id = u.id LEFT JOIN served ON served.waiter_id = u.id LEFT JOIN seated ON seated.waiter_id = u.id
+              LEFT JOIN ordered ON ordered.waiter_id = u.id LEFT JOIN sold ON sold.waiter_id = u.id LEFT JOIN rated ON rated.waiter_id = u.id
         )
         SELECT jsonb_build_object(
             'from', p_from, 'to', p_to,
@@ -399,7 +413,7 @@ BEGIN
                 'onTime', (SELECT count(*) FROM calls WHERE acknowledged_at - created_at <= make_interval(secs => target)),
                 'unassignedTables', (SELECT count(*) FROM core.table_sessions s JOIN br ON br.id = s.branch_id
                                       WHERE s.waiter_id IS NULL AND s.status = 'closed'
-                                        AND (s.opened_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to),
+                                        AND s.opened_at >= p_from::timestamp AT TIME ZONE br.timezone AND s.opened_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone),
                 'hours', (SELECT coalesce(sum(hours), 0) FROM rows)),
             'people', coalesce((SELECT jsonb_agg(jsonb_build_object(
                     'userId', id, 'name', full_name, 'roleName', role_name, 'hours', hours, 'tables', tables, 'guests', guests,

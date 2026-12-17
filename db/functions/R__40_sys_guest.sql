@@ -14,8 +14,9 @@ LANGUAGE sql STABLE
 SET search_path = pg_catalog, pg_temp
 AS $$
     SELECT CASE
+        WHEN core.service_stopped(p_tenant.id) THEN 'service_stopped'
         WHEN p_tenant.status <> 'active' THEN 'restaurant_unavailable'
-        WHEN p_tenant.plan_expires_at IS NOT NULL AND p_tenant.plan_expires_at < now() THEN 'restaurant_unavailable'
+        WHEN core.plan_state(p_tenant) = 'ended' THEN 'restaurant_unavailable'
         WHEN NOT p_branch.is_active OR p_branch.archived_at IS NOT NULL THEN 'branch_closed'
         WHEN NOT p_table.is_active OR p_table.archived_at IS NOT NULL THEN 'table_unavailable'
     END
@@ -41,6 +42,7 @@ BEGIN
     SELECT * INTO v_b  FROM core.branches WHERE id = v_t.branch_id;
     SELECT * INTO v_tn FROM core.tenants  WHERE id = v_t.tenant_id;
     RETURN jsonb_build_object(
+        'tenantId', v_tn.id,          -- for the API only, never sent to the guest
         'restaurantName', v_tn.name, 'brandColor', v_tn.brand_color, 'logoUrl', v_tn.logo_url,
         'branchName', v_b.name, 'tableLabel', v_t.label,
         'unavailableReason', sys._accepting(v_tn, v_b, v_t));

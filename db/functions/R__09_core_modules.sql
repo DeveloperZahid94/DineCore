@@ -27,6 +27,34 @@ AS $$
     LEFT JOIN core.subscription_plans p ON p.id = t.plan_id
 $$;
 
+-- ---- how long a plan lasts -------------------------------------------------
+-- A paid plan keeps working for 7 days after the paid period, so one late
+-- payment does not stop a busy restaurant. The free trial has no extra days.
+CREATE OR REPLACE FUNCTION core.plan_is_paid(p_plan uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$ SELECT coalesce((SELECT price_monthly > 0 OR price_yearly > 0 FROM core.subscription_plans WHERE id = p_plan), false) $$;
+
+-- ok | ending (7 days or less) | grace (paid period over, still working) | ended (no new orders)
+CREATE OR REPLACE FUNCTION core.plan_state(t core.tenants) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT CASE WHEN t.plan_expires_at IS NULL OR t.plan_expires_at > now() + interval '7 days' THEN 'ok'
+                WHEN t.plan_expires_at > now() THEN 'ending'
+                WHEN core.plan_is_paid(t.plan_id) AND t.plan_expires_at > now() - interval '7 days' THEN 'grace'
+                ELSE 'ended' END
+$$;
+
+-- Paused by the platform, alone or with everyone (maintenance): V030.
+CREATE OR REPLACE FUNCTION core.service_stopped(p_tenant uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT EXISTS (SELECT 1 FROM core.platform_notices WHERE cancelled_at IS NULL AND stops_at <= now() AND (ends_at IS NULL OR ends_at > now())
+                      AND (tenant_id IS NULL OR tenant_id = p_tenant))
+$$;
+
 -- The current request's tenant.
 CREATE OR REPLACE FUNCTION core.module_on(p_code text) RETURNS boolean
 LANGUAGE sql STABLE

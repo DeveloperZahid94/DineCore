@@ -54,7 +54,7 @@ export class QrPage implements OnInit {
       this.info.set(info);
       if (info.brandColor) document.documentElement.style.setProperty('--dc-brand', info.brandColor);
       if (info.unavailableReason) {
-        this.error.set(REASONS[info.unavailableReason] ?? 'This table is not accepting orders right now.');
+        this.error.set(info.unavailableMessage ?? REASONS[info.unavailableReason] ?? 'This table is not accepting orders right now.');
         return;
       }
       await this.guest.join(this.token());

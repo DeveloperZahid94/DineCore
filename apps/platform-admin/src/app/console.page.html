@@ -2,6 +2,7 @@
   <div class="brand"><span class="mark" aria-hidden="true"><dc-icon name="shield" [size]="18" /></span><strong>DineCore Platform</strong></div>
   <div class="me">
     <span class="who"><span class="avatar">{{ (auth.admin()?.fullName ?? '?').charAt(0) }}</span><span class="dc-faint">{{ auth.admin()?.email }}</span></span>
+    <a class="dc-btn dc-btn--sm" routerLink="/change-password" aria-label="Change password"><dc-icon name="key" [size]="15" /><span class="wide">Change password</span></a>
     <button type="button" class="dc-btn dc-btn--sm" (click)="signOut()"><dc-icon name="logout" [size]="15" />Sign out</button>
   </div>
 </header>
@@ -106,7 +107,7 @@
                     <span class="dc-badge" [class]="'dc-badge ' + subBadge[t.subscriptionStatus]">{{ subLabel[t.subscriptionStatus] }}</span>
                     <br /><span class="dc-faint">{{ t.planName }} · {{ t.billingCycle }}</span>
                     @if (t.cancelAtPeriodEnd) { <br /><span class="pa-warning-text small">ends {{ t.planExpiresAt | date: 'mediumDate' }}</span> }
-                    @else if (t.planExpiresAt) { <br /><span class="dc-faint small">paid to {{ t.planExpiresAt | date: 'mediumDate' }}</span> }
+                    @else if (t.planExpiresAt) { <br /><span class="small" [class]="past(t.planExpiresAt) ? 'small pa-danger-text' : 'small dc-faint'">{{ t.subscriptionStatus === 'trialing' ? 'trial' : 'paid' }} {{ past(t.planExpiresAt) ? 'ended' : 'to' }} {{ t.planExpiresAt | date: 'mediumDate' }}</span> }
                   </td>
                   <td class="num" [class.pa-danger-text]="t.overdue">
                     <strong>{{ money(t.openBalance, t.balanceCurrency) }}</strong>
@@ -122,11 +123,7 @@
             </tbody>
           </table>
         </div>
-        <footer class="pager">
-          <span class="dc-faint">{{ total() === 0 ? 0 : offset() + 1 }}–{{ offset() + tenants().length }} of {{ total() }}</span>
-          <button class="dc-btn dc-btn--sm" type="button" [disabled]="offset() === 0" (click)="page(-1)"><dc-icon name="arrowRight" [size]="14" class="flip" />Previous</button>
-          <button class="dc-btn dc-btn--sm" type="button" [disabled]="offset() + tenants().length >= total()" (click)="page(1)">Next<dc-icon name="arrowRight" [size]="14" /></button>
-        </footer>
+        <dc-pager [total]="total()" [page]="tenantPage()" [pageSize]="pageSize" [sizes]="[]" label="Restaurant pages" (pageChange)="goTenants($event)" />
       </section>
     }
 
@@ -137,6 +134,14 @@
     @case ('plans') {
       <dc-plans [plans]="plans()" (changed)="refreshAll()" />
     }
+
+    @case ('sql') { <dc-sql-editor /> }
+
+    @case ('backups') { <dc-backups /> }
+
+    @case ('migrations') { <dc-migrations /> }
+
+    @case ('notices') { <dc-notices /> }
 
     @case ('audit') {
       <section class="dc-card dc-card--flush">
@@ -157,6 +162,7 @@
             </tbody>
           </table>
         </div>
+        <dc-pager [total]="auditTotal()" [page]="auditPage()" [pageSize]="pageSize" [sizes]="[]" label="Audit log pages" (pageChange)="goAudit($event)" />
       </section>
     }
   }

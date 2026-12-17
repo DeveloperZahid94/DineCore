@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { IconComponent } from './icon.component';
-import { pageCount, pageWindow } from './pager';
+import { PAGE_SIZE, pageCount, pageWindow } from './pager';
 
 /**
  * Page controls for long lists: "Showing 51–100 of 1,234", previous / next,
@@ -60,7 +60,7 @@ export class PagerComponent {
   readonly total = input.required<number>();
   readonly page = input.required<number>();
   readonly pageSize = input.required<number>();
-  readonly sizes = input<number[]>([25, 50, 100]);
+  readonly sizes = input<number[]>([PAGE_SIZE, 25, 50, 100]);
   readonly label = input('Pages');
   readonly pageChange = output<number>();
   readonly sizeChange = output<number>();

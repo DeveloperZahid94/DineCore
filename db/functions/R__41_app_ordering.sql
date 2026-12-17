@@ -254,8 +254,14 @@ BEGIN
     SELECT * INTO v_b   FROM core.branches WHERE id = v_s.branch_id;
     SELECT * INTO v_tn  FROM core.tenants  WHERE id = v_s.tenant_id;
     SELECT * INTO v_tbl FROM core.tables   WHERE id = v_s.table_id;
-    IF v_tn.status <> 'active' OR (v_tn.plan_expires_at IS NOT NULL AND v_tn.plan_expires_at < now())
-       OR NOT v_b.is_active OR v_b.archived_at IS NOT NULL THEN
+    IF core.service_stopped(v_tn.id) THEN
+        RAISE EXCEPTION 'The service is paused right now' USING ERRCODE = 'DC422', HINT = 'service_stopped';
+    END IF;
+    IF core.plan_state(v_tn) = 'ended' THEN
+        IF p_user_id IS NULL THEN RAISE EXCEPTION 'The restaurant is not accepting orders right now' USING ERRCODE = 'DC422', HINT = 'not_accepting'; END IF;
+        RAISE EXCEPTION 'Your DineCore plan has ended, so new orders are paused. Open bills can still be paid.' USING ERRCODE = 'DC422', HINT = 'plan_ended';
+    END IF;
+    IF v_tn.status <> 'active' OR NOT v_b.is_active OR v_b.archived_at IS NOT NULL THEN
         RAISE EXCEPTION 'The restaurant is not accepting orders right now' USING ERRCODE = 'DC422', HINT = 'not_accepting';
     END IF;
 

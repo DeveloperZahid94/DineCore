@@ -55,8 +55,8 @@
               </div>
             </div>
             <div class="plan"><span class="dc-badge dc-badge--brand">{{ tn.plan_name }}</span>
-              <span class="dc-faint">Up to {{ tn.max_branches }} branches · {{ tn.max_tables }} tables · {{ tn.max_staff }} staff
-                @if (tn.plan_expires_at) { · renews {{ tn.plan_expires_at.slice(0, 10) }} }</span></div>
+              <span class="dc-faint">{{ tn.used_branches }} of {{ tn.max_branches }} branches · {{ tn.used_tables }} of {{ tn.max_tables }} tables · {{ tn.used_staff }} of {{ tn.max_staff }} staff used
+                @if (tn.plan_expires_at) { · until {{ tn.plan_expires_at.slice(0, 10) }} }</span></div>
             <div class="actions"><button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving() || uploading()"><dc-icon name="save" [size]="16" />Save restaurant</button></div>
           </form>
 
@@ -133,7 +133,7 @@
         @if (!allBranches()) { <div class="dc-skeleton" style="height: 160px; margin: 16px"></div> }
         @else {
           <ul class="rows">
-            @for (br of allBranches(); track br.id; let i = $index) {
+            @for (br of branchPage.items(); track br.id; let i = $index) {
               <li dcReveal [dcRevealIndex]="i">
                 <span class="dc-icon-tile"><dc-icon name="store" [size]="18" /></span>
                 <div class="who"><strong>{{ br.name }}</strong><span class="dc-faint">{{ br.city || '—' }} · {{ br.timezone }}</span></div>
@@ -146,6 +146,7 @@
               </li>
             }
           </ul>
+          <dc-pages [of]="branchPage" label="Branch pages" />
         }
       </div>
     }

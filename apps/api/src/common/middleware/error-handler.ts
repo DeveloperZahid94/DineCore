@@ -43,7 +43,7 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
       'internal_error',
       'Something went wrong. Please try again.',
     );
-  } else if (appError.status >= 500) {
+  } else if (appError.status >= 500 && appError.code !== 'service_stopped') {
     req.log.error({ err }, appError.message);
   }
 

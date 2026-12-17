@@ -686,7 +686,7 @@ BEGIN
             'sales', CASE WHEN core.has_permission('report.read') THEN
                         (SELECT coalesce(sum(b.total), 0) FROM core.bills b JOIN core.branches br ON br.id = b.branch_id
                           WHERE b.branch_id = ANY (v_branches) AND b.status = 'paid'
-                            AND (b.paid_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to)::text END,
+                            AND b.paid_at >= p_from::timestamp AT TIME ZONE br.timezone AND b.paid_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone)::text END,
             'byCategory', coalesce((SELECT jsonb_agg(jsonb_build_object('name', c.name, 'amount', x.amt::text, 'count', x.n)
                                     ORDER BY x.amt DESC)
                                 FROM (SELECT category_id, sum(amount) AS amt, count(*) AS n FROM r GROUP BY 1) x

@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { DatePipe } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
-import { IconComponent, MoneyPipe } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, PagesComponent, paged } from '@dinecore/ui';
 import { API_URL, BranchStore, RealtimeService, ToastService } from '@dinecore/web-core';
 import { TenantFormat, opsError } from '../orders/ops-shared';
 import { money, relativeTime } from '../dashboard/shared/format';
@@ -29,7 +29,7 @@ type Metric = 'hours' | 'orders' | 'tables' | 'sales';
 /** A staff member's own numbers: today, this month day by day, rewards, leave, messages. */
 @Component({
   selector: 'dc-my-overview',
-  imports: [IconComponent, MoneyPipe, DatePipe, ColumnChartComponent],
+  imports: [IconComponent, MoneyPipe, DatePipe, ColumnChartComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (d(); as d) {
@@ -39,7 +39,7 @@ type Metric = 'hours' | 'orders' | 'tables' | 'sales';
             @if (unread().length) { <span class="count">{{ unread().length }} new</span> }</h2>
             @if (unread().length > 1) { <button type="button" class="dc-btn dc-btn--sm" (click)="read(unreadIds())">Mark all read</button> }</header>
           <ul>
-            @for (m of shownMessages(); track m.id) {
+            @for (m of messages.items(); track m.id) {
               <li [class.new]="!m.read">
                 <span class="av" aria-hidden="true">{{ m.from.charAt(0) }}</span>
                 <div class="mb">
@@ -50,6 +50,7 @@ type Metric = 'hours' | 'orders' | 'tables' | 'sales';
               </li>
             }
           </ul>
+          <dc-pages [of]="messages" label="Message pages" />
           @if (d.messages.length > 3 && !allMessages()) { <button type="button" class="more" (click)="allMessages.set(true)">Show older messages</button> }
         </section>
       }
@@ -92,7 +93,7 @@ type Metric = 'hours' | 'orders' | 'tables' | 'sales';
               <thead><tr><th scope="col">Day</th><th scope="col" class="num">Hours</th><th scope="col" class="num">Tables</th>
                 <th scope="col" class="num">Orders</th><th scope="col" class="num">Sales</th></tr></thead>
               <tbody>
-                @for (x of reversedDays(); track x.day) {
+                @for (x of days.items(); track x.day) {
                   <tr [class.idle]="!x.hours && !x.orders">
                     <td>{{ x.day | date: 'EEE d' }}@if (x.onLeave) { <span class="leave-tag">on leave</span> }</td>
                     <td class="num">{{ x.hours ? hours(x.hours) : '—' }}</td><td class="num">{{ x.tables || '—' }}</td>
@@ -103,6 +104,7 @@ type Metric = 'hours' | 'orders' | 'tables' | 'sales';
               </tbody>
             </table>
           </div>
+          <dc-pages [of]="days" label="Day pages" />
         </details>
       </section>
 
@@ -118,11 +120,12 @@ type Metric = 'hours' | 'orders' | 'tables' | 'sales';
             </dl>
           }
           <ul class="bonus">
-            @for (b of d.rewards.bonuses; track b.at) {
+            @for (b of bonuses.items(); track b.at) {
               <li><span class="amt">+{{ minor(b.amount) | money: fmt.currency() : fmt.locale() }}</span>
                 <span class="t">{{ b.note || 'Bonus' }}<small>{{ b.at | date: 'd MMM' }}@if (b.by) { · from {{ b.by }} }</small></span></li>
             } @empty { <li class="dc-faint none">No bonuses yet this year. Great service and 5-star reviews count!</li> }
           </ul>
+          <dc-pages [of]="bonuses" label="Bonus pages" />
         </section>
 
         @if (modules.has('payroll')) {
@@ -227,7 +230,10 @@ export class MyOverviewComponent {
     const all = this.d()?.messages ?? [];
     return this.allMessages() ? all : all.filter((m, i) => !m.read || i < 3).slice(0, Math.max(3, this.unread().length));
   });
+  protected readonly messages = paged(() => this.shownMessages());
   protected readonly reversedDays = computed(() => [...(this.d()?.daily ?? [])].reverse());
+  protected readonly days = paged(() => this.reversedDays());
+  protected readonly bonuses = paged(() => this.d()?.rewards.bonuses);
   protected readonly points = computed<ChartPoint[]>(() => (this.d()?.daily ?? []).map((x) => {
     const m = this.metric();
     const value = m === 'sales' ? toMinor(x.sales) / 100 : m === 'hours' ? Math.round(x.hours * 10) / 10 : x[m];

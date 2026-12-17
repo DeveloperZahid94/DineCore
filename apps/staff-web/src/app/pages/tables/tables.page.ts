@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { IconComponent, RevealDirective, SheetComponent, SpotlightDirective } from '@dinecore/ui';
+import { IconComponent, PagesComponent, RevealDirective, SheetComponent, SpotlightDirective, paged, type Paged } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage } from '@dinecore/web-core';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { PrintIsolationComponent } from './print-isolation.component';
@@ -28,7 +28,7 @@ type Confirm =
 
 @Component({
   selector: 'dc-tables-page',
-  imports: [FormsModule, SheetComponent, ConfirmComponent, PrintIsolationComponent, IconComponent, SpotlightDirective, RevealDirective, FloorPlanComponent],
+  imports: [FormsModule, SheetComponent, ConfirmComponent, PrintIsolationComponent, IconComponent, SpotlightDirective, RevealDirective, FloorPlanComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './tables.page.html',
   styleUrl: './tables.page.scss',
@@ -86,6 +86,12 @@ export class TablesPage {
     for (const t of this.floor()?.tables ?? []) m.set(t.areaId, [...(m.get(t.areaId) ?? []), t]);
     return m;
   });
+  private readonly areaPages = new Map<string, Paged<TableRow>>();
+  protected areaPage(id: string) {
+    let p = this.areaPages.get(id);
+    if (!p) this.areaPages.set(id, (p = paged(() => this.byArea().get(id))));
+    return p;
+  }
   /** Tables where guests may play games while they wait. */
   protected readonly gamesOn = computed(() => (this.floor()?.tables ?? []).filter((t) => t.gamesAllowed).length);
   protected readonly gamesBusy = signal(false);

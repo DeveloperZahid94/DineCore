@@ -43,7 +43,7 @@ h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-family: var(-
 
 @media (max-width: 960px) { .bento { grid-template-columns: 1fr; } }
 @media (max-width: 640px) {
-  .who .dc-faint { display: none; }
+  .who .dc-faint, .me .wide { display: none; }
   .tabs-row .new { width: 100%; }
   .stats { grid-template-columns: 1fr 1fr; gap: var(--dc-space-3); }
   .dc-stat { padding: var(--dc-space-4); }

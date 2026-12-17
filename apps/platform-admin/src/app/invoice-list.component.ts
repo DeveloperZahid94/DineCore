@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { IconComponent } from '@dinecore/ui';
+import { IconComponent, PagesComponent, paged } from '@dinecore/ui';
 import { ToastService, errorMessage } from '@dinecore/web-core';
 import { METHOD_LABEL, PlatformApi, invoiceBadge, money, type Invoice, type PaymentMethod } from './platform-api';
 
@@ -10,7 +10,7 @@ type Action = { kind: 'pay' | 'void'; invoice: Invoice };
 /** Invoice table with Remind / Record payment / Void. Used by the Billing tab and the restaurant sheet. */
 @Component({
   selector: 'dc-invoice-list',
-  imports: [IconComponent, DatePipe, FormsModule],
+  imports: [IconComponent, DatePipe, FormsModule, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { '[class.compact]': 'compact()' },
   template: `
@@ -58,7 +58,7 @@ type Action = { kind: 'pay' | 'void'; invoice: Invoice };
           </tr>
         </thead>
         <tbody>
-          @for (i of invoices(); track i.id) {
+          @for (i of rows.items(); track i.id) {
             <tr [class.late]="i.overdue">
               <td data-label="Invoice"><div class="cell"><strong class="pa-mono nowrap">{{ i.number }}</strong><br /><span class="dc-faint small">{{ i.planCode }} · {{ i.billingCycle }}</span></div></td>
               @if (showTenant()) {
@@ -95,6 +95,7 @@ type Action = { kind: 'pay' | 'void'; invoice: Invoice };
         </tbody>
       </table>
     </div>
+    <dc-pages [of]="rows" label="Invoice pages" />
   `,
   styles: `
     :host { display: flex; flex-direction: column; gap: var(--dc-space-3); min-width: 0; }
@@ -131,6 +132,7 @@ export class InvoiceListComponent {
   private readonly toast = inject(ToastService);
 
   readonly invoices = input.required<Invoice[]>();
+  protected readonly rows = paged(() => this.invoices());
   readonly showTenant = input(false);
   readonly emptyText = input('No invoices yet');
   /** Hide period and reminder columns (narrow cards). */

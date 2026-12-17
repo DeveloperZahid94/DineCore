@@ -81,7 +81,7 @@
           }
         </ul>
         @if (visible().length > 10) {
-          <dc-pager [total]="visible().length" [page]="page()" [pageSize]="pageSize()" [sizes]="[10, 25, 50]" label="Staff pages"
+          <dc-pager [total]="visible().length" [page]="page()" [pageSize]="pageSize()" label="Staff pages"
                     (pageChange)="page.set($event)" (sizeChange)="setPageSize($event)" />
         }
       }

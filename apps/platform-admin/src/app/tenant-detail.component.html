@@ -56,8 +56,9 @@
           <section class="pa-section">
             <h3><dc-icon name="history" [size]="16" />Platform history</h3>
             <ul class="history">
-              @for (h of t.history; track $index) { <li><span>{{ actionLabel(h.action) }}</span><span class="dc-faint">{{ h.at | date: 'medium' }}</span></li> }
+              @for (h of history.items(); track $index) { <li><span>{{ actionLabel(h.action) }}</span><span class="dc-faint">{{ h.at | date: 'medium' }}</span></li> }
             </ul>
+            <dc-pages [of]="history" label="History pages" />
           </section>
         }
       }
@@ -120,7 +121,12 @@
             }
           </div>
           <p class="pa-small">Suspended restaurants keep their data and staff can still sign in, but guests cannot start new orders.</p>
+          <div class="pa-row"><button class="dc-btn" type="button" (click)="noticing.set(true)"><dc-icon name="bell" [size]="16" />Show a message or pause everything…</button></div>
+          <p class="pa-small">For example “Your bill is unpaid”. Switch it off again in the Messages tab.</p>
         </section>
+        <dc-sheet [open]="noticing()" label="Message or pause" (closed)="noticing.set(false)">
+          @if (noticing()) { <dc-notice-form [fixed]="{ id: t.id, name: t.name }" (saved)="noticing.set(false); load()" /> }
+        </dc-sheet>
 
         @if (t.subscriptionStatus !== 'cancelled' && !t.cancelAtPeriodEnd) {
           <section class="pa-section pa-section--danger">
@@ -180,7 +186,7 @@
           <h3><dc-icon name="users" [size]="16" />Users</h3>
           <p class="pa-small">Resetting a password signs the user out everywhere and gives them a temporary password they must change at sign-in.</p>
           <ul class="users">
-            @for (u of t.users; track u.id) {
+            @for (u of users.items(); track u.id) {
               <li>
                 <div class="who">
                   <span class="avatar" aria-hidden="true">{{ u.fullName.charAt(0) }}</span>
@@ -213,6 +219,7 @@
               </li>
             }
           </ul>
+            <dc-pages [of]="users" label="User pages" />
         </section>
       }
 

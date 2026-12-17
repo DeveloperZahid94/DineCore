@@ -10,3 +10,7 @@ export * from './lib/effects.directives';
 export * from './lib/scene3d.component';
 export * from './lib/pager';
 export * from './lib/pager.component';
+export * from './lib/pages.component';
+export * from './lib/countdown';
+export * from './lib/notice-bar.component';
+export * from './lib/service-status.component';

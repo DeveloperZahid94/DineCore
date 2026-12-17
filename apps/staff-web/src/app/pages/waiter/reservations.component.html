@@ -14,7 +14,7 @@
   <div class="list">@for (i of [1, 2, 3]; track i) { <div class="dc-skeleton" style="height: 120px"></div> }</div>
 } @else {
   <ul class="list" aria-live="polite">
-    @for (r of upcoming(); track r.id; let i = $index) {
+    @for (r of upcomingPage.items(); track r.id; let i = $index) {
       <li class="dc-card res" dcSpotlight dcReveal [dcRevealIndex]="i" [class.late]="late(r)">
         <div class="r-head">
           <span class="when"><strong>{{ time(r.startsAt) }}</strong>@if (until(r)) { <span class="dc-badge" [class.dc-badge--warning]="late(r)">{{ until(r) }}</span> }</span>
@@ -42,11 +42,12 @@
       <li class="dc-empty"><span class="icon"><dc-icon name="calendar" [size]="40" /></span><strong>No bookings to come</strong><p>Add one when a guest calls — the table shows as reserved an hour before.</p></li>
     }
   </ul>
+  <dc-pages [of]="upcomingPage" label="Booking pages" />
 
   @if (done().length) {
     <h3 class="sub">Seated &amp; closed</h3>
     <ul class="list done">
-      @for (r of done(); track r.id) {
+      @for (r of donePage.items(); track r.id) {
         <li class="dc-card res small-res">
           <div class="r-head">
             <span class="when"><strong>{{ time(r.startsAt) }}</strong> {{ r.guestName }} <span class="dc-faint">· {{ r.partySize }}</span></span>
@@ -58,6 +59,7 @@
         </li>
       }
     </ul>
+  <dc-pages [of]="donePage" label="Booking pages" />
   }
 }
 

@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, si
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { fromMinor, toMinor } from '@dinecore/domain';
-import { IconComponent, MoneyPipe } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, PagesComponent, paged } from '@dinecore/ui';
 import { API_URL, BranchStore } from '@dinecore/web-core';
 import { opsError } from '../orders/ops-shared';
 import { todayIn, money } from '../dashboard/shared/format';
@@ -23,7 +23,7 @@ type Preset = 'today' | '7d' | '30d' | 'month' | 'lastMonth' | 'custom';
 /** Where the money went: by category, supplier, method and day, with what is still owed. */
 @Component({
   selector: 'dc-expense-report',
-  imports: [FormsModule, IconComponent, MoneyPipe, ColumnChartComponent, BarListComponent],
+  imports: [FormsModule, IconComponent, MoneyPipe, ColumnChartComponent, BarListComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './expense-report.component.html',
   styleUrl: './expense-report.component.scss',
@@ -45,6 +45,7 @@ export class ExpenseReportComponent {
   protected readonly to = signal('');
   protected readonly branchId = signal<string>('current');
   protected readonly report = signal<Report | null>(null);
+  protected readonly suppliers = paged(() => this.report()?.bySupplier, () => this.branchId());
   protected readonly loading = signal(false);
   protected readonly error = signal('');
   private seq = 0;

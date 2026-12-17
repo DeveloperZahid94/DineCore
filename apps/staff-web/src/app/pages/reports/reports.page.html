@@ -84,13 +84,14 @@
             <table class="dc-table">
               <thead><tr><th scope="col">Day</th><th scope="col">Method</th><th scope="col" class="num">Payments</th><th scope="col" class="num">Amount</th><th scope="col" class="num">Reversed</th></tr></thead>
               <tbody>
-                @for (p of payments(); track p.day + p.method) {
+                @for (p of paymentsPage.items(); track p.day + p.method) {
                   <tr><td>{{ p.day }}</td><td class="cap">{{ p.method }}</td><td class="num">{{ p.count }}</td><td class="num">{{ fmt(p.amount) }}</td>
                     <td class="num">{{ p.reversedCount ? p.reversedCount + ' · ' + fmt(p.reversedAmount) : '—' }}</td></tr>
                 }
               </tbody>
             </table>
           </div>
+          <dc-pages [of]="paymentsPage" label="Payment pages" />
         }
       </article>
     </div>
@@ -135,7 +136,7 @@
             <button type="button" [class.on]="reviewFilter() === 'comments'" (click)="reviewFilter.set('comments')">With comments</button>
           </div>
           <ul class="rv-list">
-            @for (r of shownReviews(); track r.id) {
+            @for (r of reviewsPage.items(); track r.id) {
               <li [class.low]="r.rating <= 2">
                 <div class="rv-head">
                   <span class="rv-stars sm">@for (n of [1, 2, 3, 4, 5]; track n) { <dc-icon name="star" [size]="15" [filled]="n <= r.rating" /> }</span>
@@ -154,6 +155,7 @@
               <li class="dc-faint">Nothing to show for this filter.</li>
             }
           </ul>
+          <dc-pages [of]="reviewsPage" label="Review pages" />
         }
       </article>
     }

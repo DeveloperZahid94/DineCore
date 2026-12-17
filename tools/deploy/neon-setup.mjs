@@ -3,10 +3,13 @@
  * One-time preparation of a Neon project for DineCore. Run on your own computer:
  *   node tools/deploy/neon-setup.mjs
  *
- * Asks for the Neon connection string, then creates the same three least-privilege
+ * Asks for the Neon connection string, then creates the same least-privilege
  * roles as db/bootstrap/00_roles.sql, with fresh random passwords, for the
  * database named in that string (it must be empty). Also generates the production signing and encryption keys.
  * Tables are NOT created here: CI applies the migrations.
+ *
+ *   node tools/deploy/neon-setup.mjs --add-sql-role
+ * For a project prepared before the SQL editor existed: only adds its restricted role.
  *
  * Results go to var/deploy/ (git-ignored). Refuses to run twice, because new
  * keys would sign everybody out and make stored provider secrets unreadable.
@@ -25,7 +28,8 @@ function fail(msg) {
   console.error(`\n${msg}`);
   process.exit(1);
 }
-if (existsSync(envFile)) fail(`Already set up: ${envFile} exists. Delete it only if you really want new passwords and keys.`);
+const addSqlRole = process.argv.includes('--add-sql-role');
+if (existsSync(envFile) && !addSqlRole) fail(`Already set up: ${envFile} exists. Delete it only if you really want new passwords and keys.`);
 
 let input = process.env.NEON_URL;
 if (!input) {
@@ -56,6 +60,19 @@ const run = async (url, work) => {
     await c.end();
   }
 };
+const SQL_ROLE = ['CREATE ROLE dinecore_sql NOLOGIN NOCREATEDB NOCREATEROLE', 'GRANT dinecore_sql TO dinecore_owner'];
+if (addSqlRole) {
+  try {
+    await run(admin, async (c) => {
+      const { rowCount } = await c.query(`SELECT 1 FROM pg_roles WHERE rolname = 'dinecore_sql'`);
+      for (const q of rowCount ? SQL_ROLE.slice(1) : SQL_ROLE) await c.query(q);
+    });
+  } catch (err) {
+    fail(`Could not add the role: ${err.message}`);
+  }
+  console.log('\nThe SQL editor role is ready.');
+  process.exit(0);
+}
 const password = () => randomBytes(30).toString('base64url');
 const owner = password();
 const app = password();
@@ -63,7 +80,7 @@ const app = password();
 try {
   await run(admin, async (c) => {
     const { rows } = await c.query(
-      `SELECT (SELECT count(*)::int FROM pg_roles WHERE rolname IN ('dinecore_owner','dinecore_exec','dinecore_app')) AS roles,
+      `SELECT (SELECT count(*)::int FROM pg_roles WHERE rolname IN ('dinecore_owner','dinecore_exec','dinecore_sql','dinecore_app')) AS roles,
               (SELECT count(*)::int FROM pg_class k JOIN pg_namespace n ON n.oid = k.relnamespace
                 WHERE n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema') AS objects`,
     );
@@ -72,6 +89,7 @@ try {
     await c.query(`CREATE ROLE dinecore_exec NOLOGIN NOCREATEDB NOCREATEROLE`);
     await c.query(`CREATE ROLE dinecore_app LOGIN NOCREATEDB NOCREATEROLE PASSWORD ${c.escapeLiteral(app)}`);
     await c.query(`GRANT dinecore_exec TO dinecore_owner`);
+    for (const q of SQL_ROLE) await c.query(q);
     await c.query(`ALTER ROLE dinecore_app SET statement_timeout = '15s'`);
     await c.query(`ALTER ROLE dinecore_app SET idle_in_transaction_session_timeout = '30s'`);
     // Neon keeps its own record of who owns a database, so ownership stays as it is

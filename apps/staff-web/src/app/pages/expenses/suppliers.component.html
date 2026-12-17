@@ -26,7 +26,7 @@
       <p>Add the people you buy from on credit or pay in advance: vegetable seller, gas agency, butcher…</p></div>
   } @else {
     <ul class="sups">
-      @for (s of visible(); track s.id) {
+      @for (s of shown.items(); track s.id) {
         <li>
           <button type="button" class="main" (click)="openLedger(s)" [attr.aria-label]="'Open statement for ' + s.name">
             <span class="av" aria-hidden="true">{{ s.name.charAt(0).toUpperCase() }}</span>
@@ -45,6 +45,7 @@
         </li>
       }
     </ul>
+    <dc-pages [of]="shown" label="Supplier pages" />
   }
 </div>
 
@@ -106,7 +107,7 @@
         @if (l.open.length) {
           <h3 class="sub">Open bills</h3>
           <ul class="open">
-            @for (o of l.open; track o.id) {
+            @for (o of openBills.items(); track o.id) {
               <li><button type="button" (click)="openExpense.emit(o.id)">
                 <span><strong>{{ minor(o.due) | money: currency() : locale() }}</strong> owed of {{ minor(o.amount) | money: currency() : locale() }}
                   <small>{{ o.date }}@if (o.reference) { · No. {{ o.reference }} }@if (o.description) { · {{ o.description }} }@if (o.dueDate) { · pay by {{ o.dueDate }} }</small></span>
@@ -114,12 +115,13 @@
               </button></li>
             }
           </ul>
+          <dc-pages [of]="openBills" label="Open bill pages" />
         }
 
         <h3 class="sub">History</h3>
         @if (!l.entries.length) { <p class="dc-faint small">Nothing yet.</p> }
         <ul class="hist">
-          @for (en of l.entries; track en.id + en.type) {
+          @for (en of history.items(); track en.id + en.type) {
             <li [class.void]="en.voided" class="t-{{ en.type }}">
               <span class="d">{{ en.date }}</span>
               <span class="w">

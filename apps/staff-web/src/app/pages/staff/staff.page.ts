@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, u
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { staffInviteSchema } from '@dinecore/contracts';
-import { IconComponent, PagerComponent, RevealDirective, SheetComponent } from '@dinecore/ui';
+import { IconComponent, PagerComponent, RevealDirective, SheetComponent, PAGE_SIZE } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage, fieldErrors } from '@dinecore/web-core';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { relativeTime } from '../dashboard/shared/format';
@@ -58,7 +58,7 @@ export class StaffPage {
   });
   /** Paged on screen (staff lists are small, so they load at once and search is instant). */
   protected readonly page = signal(1);
-  protected readonly pageSize = signal(25);
+  protected readonly pageSize = signal(PAGE_SIZE);
   protected readonly paged = computed(() => {
     const start = (this.page() - 1) * this.pageSize();
     return this.visible().slice(start, start + this.pageSize());

@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
+import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import { rateLimit } from 'express-rate-limit';
 import { pinoHttp } from 'pino-http';
@@ -27,6 +29,8 @@ import { serviceRoutes } from './modules/service/service.routes';
 import { payrollRoutes } from './modules/payroll/payroll.routes';
 import { publicRoutes } from './modules/public/public.routes';
 import { platformRoutes } from './modules/platform/platform.routes';
+import type { ServiceGate } from './modules/platform/service-gate';
+import { MigrationsService } from './modules/platform/migrations.service';
 
 export interface AppDeps {
   env: Env;
@@ -36,9 +40,10 @@ export interface AppDeps {
   mailer: Mailer;
   media: MediaStore;
   ai?: AiService;
+  gate: ServiceGate;
 }
 
-export function createApp({ env, db, tokens, logger, mailer, media, ai }: AppDeps) {
+export function createApp({ env, db, tokens, logger, mailer, media, ai, gate }: AppDeps) {
   const app = express();
   const production = env.NODE_ENV === 'production';
 
@@ -89,7 +94,8 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai }: AppDep
       maxAge: 600,
     }),
   );
-  app.use(rateLimit({ windowMs: 60_000, limit: 600, standardHeaders: 'draft-8', legacyHeaders: false }));
+  app.use(compression());
+  app.use(rateLimit({ windowMs: 60_000, limit: production ? 600 : 6000, standardHeaders: 'draft-8', legacyHeaders: false }));
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 
@@ -104,9 +110,9 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai }: AppDep
     // Strict in production; generous locally, where every test and every tab shares one IP.
     credentialLimit: production ? 20 : 500,
   }));
-  api.use('/public', publicRoutes(db, ai));
+  api.use('/public', publicRoutes(db, gate, ai));
   if (env.PLATFORM_MFA_KEY) {
-    api.use('/platform', platformRoutes(db, tokens, mailer, {
+    api.use('/platform', platformRoutes(db, tokens, mailer, gate, new MigrationsService(db, logger, resolve(process.cwd(), 'db'), env.DATABASE_MIGRATION_URL), {
       mfaKey: env.PLATFORM_MFA_KEY,
       corsOrigins: env.CORS_ORIGINS,
       secureCookies: production,
@@ -117,6 +123,11 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai }: AppDep
 
   // Everything below requires a valid staff access token.
   api.use(authenticate(tokens));
+  api.get('/service', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await gate.status(req.auth?.tenantId ?? null, 'staff'));
+  });
+  api.use(gate.staff);
   api.use('/branches', branchRoutes(db));
   api.use(adminRoutes({
     db, mailer, media, ai,

@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
-import { IconComponent, MoneyPipe, PagerComponent, SheetComponent } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, PagerComponent, SheetComponent, PAGE_SIZE } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, ToastService } from '@dinecore/web-core';
 import { TenantFormat, debounce, opsError } from '../orders/ops-shared';
 import { todayIn } from '../dashboard/shared/format';
@@ -55,7 +55,7 @@ export class ExpensesPage {
   protected readonly items = signal<ExpenseRow[]>([]);
   protected readonly total = signal(0);
   protected readonly page = signal(1);
-  protected readonly pageSize = signal(25);
+  protected readonly pageSize = signal(PAGE_SIZE);
   protected readonly loading = signal(false);
   protected readonly error = signal('');
   protected readonly exporting = signal(false);

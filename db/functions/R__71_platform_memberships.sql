@@ -42,7 +42,7 @@ BEGIN
                      FROM core.subscription_plans p), '[]');
 END $$;
 
--- Create or update a plan (by code). Changing limits affects new resources
+-- Update one of the four plans (by code). Changing limits affects new resources
 -- only; existing branches / tables / staff are never removed.
 CREATE OR REPLACE FUNCTION plat.plan_save(
     p_code text, p_name text, p_description text,
@@ -55,32 +55,25 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 #variable_conflict use_column
-DECLARE v core.subscription_plans%ROWTYPE; v_new boolean;
+DECLARE v core.subscription_plans%ROWTYPE;
 BEGIN
     PERFORM plat._require_admin();
-    IF p_code IS NULL OR p_code !~ '^[a-z0-9][a-z0-9_-]{1,29}$' THEN
-        RAISE EXCEPTION 'Use 2–30 lowercase letters, numbers, - or _' USING ERRCODE = 'DC400', HINT = 'code';
+    IF p_code = 'trial' AND NOT coalesce(p_is_active, true) THEN
+        RAISE EXCEPTION 'New restaurants start on the free trial, so it stays available' USING ERRCODE = 'DC422', HINT = 'trial_needed';
     END IF;
     IF p_features IS NULL OR jsonb_typeof(p_features) <> 'array' THEN
         RAISE EXCEPTION 'Features must be a list' USING ERRCODE = 'DC400', HINT = 'features';
     END IF;
-    v_new := NOT EXISTS (SELECT 1 FROM core.subscription_plans WHERE code = p_code);
-
-    INSERT INTO core.subscription_plans AS sp
-        (code, name, description, price_monthly, price_yearly, currency, trial_days,
-         max_branches, max_tables, max_staff, features, sort_order, is_active)
-    VALUES (p_code, trim(p_name), coalesce(trim(p_description), ''), p_price_monthly, p_price_yearly, upper(p_currency),
-            coalesce(p_trial_days, 0), p_max_branches, p_max_tables, p_max_staff, p_features, coalesce(p_sort_order, 0),
-            coalesce(p_is_active, true))
-    ON CONFLICT (code) DO UPDATE SET
-        name = EXCLUDED.name, description = EXCLUDED.description,
-        price_monthly = EXCLUDED.price_monthly, price_yearly = EXCLUDED.price_yearly, currency = EXCLUDED.currency,
-        trial_days = EXCLUDED.trial_days, max_branches = EXCLUDED.max_branches, max_tables = EXCLUDED.max_tables,
-        max_staff = EXCLUDED.max_staff, features = EXCLUDED.features, sort_order = EXCLUDED.sort_order,
-        is_active = EXCLUDED.is_active, updated_at = now()
+    UPDATE core.subscription_plans SET
+        name = trim(p_name), description = coalesce(trim(p_description), ''),
+        price_monthly = p_price_monthly, price_yearly = p_price_yearly, currency = upper(p_currency),
+        trial_days = coalesce(p_trial_days, 0), max_branches = p_max_branches, max_tables = p_max_tables, max_staff = p_max_staff,
+        features = p_features, sort_order = coalesce(p_sort_order, 0), is_active = coalesce(p_is_active, true), updated_at = now()
+     WHERE code = p_code
     RETURNING * INTO v;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Plan not found' USING ERRCODE = 'DC404'; END IF;
 
-    PERFORM plat._audit_entity(CASE WHEN v_new THEN 'platform.plan_created' ELSE 'platform.plan_updated' END,
+    PERFORM plat._audit_entity('platform.plan_updated',
                                NULL, 'plan', v.id,
                                jsonb_build_object('code', v.code, 'priceMonthly', v.price_monthly::text,
                                                   'priceYearly', v.price_yearly::text, 'isActive', v.is_active));
@@ -124,7 +117,9 @@ BEGIN
     BEGIN
         INSERT INTO core.tenants (name, slug, plan_id, plan_expires_at, currency, billing_cycle, billing_email, subscription_status)
         VALUES (trim(p_name), lower(p_slug), v_plan.id,
-                CASE WHEN v_plan.trial_days > 0 THEN now() + make_interval(days => v_plan.trial_days) END,
+                -- Paid plan without a trial: paid until today, so the first invoice starts now.
+                CASE WHEN v_plan.trial_days > 0 OR v_plan.price_monthly > 0 OR v_plan.price_yearly > 0
+                     THEN now() + make_interval(days => v_plan.trial_days) END,
                 upper(p_currency), p_billing_cycle, nullif(lower(trim(p_billing_email)), ''),
                 CASE WHEN v_plan.trial_days > 0 THEN 'trialing' ELSE 'active' END)
         RETURNING id INTO v_tenant;
@@ -219,7 +214,8 @@ BEGIN
     UPDATE core.tenants
        SET plan_id = v_plan.id, billing_cycle = p_billing_cycle,
            billing_email = nullif(lower(trim(p_billing_email)), ''),
-           plan_expires_at = coalesce(p_paid_through, plan_expires_at),
+           plan_expires_at = coalesce(p_paid_through, plan_expires_at,
+                                      CASE WHEN v_plan.id <> v_t.plan_id AND (v_plan.price_monthly > 0 OR v_plan.price_yearly > 0) THEN now() END),
            subscription_status = CASE
                WHEN v_plan.price_monthly = 0 AND v_plan.price_yearly = 0 THEN 'trialing'
                WHEN subscription_status = 'trialing' THEN 'active'
@@ -319,7 +315,7 @@ END $$;
 
 -- Housekeeping, run by the API every few minutes (no admin context needed):
 --   * memberships cancelled "at period end" whose period has ended are closed
---   * members with an overdue invoice become past_due, and recover once paid
+--   * members with an overdue invoice, or whose paid period is over, become past_due, and recover once paid
 CREATE OR REPLACE FUNCTION sys.platform_subscriptions_refresh()
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
@@ -338,12 +334,14 @@ BEGIN
 
     UPDATE core.tenants t SET subscription_status = 'past_due'
      WHERE t.subscription_status IN ('active', 'trialing') AND t.status <> 'closed'
-       AND EXISTS (SELECT 1 FROM core.platform_invoices i
-                   WHERE i.tenant_id = t.id AND i.status = 'open' AND i.due_date < current_date);
+       AND (core.plan_state(t) IN ('grace', 'ended') AND core.plan_is_paid(t.plan_id)
+            OR EXISTS (SELECT 1 FROM core.platform_invoices i
+                        WHERE i.tenant_id = t.id AND i.status = 'open' AND i.due_date < current_date));
     GET DIAGNOSTICS v_past = ROW_COUNT;
 
     UPDATE core.tenants t SET subscription_status = 'active'
      WHERE t.subscription_status = 'past_due'
+       AND NOT (core.plan_state(t) IN ('grace', 'ended') AND core.plan_is_paid(t.plan_id))
        AND NOT EXISTS (SELECT 1 FROM core.platform_invoices i
                        WHERE i.tenant_id = t.id AND i.status = 'open' AND i.due_date < current_date);
     GET DIAGNOSTICS v_recovered = ROW_COUNT;
@@ -545,6 +543,11 @@ BEGIN
                             AND i.due_date < current_date) THEN 'past_due'
                ELSE 'active' END
      WHERE t.id = v.tenant_id;
+
+    -- "Until the bill is paid" messages and pauses end with the last open invoice.
+    UPDATE core.platform_notices SET cancelled_at = now()
+     WHERE tenant_id = v.tenant_id AND until_paid AND cancelled_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM core.platform_invoices WHERE tenant_id = v.tenant_id AND status = 'open');
 
     PERFORM plat._audit_entity('platform.invoice_paid', v.tenant_id, 'platform_invoice', v.id,
                                jsonb_build_object('number', v.number, 'amount', v.amount::text, 'currency', v.currency,

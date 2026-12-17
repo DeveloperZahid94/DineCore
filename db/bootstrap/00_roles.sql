@@ -8,6 +8,7 @@
 -- Roles
 --   dinecore_owner  LOGIN    Runs migrations. Owns tables and the `sys` functions.
 --   dinecore_exec   NOLOGIN  Owns the tenant-scoped `app` functions. Subject to RLS.
+--   dinecore_sql    NOLOGIN  Runs statements typed in the platform SQL editor. Sees only the `data` views.
 --   dinecore_app    LOGIN    The API's connection. May ONLY execute functions.
 --
 -- None of these roles is a superuser or has BYPASSRLS.
@@ -20,11 +21,14 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dinecore_owner') \gexe
 SELECT 'CREATE ROLE dinecore_exec NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dinecore_exec') \gexec
 
+SELECT 'CREATE ROLE dinecore_sql NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dinecore_sql') \gexec
+
 SELECT format('CREATE ROLE dinecore_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD %L', :'app_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dinecore_app') \gexec
 
--- The owner may switch to dinecore_exec while creating `app` functions.
-GRANT dinecore_exec TO dinecore_owner;
+-- The owner may switch to these while creating the functions they own.
+GRANT dinecore_exec, dinecore_sql TO dinecore_owner;
 
 ALTER DATABASE :"DBNAME" OWNER TO dinecore_owner;
 REVOKE ALL ON DATABASE :"DBNAME" FROM PUBLIC;

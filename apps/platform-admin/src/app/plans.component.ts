@@ -18,8 +18,7 @@ interface PlanForm {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="head">
-      <p class="dc-muted">Limits apply when restaurants add branches, tables or staff; existing ones are never removed. Retired plans stay with current members but can't be chosen for new ones.</p>
-      <button class="dc-btn dc-btn--primary" type="button" (click)="edit(null)"><dc-icon name="plus" [size]="16" />New plan</button>
+      <p class="dc-muted">Four plans. You can change prices, limits and what each includes. Limits apply when a restaurant adds branches, tables or staff; existing ones are never removed. A paid plan keeps working for 7 days after it runs out, then new orders stop until it is renewed.</p>
     </div>
 
     <div class="grid">
@@ -67,16 +66,14 @@ interface PlanForm {
       <dc-modules-matrix [plans]="plans()" [modules]="modules()" (changed)="changed.emit()" />
     }
 
-    <dc-sheet [open]="!!form()" [label]="editing() ? 'Edit plan' : 'New plan'" (closed)="form.set(null)">
+    <dc-sheet [open]="!!form()" label="Edit plan" (closed)="form.set(null)">
       @if (form(); as f) {
         <form class="pa-sheet" (ngSubmit)="save(f)" #pf="ngForm">
-          <header><h2>{{ editing() ? 'Edit ' + f.name : 'New plan' }}</h2>
-            <p class="dc-muted">{{ editing() ? 'Changes apply to new invoices; current paid periods are not re-priced.' : 'Create a membership restaurants can be put on.' }}</p></header>
+          <header><h2>Edit {{ f.name }}</h2>
+            <p class="dc-muted">Changes apply to new invoices; current paid periods are not re-priced.</p></header>
           <div class="dc-form-grid">
             <label class="dc-field"><span>Code</span>
-              <input class="dc-input pa-mono" name="code" required pattern="[a-z0-9][a-z0-9_\\-]{1,29}" [(ngModel)]="f.code" [readonly]="editing()"
-                     [attr.aria-invalid]="!!errors()['code']" />
-              <small>{{ editing() ? 'Codes cannot change.' : 'e.g. pro, chain-2025. Lowercase, cannot be changed later.' }}</small>
+              <input class="dc-input pa-mono" name="code" [ngModel]="f.code" readonly /><small>Codes cannot change.</small>
             </label>
             <label class="dc-field"><span>Name</span><input class="dc-input" name="name" required minlength="2" maxlength="60" [(ngModel)]="f.name" /></label>
           </div>
@@ -155,7 +152,6 @@ export class PlansComponent {
   readonly changed = output<void>();
 
   protected readonly form = signal<PlanForm | null>(null);
-  protected readonly editing = signal(false);
   protected readonly busy = signal(false);
   protected readonly errors = signal<Record<string, string>>({});
   protected readonly modules = signal<AppModule[]>([]);
@@ -172,18 +168,13 @@ export class PlansComponent {
   protected fmt = money;
   protected isFree = (p: Plan) => Number(p.priceMonthly) === 0 && Number(p.priceYearly) === 0;
 
-  protected edit(p: Plan | null) {
+  protected edit(p: Plan) {
     this.errors.set({});
-    this.editing.set(!!p);
-    this.form.set(
-      p
-        ? { code: p.code, name: p.name, description: p.description, priceMonthly: p.priceMonthly, priceYearly: p.priceYearly,
-            currency: p.currency, trialDays: p.trialDays, maxBranches: p.maxBranches, maxTables: p.maxTables, maxStaff: p.maxStaff,
-            features: p.features.join('\n'), sortOrder: p.sortOrder, isActive: p.isActive, modules: [...p.modules] }
-        : { code: '', name: '', description: '', priceMonthly: '0', priceYearly: '0', currency: 'USD', trialDays: 0,
-            maxBranches: 1, maxTables: 30, maxStaff: 25, features: '', sortOrder: this.plans().length, isActive: true,
-            modules: this.optional().map((m) => m.code) },
-    );
+    this.form.set({
+      code: p.code, name: p.name, description: p.description, priceMonthly: p.priceMonthly, priceYearly: p.priceYearly,
+      currency: p.currency, trialDays: p.trialDays, maxBranches: p.maxBranches, maxTables: p.maxTables, maxStaff: p.maxStaff,
+      features: p.features.join('\n'), sortOrder: p.sortOrder, isActive: p.isActive, modules: [...p.modules],
+    });
   }
 
   protected async save(f: PlanForm) {

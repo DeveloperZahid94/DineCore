@@ -1,13 +1,17 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { DatePipe, DecimalPipe, JsonPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
-import { CountUpDirective, IconComponent, RevealDirective, SheetComponent, SpotlightDirective } from '@dinecore/ui';
+import { Router, RouterLink } from '@angular/router';
+import { CountUpDirective, IconComponent, PAGE_SIZE, PagerComponent, RevealDirective, SheetComponent, SpotlightDirective } from '@dinecore/ui';
 import { ToastService, errorMessage } from '@dinecore/web-core';
+import { BackupsComponent } from './backups.component';
 import { BillingComponent } from './billing.component';
 import { InvoiceListComponent } from './invoice-list.component';
+import { MigrationsComponent } from './migrations.component';
 import { NewTenantComponent } from './new-tenant.component';
+import { NoticesComponent } from './notices.component';
 import { PlansComponent } from './plans.component';
+import { SqlEditorComponent } from './sql-editor.component';
 import { TenantDetailComponent } from './tenant-detail.component';
 import { PlatformAuth } from './platform-auth';
 import {
@@ -15,13 +19,13 @@ import {
   type AuditRow, type Invoice, type Overview, type Plan, type TenantRow,
 } from './platform-api';
 
-type Tab = 'overview' | 'tenants' | 'billing' | 'plans' | 'audit';
+type Tab = 'overview' | 'tenants' | 'billing' | 'plans' | 'audit' | 'sql' | 'backups' | 'migrations' | 'notices';
 
 @Component({
   selector: 'dc-console',
   imports: [
-    FormsModule, DatePipe, DecimalPipe, JsonPipe, SheetComponent, IconComponent, CountUpDirective, SpotlightDirective, RevealDirective,
-    BillingComponent, InvoiceListComponent, NewTenantComponent, PlansComponent, TenantDetailComponent,
+    FormsModule, RouterLink, DatePipe, DecimalPipe, JsonPipe, SheetComponent, IconComponent, CountUpDirective, SpotlightDirective, RevealDirective,
+    PagerComponent, NoticesComponent, BackupsComponent, MigrationsComponent, SqlEditorComponent, BillingComponent, InvoiceListComponent, NewTenantComponent, PlansComponent, TenantDetailComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './console.page.html',
@@ -33,12 +37,16 @@ export class ConsolePage implements OnInit {
   private readonly router = inject(Router);
   protected readonly auth = inject(PlatformAuth);
 
-  protected readonly tabs: { id: Tab; label: string; icon: 'dashboard' | 'store' | 'wallet' | 'layers' | 'audit' }[] = [
+  protected readonly tabs: { id: Tab; label: string; icon: 'dashboard' | 'store' | 'wallet' | 'layers' | 'audit' | 'database' | 'archive' | 'server' | 'bell' }[] = [
     { id: 'overview', label: 'Overview', icon: 'dashboard' },
     { id: 'tenants', label: 'Restaurants', icon: 'store' },
     { id: 'billing', label: 'Billing', icon: 'wallet' },
     { id: 'plans', label: 'Plans', icon: 'layers' },
+    { id: 'notices', label: 'Messages', icon: 'bell' },
     { id: 'audit', label: 'Audit log', icon: 'audit' },
+    { id: 'sql', label: 'SQL', icon: 'database' },
+    { id: 'backups', label: 'Backups', icon: 'archive' },
+    { id: 'migrations', label: 'Migrations', icon: 'server' },
   ];
   protected readonly tab = signal<Tab>('overview');
   protected readonly overview = signal<Overview | null>(null);
@@ -53,8 +61,11 @@ export class ConsolePage implements OnInit {
 
   protected search = '';
   protected status = '';
-  protected readonly offset = signal(0);
-  protected readonly pageSize = 25;
+  protected readonly tenantPage = signal(1);
+  protected readonly auditPage = signal(1);
+  protected readonly auditTotal = signal(0);
+  protected readonly pageSize = PAGE_SIZE;
+  protected readonly past = (at: string) => new Date(at).getTime() < Date.now();
 
   protected readonly subLabel = SUBSCRIPTION_LABEL;
   protected readonly subBadge = SUBSCRIPTION_BADGE;
@@ -73,7 +84,7 @@ export class ConsolePage implements OnInit {
 
   protected async show(tab: Tab) {
     this.tab.set(tab);
-    if (tab === 'audit') await this.loadAudit();
+    if (tab === 'audit') await this.goAudit(1);
     if (tab === 'overview') await this.loadOverview();
   }
 
@@ -99,8 +110,8 @@ export class ConsolePage implements OnInit {
   }
 
   protected async loadTenants(resetPage = false) {
-    if (resetPage) this.offset.set(0);
-    const params: Record<string, string> = { limit: String(this.pageSize), offset: String(this.offset()) };
+    if (resetPage) this.tenantPage.set(1);
+    const params: Record<string, string> = { limit: String(this.pageSize), offset: String((this.tenantPage() - 1) * this.pageSize) };
     if (this.search.trim()) params['search'] = this.search.trim();
     if (this.status) params['status'] = this.status;
     try {
@@ -112,14 +123,21 @@ export class ConsolePage implements OnInit {
     }
   }
 
-  protected async page(delta: number) {
-    this.offset.update((o) => Math.max(0, o + delta * this.pageSize));
+  protected async goTenants(page: number) {
+    this.tenantPage.set(page);
     await this.loadTenants();
+  }
+
+  protected async goAudit(page: number) {
+    this.auditPage.set(page);
+    await this.loadAudit();
   }
 
   protected async loadAudit() {
     try {
-      this.audit.set(await this.api.audit());
+      const r = await this.api.audit(this.pageSize, (this.auditPage() - 1) * this.pageSize);
+      this.audit.set(r.items);
+      this.auditTotal.set(r.total);
     } catch (err) {
       this.toast.error(errorMessage(err));
     }

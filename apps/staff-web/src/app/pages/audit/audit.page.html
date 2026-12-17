@@ -45,7 +45,7 @@
           </li>
         }
       </ol>
-      <dc-pager [total]="total()" [page]="page()" [pageSize]="pageSize()" [sizes]="[25, 50, 100]" label="Audit log pages"
+      <dc-pager [total]="total()" [page]="page()" [pageSize]="pageSize()" label="Audit log pages"
                 (pageChange)="goPage($event)" (sizeChange)="setPageSize($event)" />
     }
   </div>

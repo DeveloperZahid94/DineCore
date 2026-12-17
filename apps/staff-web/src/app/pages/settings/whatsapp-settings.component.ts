@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { toE164 } from '@dinecore/domain';
 import { API_URL, ToastService, errorCode, errorMessage } from '@dinecore/web-core';
-import { IconComponent, PagerComponent } from '@dinecore/ui';
+import { IconComponent, PagerComponent, PAGE_SIZE } from '@dinecore/ui';
 
 type Provider = 'meta' | 'twilio' | 'dev';
 type Kind = 'order_confirmed' | 'order_ready' | 'order_cancelled' | 'receipt' | 'reservation_confirmed' | 'reservation_cancelled';
@@ -178,7 +178,7 @@ const STATUS_BADGE: Record<LogRow['status'], string> = {
               </tbody>
             </table>
           </div>
-          <dc-pager [total]="logTotal()" [page]="logPage()" [pageSize]="logSize()" [sizes]="[25, 50, 100]" label="Message log pages"
+          <dc-pager [total]="logTotal()" [page]="logPage()" [pageSize]="logSize()" label="Message log pages"
                     (pageChange)="logPage.set($event); loadLog()" (sizeChange)="logSize.set($event); logPage.set(1); loadLog()" />
         }
       </section>
@@ -242,7 +242,7 @@ export class WhatsAppSettingsComponent implements OnInit {
   protected readonly log = signal<LogRow[]>([]);
   protected readonly logTotal = signal(0);
   protected readonly logPage = signal(1);
-  protected readonly logSize = signal(25);
+  protected readonly logSize = signal(PAGE_SIZE);
   protected readonly logStatus = signal('');
   protected readonly error = signal('');
   protected readonly saving = signal(false);

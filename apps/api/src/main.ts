@@ -12,6 +12,7 @@ import { AiService } from './infrastructure/ai/ai.service';
 import { Realtime } from './infrastructure/realtime/realtime';
 import { OutboxDispatcher } from './infrastructure/realtime/outbox-dispatcher';
 import { WhatsAppDispatcher } from './infrastructure/whatsapp/dispatcher';
+import { ServiceGate } from './modules/platform/service-gate';
 import { createApp } from './app';
 
 async function main() {
@@ -36,9 +37,11 @@ async function main() {
   const media = new MediaStore(env.MEDIA_DIR);
   const ai = env.aiEnabled ? new AiService(env.AI_MODEL, logger) : undefined;
 
-  const app = createApp({ env, db, tokens, logger, mailer, media, ai });
+  const gate = new ServiceGate(db, logger);
+  const app = createApp({ env, db, tokens, logger, mailer, media, ai, gate });
   const server = createServer(app);
   const realtime = new Realtime(server, env.CORS_ORIGINS, tokens, db, logger);
+  gate.onChange = () => realtime.broadcast('service.changed');
   const dispatcher = new OutboxDispatcher(env.DATABASE_URL, db, realtime, logger);
 
   server.listen(env.API_PORT, () => {
@@ -63,11 +66,25 @@ async function main() {
   }, 10 * 60 * 1000);
   housekeeping.unref();
 
+  // Automatic backups (off until switched on in the platform console). Also soon after start,
+  // because a free-plan server sleeps and may have missed its time.
+  const backups = async () => {
+    for (let i = 0; i < 1000; i++) {
+      const [row] = await db.system({ requestId: 'backups' }, (q) => q<{ id: string | null }>('SELECT sys.backups_run_due() AS id'));
+      if (!row?.id) return;
+      logger.info({ tenantId: row.id }, 'Automatic backup saved');
+    }
+  };
+  const runBackups = () => void backups().catch((err: Error) => logger.error({ err: err.message }, 'Automatic backup failed'));
+  const backupTimers = [setTimeout(runBackups, 60_000), setInterval(runBackups, 15 * 60 * 1000)];
+  backupTimers.forEach((t) => t.unref());
+
   const shutdown = (signal: string) => {
     logger.info(`${signal} received, shutting down`);
     setTimeout(() => process.exit(1), 10_000).unref();
     void (async () => {
       clearInterval(housekeeping);
+      backupTimers.forEach((t) => clearTimeout(t));
       whatsapp.stop();
       await dispatcher.stop();
       await realtime.close();

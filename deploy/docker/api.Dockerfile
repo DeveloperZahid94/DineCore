@@ -17,6 +17,10 @@ WORKDIR /app
 COPY --from=build /src/dist/apps/api/package.json /src/dist/apps/api/package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY --from=build /src/dist/apps/api/main.js ./main.js
+# Shown, and applied if allowed, on the platform console's Migrations screen.
+COPY --from=build /src/db/migrations ./db/migrations
+COPY --from=build /src/db/functions ./db/functions
+COPY --from=build /src/db/seed ./db/seed
 # Non-root, read-only app files; only the media volume is writable.
 RUN addgroup -S dinecore && adduser -S dinecore -G dinecore && mkdir -p /data/media && chown -R dinecore:dinecore /data
 USER dinecore

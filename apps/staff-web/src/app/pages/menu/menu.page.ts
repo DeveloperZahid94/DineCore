@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { IconComponent, RevealDirective, SheetComponent, SpotlightDirective, TiltDirective } from '@dinecore/ui';
+import { IconComponent, PagesComponent, RevealDirective, SheetComponent, SpotlightDirective, TiltDirective, paged } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage, mediaUrl } from '@dinecore/web-core';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { TenantInfoService } from '../dashboard/shared/tenant-info.service';
@@ -14,7 +14,7 @@ type Tab = 'dishes' | 'categories' | 'stations';
 
 @Component({
   selector: 'dc-menu-page',
-  imports: [FormsModule, SheetComponent, TiltDirective, ConfirmComponent, ItemEditorComponent, IconComponent, SpotlightDirective, RevealDirective],
+  imports: [FormsModule, SheetComponent, TiltDirective, ConfirmComponent, ItemEditorComponent, IconComponent, SpotlightDirective, RevealDirective, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './menu.page.html',
   styleUrl: './menu.page.scss',
@@ -65,6 +65,7 @@ export class MenuPage {
       .filter((i) => (!cat || i.categoryId === cat) && (!q || i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q)))
       .sort((a, b) => (order.get(a.categoryId) ?? 0) - (order.get(b.categoryId) ?? 0) || a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
   });
+  protected readonly dishes = paged(() => this.items(), () => `${this.categoryFilter()} ${this.search()}`);
   protected readonly stationCounts = computed(() => {
     const m = new Map<string, number>();
     for (const i of this.menu()?.items ?? []) if (i.stationId) m.set(i.stationId, (m.get(i.stationId) ?? 0) + 1);

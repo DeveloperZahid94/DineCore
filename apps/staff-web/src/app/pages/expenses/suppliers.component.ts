@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, ou
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
-import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, PagesComponent, SheetComponent, paged } from '@dinecore/ui';
 import { API_URL, ToastService, newIdempotencyKey } from '@dinecore/web-core';
 import { opsError } from '../orders/ops-shared';
 import { downloadCsv } from '../dashboard/shared/csv';
@@ -12,7 +12,7 @@ import { METHODS, cleanAmount, methodLabel, type PayMethod, type Supplier, type 
 /** Suppliers with what is owed to them and the advance held, their statement, and advances. */
 @Component({
   selector: 'dc-suppliers',
-  imports: [FormsModule, IconComponent, MoneyPipe, SheetComponent],
+  imports: [FormsModule, IconComponent, MoneyPipe, SheetComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './suppliers.component.html',
   styleUrl: './suppliers.component.scss',
@@ -43,6 +43,7 @@ export class SuppliersComponent {
     const q = this.q().trim().toLowerCase();
     return q ? this.list().filter((s) => s.name.toLowerCase().includes(q) || (s.phone ?? '').includes(q)) : this.list();
   });
+  protected readonly shown = paged(() => this.visible(), () => this.q());
   protected readonly totals = computed(() => this.list().reduce(
     (t, s) => ({ owed: t.owed + toMinor(s.owed), advance: t.advance + toMinor(s.advance), open: t.open + s.openBills }),
     { owed: 0, advance: 0, open: 0 }));
@@ -57,6 +58,8 @@ export class SuppliersComponent {
   // Statement
   protected readonly ledger = signal<SupplierLedger | null>(null);
   protected readonly ledgerFor = signal<Supplier | null>(null);
+  protected readonly openBills = paged(() => this.ledger()?.open, () => this.ledgerFor());
+  protected readonly history = paged(() => this.ledger()?.entries, () => this.ledgerFor());
   protected readonly advAmount = signal('');
   protected readonly advMethod = signal<PayMethod>('cash');
   protected readonly advNote = signal('');

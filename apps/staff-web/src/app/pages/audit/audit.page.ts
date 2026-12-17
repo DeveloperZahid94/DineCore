@@ -1,4 +1,4 @@
-import { IconComponent, PagerComponent, RevealDirective, type IconName } from '@dinecore/ui';
+import { IconComponent, PagerComponent, RevealDirective, type IconName, PAGE_SIZE } from '@dinecore/ui';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DatePipe, JsonPipe } from '@angular/common';
@@ -61,7 +61,7 @@ export class AuditPage {
   protected readonly open = signal<string | null>(null);
   protected readonly total = signal(0);
   protected readonly page = signal(1);
-  protected readonly pageSize = signal(50);
+  protected readonly pageSize = signal(PAGE_SIZE);
   /** The server searches every entry; this is the current page. */
   protected readonly visible = computed(() => this.entries());
   private seq = 0;

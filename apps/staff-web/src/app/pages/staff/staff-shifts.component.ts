@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, si
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { IconComponent } from '@dinecore/ui';
+import { IconComponent, PagesComponent, paged } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, ToastService } from '@dinecore/web-core';
 import { opsError } from '../orders/ops-shared';
 import { todayIn } from '../dashboard/shared/format';
@@ -19,7 +19,7 @@ type Preset = 'today' | '7d' | 'month';
 /** Attendance: who worked when, hours per person; managers start or end someone's shift. */
 @Component({
   selector: 'dc-staff-shifts',
-  imports: [FormsModule, IconComponent, DatePipe],
+  imports: [FormsModule, IconComponent, DatePipe, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="bar">
@@ -62,7 +62,7 @@ type Preset = 'today' | '7d' | 'month';
             <table class="dc-table">
               <thead><tr><th scope="col">Person</th><th scope="col">Started</th><th scope="col">Ended</th><th scope="col" class="num">Hours</th><th scope="col">Note</th></tr></thead>
               <tbody>
-                @for (s of d.shifts; track s.id) {
+                @for (s of shifts.items(); track s.id) {
                   <tr>
                     <td>{{ s.name }}</td>
                     <td>{{ s.startedAt | date: 'EEE d MMM, h:mm a' }}</td>
@@ -74,6 +74,7 @@ type Preset = 'today' | '7d' | 'month';
               </tbody>
             </table>
           </div>
+          <dc-pages [of]="shifts" label="Shift pages" />
         </div>
       }
     } @else {
@@ -109,6 +110,7 @@ export class StaffShiftsComponent {
 
   protected readonly preset = signal<Preset>('today');
   protected readonly doc = signal<ShiftsDoc | null>(null);
+  protected readonly shifts = paged(() => this.doc()?.shifts, () => this.preset());
   protected readonly busy = signal(false);
   protected readonly canAssign = computed(() => this.auth.can('service.assign'));
   protected readonly offShift = computed(() => {

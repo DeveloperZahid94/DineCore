@@ -9,6 +9,7 @@ import { NAV } from '../core/nav';
 import { CommandPaletteComponent } from './command-palette.component';
 import { ModulesStore } from '../core/modules.store';
 import { ShiftStore } from '../core/shift.store';
+import { TenantInfoService } from '../pages/dashboard/shared/tenant-info.service';
 import { CallAlarmService } from '../core/call-alarm.service';
 import { CallAlarmComponent } from './call-alarm.component';
 
@@ -42,6 +43,18 @@ export class ShellComponent {
   protected readonly focusMode = computed(() => this.url().startsWith('/kitchen'));
   /** Payroll is its own workspace with its own menu and top bar (and a link back here). */
   protected readonly moduleMode = computed(() => this.url().startsWith('/payroll'));
+
+  private readonly tenantInfo = inject(TenantInfoService);
+  /** Everyone sees that orders have stopped; only people who run the restaurant see earlier warnings. */
+  protected readonly planNotice = computed(() => {
+    const t = this.tenantInfo.tenant();
+    if (!t?.plan_expires_at || !t.plan_state || t.plan_state === 'ok') return null;
+    const day = new Date(t.plan_expires_at).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+    if (t.plan_state === 'ended') return { bad: true, text: `Your ${t.plan_name} plan ended on ${day}, so new orders are paused. Open bills can still be paid. Contact DineCore to continue.` };
+    if (!this.auth.can('tenant.manage')) return null;
+    if (t.plan_state === 'grace') return { bad: true, text: `Your ${t.plan_name} plan was paid until ${day}. Orders stop 7 days after that. Contact DineCore to renew.` };
+    return { bad: false, text: `Your ${t.plan_name} plan runs until ${day}. Contact DineCore to ${t.plan_code === 'trial' ? 'choose a plan' : 'renew'} and keep taking orders.` };
+  });
 
   private readonly modules = inject(ModulesStore);
   protected readonly visible = computed(() =>
@@ -82,6 +95,7 @@ export class ShellComponent {
     inject(DestroyRef).onDestroy(offReviews);
     this.shifts.init();
     void this.modules.load();
+    void this.tenantInfo.load(true).catch(() => undefined);
     inject(CallAlarmService).init();
     const clock = setInterval(() => this.tick.set(Date.now()), 30_000);
     inject(DestroyRef).onDestroy(() => clearInterval(clock));

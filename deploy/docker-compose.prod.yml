@@ -29,7 +29,7 @@ services:
   migrate:
     image: node:24-alpine
     working_dir: /repo
-    command: ['sh', '-c', 'npm ci --ignore-scripts --no-audit --no-fund && node tools/db/migrate.mjs']
+    command: ['sh', '-c', 'npm ci --ignore-scripts --no-audit --no-fund && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/db/migrate.mjs']
     environment:
       DATABASE_MIGRATION_URL: postgresql://dinecore_owner:${DINECORE_OWNER_PASSWORD}@db:5432/dinecore
     volumes:

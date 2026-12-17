@@ -5,5 +5,6 @@ export * from './lib/auth.store';
 export * from './lib/auth.interceptor';
 export * from './lib/branch.store';
 export * from './lib/realtime.service';
+export * from './lib/service-status.store';
 export * from './lib/idempotency';
 export * from './lib/speech';

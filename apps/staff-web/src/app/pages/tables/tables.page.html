@@ -75,7 +75,7 @@
           <p class="dc-faint none">No tables in this area yet.</p>
         } @else {
           <div class="tables">
-            @for (t of byArea().get(a.id); track t.id; let i = $index) {
+            @for (t of areaPage(a.id).items(); track t.id; let i = $index) {
               <article class="table" dcSpotlight dcReveal [dcRevealIndex]="i" [class.inactive]="!t.isActive">
                 <div class="t-top">
                   <span class="t-qr" aria-hidden="true"><dc-icon name="qr" [size]="22" /></span>
@@ -104,6 +104,7 @@
               </article>
             }
           </div>
+          <dc-pages [of]="areaPage(a.id)" [label]="a.name + ' table pages'" />
         }
       </section>
     }

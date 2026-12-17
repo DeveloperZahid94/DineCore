@@ -21,6 +21,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     v_tz text; v_hash boolean := trim(coalesce(p_q, '')) LIKE '#%';
+    v_own boolean := app._own_tables_only();   -- once, not once per order
     v_q text := nullif(regexp_replace(trim(coalesce(p_q, '')), '^#', ''), '');
     v_limit int := least(greatest(coalesce(p_limit, 25), 1), 200); v_offset int := greatest(coalesce(p_offset, 0), 0);
 BEGIN
@@ -36,17 +37,18 @@ BEGIN
                         WHEN o.status = 'ready' THEN 'ready'
                         WHEN o.status IN ('served', 'completed') THEN 'served'
                         ELSE 'cancelled' END AS grp
-              FROM core.orders o JOIN core.tables t ON t.id = o.table_id
+              FROM core.orders o
              WHERE o.branch_id = p_branch_id
                -- Waiters: only orders on tables assigned to them.
-               AND (NOT app._own_tables_only()
+               AND (NOT v_own
                     OR EXISTS (SELECT 1 FROM core.table_sessions s WHERE s.id = o.session_id AND s.waiter_id = core.ctx_user_id()))
                AND CASE p_scope
                      WHEN 'active' THEN o.status NOT IN ('served', 'completed', 'cancelled')
                      WHEN 'today'  THEN o.order_day = (now() AT TIME ZONE v_tz)::date
                      ELSE true END
                AND (v_q IS NULL
-                    OR (NOT v_hash AND (lower(t.label) = lower(v_q) OR lower('table ' || t.label) = lower(v_q)))
+                    OR (NOT v_hash AND o.table_id IN (SELECT t.id FROM core.tables t WHERE t.branch_id = p_branch_id
+                                       AND (lower(t.label) = lower(v_q) OR lower('table ' || t.label) = lower(v_q))))
                     OR (v_q ~ '^\d{1,9}$' AND o.order_number = v_q::int))
         ), f AS (
             SELECT * FROM a WHERE p_status IS NULL OR a.grp = p_status
@@ -81,7 +83,8 @@ BEGIN
     -- "payment recorded" finds payment.recorded
     v_q := replace(v_q, ' ', '%');
     RETURN (
-        WITH f AS (
+        -- Not materialized: the count skips the names, and the page stops after its own rows.
+        WITH f AS NOT MATERIALIZED (
             SELECT a.*, u.full_name FROM core.audit_logs a LEFT JOIN core.users u ON u.id = a.actor_id
              WHERE (p_from IS NULL OR a.created_at >= p_from) AND (p_to IS NULL OR a.created_at < p_to)
                AND (v_q IS NULL OR a.action ILIKE '%' || v_q || '%' OR a.entity_type ILIKE '%' || v_q || '%'

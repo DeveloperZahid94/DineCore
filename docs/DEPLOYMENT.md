@@ -37,6 +37,8 @@ Because `onrender.com` addresses count as separate sites, each app sends `/api` 
 6. `node --env-file=var/deploy/production.env tools/platform/create-admin.mjs --email you@example.com --name "Your Name"`
 7. `node tools/deploy/check.mjs` checks the live system from outside.
 
+**Added later: the SQL editor.** It uses its own restricted database role. Projects prepared before it existed need that role once, before the release is pushed: `node tools/deploy/neon-setup.mjs --add-sql-role` (asks for the `neondb_owner` connection string). Without it the migration stops and nothing is deployed.
+
 **Email.** Render's free plan blocks SMTP ports 25, 465 and 587. Use a provider that offers port 2525, for example `SMTP_URL=smtp://LOGIN:KEY@smtp-relay.brevo.com:2525?requireTLS=true` (write `@` in the login as `%40`). Without email, staff invitations and password resets are not delivered.
 
 **Limits of the free plans.** The API sleeps after 15 minutes without visitors and takes about a minute to wake. Uploaded photos are lost whenever it restarts or sleeps, until media moves to object storage. Neon allows 100 compute hours a month, so do not add an uptime pinger that keeps the API awake.
@@ -54,6 +56,7 @@ Because `onrender.com` addresses count as separate sites, each app sends `/api` 
 | `TRUST_PROXY` | yes behind a proxy | Number of proxies, so client IPs and rate limits are correct |
 | `PLATFORM_MFA_KEY` | to enable the platform admin | 32-byte base64 (`npm run keys:mfa`). Encrypts restaurants' email and WhatsApp secrets. **Losing it means entering those again.** |
 | `ANTHROPIC_API_KEY` | optional | Enables AI (concierge, menu writer). `AI_MODEL` defaults to `claude-opus-5-5`. |
+| `DATABASE_MIGRATION_URL` | optional, leave out with a pipeline | `dinecore_owner` connection. Only with it can the platform console **apply** migrations; without it the Migrations screen is view only. Anyone who takes over a server that has it can change every table. |
 | `MEDIA_DIR` | optional | Defaults to `/data/media` in the image |
 
 Store secrets in your platform's secret manager and inject them as environment variables.
@@ -73,6 +76,8 @@ Store secrets in your platform's secret manager and inject them as environment v
 * **Migrations are forward-only.** Never edit an applied `V###` file. Function and seed files (`R__*`) are re-applied whenever their content changes.
 * Order: run migrations, then roll out the API, then the web apps. Design migrations to be backward compatible with the previous API version (expand, then contract).
 * **Rollback:** redeploy the previous image tags. Function files are idempotent, so re-run `db:migrate` from the previous commit to restore the previous function versions. Undo a table migration only with a new migration.
+
+* **Migrations screen** (platform console) shows what is applied on this database. The pipeline, the command line and the screen share one runner: one run at a time, each file in its own transaction, gives up after 10 seconds if a table is busy, and refuses to run as a superuser. The screen also refuses when the database is newer than the server, so an old server cannot put old functions back.
 
 ## Backups & restore (targets: RPO 24 h, RTO 4 h)
 

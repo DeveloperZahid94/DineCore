@@ -53,6 +53,15 @@ export class PlatformAuth {
     return this.refreshing;
   }
 
+  /** The new session replaces this one; every other session of this admin ends. */
+  async changePassword(currentPassword: string, newPassword: string) {
+    this.set(
+      await firstValueFrom(
+        this.http.post<PlatformSession>(`${this.api}/api/v1/platform/me/password`, { currentPassword, newPassword }, { withCredentials: true }),
+      ),
+    );
+  }
+
   async logout() {
     try {
       await firstValueFrom(this.http.post(`${this.api}/api/v1/platform/auth/logout`, null, { withCredentials: true, headers: CLIENT_HEADER }));

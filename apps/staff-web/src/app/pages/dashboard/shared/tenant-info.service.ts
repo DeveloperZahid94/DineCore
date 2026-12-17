@@ -21,6 +21,11 @@ export interface TenantInfo {
   max_tables: number;
   max_staff: number;
   version: number;
+  /** ending: 7 days or less · grace: paid period over, still working · ended: no new orders */
+  plan_state: 'ok' | 'ending' | 'grace' | 'ended';
+  used_branches: number;
+  used_tables: number;
+  used_staff: number;
 }
 
 /** Cached restaurant profile (currency/locale for money formatting). */

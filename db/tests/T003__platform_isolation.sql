@@ -49,6 +49,11 @@ BEGIN
         RAISE EXCEPTION 'FAIL 3b: plans_list with an unknown admin id';
     EXCEPTION WHEN SQLSTATE 'DC401' THEN NULL;
     END;
+    BEGIN
+        PERFORM plat.admin_password_hash();
+        RAISE EXCEPTION 'FAIL 3c: admin_password_hash with an unknown admin id';
+    EXCEPTION WHEN SQLSTATE 'DC401' THEN NULL;
+    END;
     PERFORM set_config('app.platform_admin_id', '', true);
 
     -- 4. A signed-in restaurant owner is NOT a platform admin.
@@ -69,6 +74,11 @@ BEGIN
     BEGIN
         PERFORM plat.email_settings_secret(a.tenant_id);
         RAISE EXCEPTION 'FAIL 4c: tenant user read email secrets';
+    EXCEPTION WHEN SQLSTATE 'DC401' THEN NULL;
+    END;
+    BEGIN
+        PERFORM plat.admin_change_password(pw, h3, now() + interval '1 day');
+        RAISE EXCEPTION 'FAIL 4d: tenant user changed a platform password';
     EXCEPTION WHEN SQLSTATE 'DC401' THEN NULL;
     END;
     PERFORM set_config('app.tenant_id', '', true);

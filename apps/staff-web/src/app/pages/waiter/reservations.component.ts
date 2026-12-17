@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { toE164 } from '@dinecore/domain';
-import { IconComponent, RevealDirective, SheetComponent, SpotlightDirective } from '@dinecore/ui';
+import { IconComponent, PagesComponent, RevealDirective, SheetComponent, SpotlightDirective, paged } from '@dinecore/ui';
 import { API_URL, RealtimeService, ToastService } from '@dinecore/web-core';
 import { debounce, opsError, timeIn } from '../orders/ops-shared';
 import { todayIn } from '../dashboard/shared/format';
@@ -24,7 +24,7 @@ interface Draft { guestName: string; guestPhone: string; partySize: number; date
 /** Today's bookings for the branch: add, edit, seat, cancel or mark a no-show. */
 @Component({
   selector: 'dc-reservations',
-  imports: [FormsModule, IconComponent, SheetComponent, SpotlightDirective, RevealDirective],
+  imports: [FormsModule, IconComponent, SheetComponent, SpotlightDirective, RevealDirective, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './reservations.component.html',
   styleUrl: './reservations.component.scss',
@@ -57,6 +57,8 @@ export class ReservationsComponent {
 
   protected readonly upcoming = computed(() => (this.items() ?? []).filter((r) => r.status === 'booked'));
   protected readonly done = computed(() => (this.items() ?? []).filter((r) => r.status !== 'booked'));
+  protected readonly upcomingPage = paged(() => this.upcoming(), () => this.day());
+  protected readonly donePage = paged(() => this.done(), () => this.day());
   protected readonly covers = computed(() => (this.items() ?? []).filter((r) => r.status !== 'cancelled' && r.status !== 'no_show').reduce((s, r) => s + r.partySize, 0));
   protected readonly freeTables = computed(() => this.tables().filter((t) => t.free));
   protected readonly isToday = computed(() => this.day() === todayIn(this.timeZone()));

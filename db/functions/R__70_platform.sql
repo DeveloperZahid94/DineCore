@@ -93,6 +93,35 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION plat._require_admin() FROM dinecore_app;
 
+-- The signed-in admin's own password hash; the API verifies the current password with it.
+CREATE OR REPLACE FUNCTION plat.admin_password_hash() RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT password_hash FROM core.platform_admins WHERE id = plat._require_admin()
+$$;
+
+-- Own password only. Ends all of this admin's sessions and opens a new one.
+CREATE OR REPLACE FUNCTION plat.admin_change_password(p_password_hash text, p_token_hash bytea, p_expires_at timestamptz)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE v_id uuid := plat._require_admin(); v_a core.platform_admins%ROWTYPE;
+BEGIN
+    IF p_password_hash IS NULL OR p_password_hash NOT LIKE '$argon2id$%' THEN
+        RAISE EXCEPTION 'Password must be an Argon2id hash' USING ERRCODE = 'DC400';
+    END IF;
+    UPDATE core.platform_admins
+       SET password_hash = p_password_hash, failed_login_count = 0, locked_until = NULL
+     WHERE id = v_id RETURNING * INTO v_a;
+    UPDATE core.platform_sessions SET revoked_at = now() WHERE admin_id = v_id AND revoked_at IS NULL;
+    INSERT INTO core.platform_sessions (admin_id, token_hash, expires_at, ip) VALUES (v_id, p_token_hash, p_expires_at, core.ctx_ip());
+    INSERT INTO core.audit_logs (actor_type, actor_id, action, entity_type, entity_id, ip, request_id)
+    VALUES ('platform_admin', v_id, 'platform.password_changed', 'platform_admin', v_id, core.ctx_ip(), core.ctx_request_id());
+    RETURN jsonb_build_object('admin_id', v_a.id, 'email', v_a.email, 'full_name', v_a.full_name);
+END $$;
+
 CREATE OR REPLACE FUNCTION plat._audit(p_action text, p_tenant uuid, p_data jsonb) RETURNS void
 LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -193,8 +222,11 @@ AS $$
         'owner', (SELECT jsonb_build_object('name', u.full_name, 'email', u.email) FROM core.users u
                   WHERE u.tenant_id = t.id AND u.role_code = 'owner' AND u.archived_at IS NULL ORDER BY u.created_at LIMIT 1),
         'branches', (SELECT count(*) FROM core.branches b WHERE b.tenant_id = t.id AND b.archived_at IS NULL),
-        'orders30d', (SELECT count(*) FROM core.orders o WHERE o.tenant_id = t.id AND o.placed_at >= now() - interval '30 days'),
-        'lastOrderAt', (SELECT max(placed_at) FROM core.orders o WHERE o.tenant_id = t.id),
+        -- Branch by branch, so the index on (tenant, branch, time) is used.
+        'orders30d', (SELECT coalesce(sum(n), 0) FROM core.branches b CROSS JOIN LATERAL (SELECT count(*) AS n FROM core.orders o
+                        WHERE o.tenant_id = t.id AND o.branch_id = b.id AND o.placed_at >= now() - interval '30 days') x WHERE b.tenant_id = t.id),
+        'lastOrderAt', (SELECT max(at) FROM core.branches b CROSS JOIN LATERAL (SELECT max(o.placed_at) AS at FROM core.orders o
+                          WHERE o.tenant_id = t.id AND o.branch_id = b.id) x WHERE b.tenant_id = t.id),
         'openBalance', (SELECT coalesce(sum(i.amount), 0)::text FROM core.platform_invoices i WHERE i.tenant_id = t.id AND i.status = 'open'),
         'balanceCurrency', p.currency,
         'nextDueDate', (SELECT min(i.due_date) FROM core.platform_invoices i WHERE i.tenant_id = t.id AND i.status = 'open'),
@@ -240,9 +272,10 @@ BEGIN
                 'tables', (SELECT count(*) FROM core.tables x WHERE x.tenant_id = t.id AND x.archived_at IS NULL),
                 'staff', (SELECT count(*) FROM core.users u WHERE u.tenant_id = t.id AND u.archived_at IS NULL),
                 'menuItems', (SELECT count(*) FROM core.menu_items m WHERE m.tenant_id = t.id AND m.archived_at IS NULL),
-                'orders30d', (SELECT count(*) FROM core.orders o WHERE o.tenant_id = t.id AND o.placed_at >= now() - interval '30 days'),
-                'gmv30d', (SELECT coalesce(sum(total), 0)::text FROM core.bills b WHERE b.tenant_id = t.id AND b.status = 'paid'
-                           AND b.paid_at >= now() - interval '30 days')),
+                'orders30d', (plat._tenant_summary(t.id) -> 'orders30d'),
+                'gmv30d', (SELECT coalesce(sum(x.total), 0)::text FROM core.branches r CROSS JOIN LATERAL (SELECT b.total FROM core.bills b
+                             WHERE b.tenant_id = t.id AND b.branch_id = r.id AND b.status = 'paid' AND b.paid_at >= now() - interval '30 days') x
+                            WHERE r.tenant_id = t.id)),
             'subscription', jsonb_build_object(
                 'status', t.subscription_status, 'billingCycle', t.billing_cycle,
                 'billingEmail', coalesce(t.billing_email, (SELECT u.email FROM core.users u WHERE u.tenant_id = t.id
@@ -307,20 +340,22 @@ BEGIN
     PERFORM plat._audit('platform.tenant_status', p_id, jsonb_build_object('from', v_old, 'to', p_status, 'reason', trim(p_reason)));
 END $$;
 
-CREATE OR REPLACE FUNCTION plat.audit_list(p_limit int)
+DROP FUNCTION IF EXISTS plat.audit_list(int);
+CREATE OR REPLACE FUNCTION plat.audit_list(p_limit int, p_offset int)
 RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
     PERFORM plat._require_admin();
-    RETURN coalesce((SELECT jsonb_agg(jsonb_build_object('action', a.action, 'tenantId', a.tenant_id, 'tenantName', t.name,
+    RETURN jsonb_build_object('total', (SELECT count(*) FROM core.audit_logs WHERE actor_type = 'platform_admin'), 'items',
+           coalesce((SELECT jsonb_agg(jsonb_build_object('action', a.action, 'tenantId', a.tenant_id, 'tenantName', t.name,
                                                          'data', a.data, 'ip', host(a.ip), 'at', a.created_at,
                                                          'adminEmail', pa.email) ORDER BY a.created_at DESC)
                      FROM (SELECT * FROM core.audit_logs WHERE actor_type = 'platform_admin'
-                           ORDER BY created_at DESC LIMIT least(greatest(coalesce(p_limit, 100), 1), 500)) a
+                           ORDER BY created_at DESC, id DESC LIMIT least(greatest(coalesce(p_limit, 15), 1), 200) OFFSET greatest(coalesce(p_offset, 0), 0)) a
                      LEFT JOIN core.tenants t ON t.id = a.tenant_id
-                     LEFT JOIN core.platform_admins pa ON pa.id = a.actor_id), '[]');
+                     LEFT JOIN core.platform_admins pa ON pa.id = a.actor_id), '[]'));
 END $$;
 
 COMMIT;

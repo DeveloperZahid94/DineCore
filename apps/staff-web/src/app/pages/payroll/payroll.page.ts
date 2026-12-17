@@ -6,7 +6,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { map } from 'rxjs';
 import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
-import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, PagesComponent, SheetComponent, paged } from '@dinecore/ui';
 import { API_URL, BranchStore, ToastService, newIdempotencyKey } from '@dinecore/web-core';
 import { TenantFormat, opsError } from '../orders/ops-shared';
 import { todayIn } from '../dashboard/shared/format';
@@ -26,7 +26,7 @@ import {
  */
 @Component({
   selector: 'dc-payroll-page',
-  imports: [FormsModule, RouterLink, IconComponent, MoneyPipe, SheetComponent, PayslipComponent, PaySettingsSheetComponent],
+  imports: [FormsModule, RouterLink, IconComponent, MoneyPipe, SheetComponent, PayslipComponent, PaySettingsSheetComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './payroll.page.html',
   styleUrls: ['./payroll.page.scss', './payroll-forms.scss'],
@@ -73,6 +73,7 @@ export class PayrollPage {
     }
     return list;
   });
+  protected readonly rowsPage = paged(() => this.rows(), () => this.period());
   protected readonly locked = computed(() => this.doc()?.status !== 'draft');
 
   // Pay settings sheet

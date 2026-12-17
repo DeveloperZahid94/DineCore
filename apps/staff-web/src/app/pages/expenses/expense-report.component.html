@@ -97,7 +97,7 @@
             <thead><tr><th scope="col">Supplier</th><th scope="col" class="num">Bought</th><th scope="col" class="num">Paid</th>
               <th scope="col" class="num">Owed</th><th scope="col" class="num">Advance</th></tr></thead>
             <tbody>
-              @for (s of r.bySupplier; track s.id) {
+              @for (s of suppliers.items(); track s.id) {
                 <tr><td>{{ s.name }}</td><td class="num">{{ minor(s.spent) | money: currency() : locale() }}</td>
                   <td class="num">{{ minor(s.paid) | money: currency() : locale() }}</td>
                   <td class="num" [class.owe]="minor(s.owed) > 0">{{ minor(s.owed) | money: currency() : locale() }}</td>
@@ -106,6 +106,7 @@
             </tbody>
           </table>
         </div>
+        <dc-pages [of]="suppliers" label="Supplier pages" />
       </article>
     }
   }

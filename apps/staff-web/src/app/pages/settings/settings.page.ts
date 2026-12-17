@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } 
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage, fieldErrors, mediaUrl } from '@dinecore/web-core';
-import { IconComponent, RevealDirective, SheetComponent } from '@dinecore/ui';
+import { IconComponent, PagesComponent, RevealDirective, SheetComponent, paged } from '@dinecore/ui';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { TenantInfoService, type TenantInfo } from '../dashboard/shared/tenant-info.service';
 import { WhatsAppSettingsComponent } from './whatsapp-settings.component';
@@ -24,7 +24,7 @@ const LOCALES = ['en', 'en-PK', 'en-US', 'en-GB', 'en-AE', 'en-IN', 'ur-PK', 'ar
 
 @Component({
   selector: 'dc-settings-page',
-  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, TaxSettingsComponent, WhatsAppSettingsComponent, KitchenVoiceSettingsComponent],
+  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, TaxSettingsComponent, WhatsAppSettingsComponent, KitchenVoiceSettingsComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './settings.page.html',
   styleUrl: './settings.page.scss',
@@ -58,6 +58,7 @@ export class SettingsPage {
   protected bill = { requireOrderConfirmation: false, receiptFooter: '' };
 
   protected readonly allBranches = signal<BranchFull[] | null>(null);
+  protected readonly branchPage = paged(() => this.allBranches());
   protected readonly creating = signal(false);
   protected nb = { name: '', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, city: '' };
   protected readonly archiving = signal<BranchFull | null>(null);

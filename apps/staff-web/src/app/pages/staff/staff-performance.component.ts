@@ -2,7 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
-import { IconComponent, MoneyPipe } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, PagesComponent, paged } from '@dinecore/ui';
 import { API_URL, BranchStore, ToastService } from '@dinecore/web-core';
 import { TenantFormat, opsError } from '../orders/ops-shared';
 import { todayIn } from '../dashboard/shared/format';
@@ -23,7 +23,7 @@ type Preset = 'today' | '7d' | '30d' | 'month';
 /** How each person did: tables, sales, how fast they answer calls, guest ratings. */
 @Component({
   selector: 'dc-staff-performance',
-  imports: [IconComponent, MoneyPipe],
+  imports: [IconComponent, MoneyPipe, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="bar">
@@ -69,7 +69,7 @@ type Preset = 'today' | '7d' | '30d' | 'month';
                 <th scope="col" class="num">Rating</th>
               </tr></thead>
               <tbody>
-                @for (p of r.people; track p.userId) {
+                @for (p of people.items(); track p.userId) {
                   <tr>
                     <td><strong>{{ p.name }}</strong><small class="dc-faint role">{{ p.roleName }}</small></td>
                     <td class="num">{{ p.hours }}</td>
@@ -86,6 +86,7 @@ type Preset = 'today' | '7d' | '30d' | 'month';
               </tbody>
             </table>
           </div>
+          <dc-pages [of]="people" label="Staff pages" />
           <p class="dc-faint foot">Tables, orders, sales and ratings count tables the person was serving. A call is “missed” when it was sent to them and someone else answered, or nobody answered in time.</p>
         }
       </div>
@@ -130,6 +131,7 @@ export class StaffPerformanceComponent {
 
   protected readonly preset = signal<Preset>('7d');
   protected readonly report = signal<StaffReport | null>(null);
+  protected readonly people = paged(() => this.report()?.people, () => this.preset());
   protected readonly loading = signal(false);
 
   /** Who stands out (only when there is someone to compare). */

@@ -229,6 +229,8 @@ node tools/platform/create-admin.mjs --email you@example.com --name "Your Name"
 
 It prints a **password** once only. Save it in a password manager, then sign in at http://localhost:4202 with your email and password.
 
+To replace it with your own, use **Change password** at the top of the console. Forgot it? Run `node tools/platform/create-admin.mjs --reset --email you@example.com` to get a new one.
+
 ### What the platform admin can do
 
 | Tab | What it's for |
@@ -236,8 +238,21 @@ It prints a **password** once only. Save it in a password manager, then sign in 
 | **Overview** | Money owed to you: outstanding, **overdue**, due in the next 7 days, collected in the last 30 days, and monthly recurring revenue. Plus restaurants by membership status. |
 | **Restaurants** | Every restaurant, its membership status and unpaid balance. **New restaurant** onboards a client (see below). Open a row to manage it. |
 | **Billing** | Every invoice, filterable by overdue, due soon, open, paid or void. **Remind**, **Record payment** or **Void** each invoice. **Generate due invoices** bills everyone whose paid period ends soon; **Remind all overdue** emails every late payer. |
-| **Plans** | Define memberships: name, monthly and yearly price, trial days, branch/table/staff limits and the feature list. Turn a plan off to stop offering it (current members keep it). |
+| **Plans** | Four plans: Free Trial, Starter, Growth and Business. Change prices, limits, trial days and which modules each includes. Limits stop a restaurant from adding more branches, tables or staff; modules that are not included disappear from its menu. Turn a plan off to stop offering it (current members keep it). When the paid period is over a restaurant keeps working for 7 more days (the free trial: none), then new orders stop until you record a payment or change the *paid-through* date. |
+| **Messages** | Show a banner to one restaurant or all of them, warn with a countdown and stop the service on that date, pause one restaurant at once (for example for an unpaid bill), or switch on maintenance mode for everyone. Stopping needs your password. Guests never see the text for staff. A pause can end by itself on a date or when the unpaid invoice is paid. This console keeps working during maintenance. |
 | **Audit log** | Every platform action: who did it, when, from which IP, and why. |
+| **SQL** | Read any table, for one restaurant or all. UPDATE, DELETE and TRUNCATE open a popup with the rows they would change and run only after you confirm with your password. TRUNCATE empties the table for the chosen restaurant only. DROP, CREATE and ALTER are impossible. Passwords and tokens are hidden, money records and history are read-only, and the old values are kept in the table `sql_changes`. At most 5,000 rows per change, and every statement is in the audit log. |
+| **Backups** | One backup per restaurant: download it to your computer, store one in the database, or switch on automatic backups (how often, how many to keep). |
+| **Migrations** | Which database changes are applied and which are waiting, with the SQL of each file. Waiting files are applied here after your password, with an optional backup of every restaurant first. Also: run history, and eight safety checks on the live database. On the live site it is view only, because GitHub applies migrations before each release. |
+
+**Backups on your computer.**
+
+```bash
+node tools/platform/tenant-backup.mjs save                 # every restaurant, one file each, into var/backup
+node tools/platform/tenant-backup.mjs restore <file>       # puts a restaurant back where it no longer exists
+```
+
+For the live database put `--env-file=var/deploy/production.env` right after `node`. Automatic backups stay in the same database, so they help against mistakes, not if the database itself is lost: save files on your computer too. Files contain personal data.
 
 **Onboard a restaurant.** On the Restaurants tab, click **New restaurant**. Fill in:
 - the restaurant, its first branch and the owner's name and email;

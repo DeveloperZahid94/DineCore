@@ -63,7 +63,7 @@
             <th scope="col" class="act"><span class="dc-sr-only">Actions</span></th>
           </tr></thead>
           <tbody>
-            @for (x of rows(); track x.person.userId) {
+            @for (x of rowsPage.items(); track x.person.userId) {
               @let r = x.row;
               <tr [class.nopay]="!r">
                 <td><strong>{{ x.person.name }}</strong><small class="dc-faint sub">{{ x.person.roleName }}</small></td>
@@ -99,6 +99,7 @@
           </tbody>
         </table>
       </div>
+      <dc-pages [of]="rowsPage" label="Payroll pages" />
     </div>
     <p class="dc-faint foot">Hours come from shifts (Start / End shift). Commission is on paid bills of the tables someone served; the 5-star bonus counts 5-star reviews from their tables.</p>
   } @else if (!error()) {

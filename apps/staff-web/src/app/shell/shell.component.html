@@ -126,6 +126,7 @@
   </header>
   }
 
+  @if (planNotice(); as n) { <p class="plan-notice" [class.bad]="n.bad" role="status"><dc-icon [name]="n.bad ? 'warning' : 'info'" [size]="18" />{{ n.text }}</p> }
   <main id="content" tabindex="-1">
     @if (loading()) {
       <div class="dc-page"><div class="dc-skeleton" style="height: 44px; width: 40%"></div><div class="dc-skeleton" style="height: 260px"></div></div>

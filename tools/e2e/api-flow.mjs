@@ -8,6 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
 import { io } from 'socket.io-client';
 import sharp from 'sharp';
@@ -641,8 +642,106 @@ if (process.env.PLATFORM_MFA_KEY) {
   const pt = pl.body.accessToken;
   ok((await http('GET', '/me', { token: pt })).status === 401, 'platform token is not a staff token');
   ok((await http('GET', '/platform/overview', { token: owner })).status === 401, 'staff token is not a platform token');
+  // ---- change own password: needs the current one, ends other sessions
+  const opsEmail = `ops-${run}@e2e.test`;
+  const newPassword = `changed-${randomUUID()}`;
+  const change = (token, body) => http('POST', '/platform/me/password', { token, body });
+  ok((await change(owner, { currentPassword: password, newPassword })).status === 401, 'staff cannot change a platform password');
+  ok((await change(pt, { currentPassword: 'not-it', newPassword })).body.error?.code === 'wrong_password', 'platform password change needs the current password');
+  ok((await change(pt, { currentPassword: password, newPassword: 'short' })).status === 400, 'platform password must be long enough');
+  const changed = await change(pt, { currentPassword: password, newPassword });
+  ok(changed.status === 200 && !!changed.body.accessToken, 'platform admin changes their own password');
+  ok((await http('POST', '/platform/auth/login', { body: { email: opsEmail, password } })).status === 401, 'old platform password no longer works');
+  ok((await http('POST', '/platform/auth/login', { body: { email: opsEmail, password: newPassword } })).status === 200, 'new platform password works');
   const list = await http('GET', `/platform/tenants?search=${encodeURIComponent(`E2E Bistro ${run}`)}`, { token: pt });
   const tenantId = list.body.items[0].id;
+
+  // ---- SQL editor: reads, guarded writes, nothing else
+  const sql = (path, text, extra = {}, token = pt) => http('POST', `/platform/sql/${path}`, { token, body: { sql: text, tenantId, ...extra } });
+  ok((await sql('read', 'select 1', {}, owner)).status === 401, 'restaurant owners cannot use the SQL editor');
+  const tables = (await http('GET', '/platform/sql/tables', { token: pt })).body.tables;
+  ok(tables.length > 50 && !JSON.stringify(tables).includes('password_hash'), 'SQL editor lists the tables without secret columns');
+  const own = await sql('read', 'select count(*), count(distinct tenant_id) from users;');
+  ok(own.status === 200 && Number(own.body.rows[0][0]) > 0 && own.body.rows[0][1] === '1', 'SQL editor reads only the chosen restaurant', own.body);
+  const everyone = await sql('read', 'select count(distinct tenant_id) from users', { tenantId: null });
+  ok(Number(everyone.body.rows[0][0]) > 1, 'SQL editor can read all restaurants');
+  ok((await sql('read', 'select 12.50::numeric as amount, null as nothing')).body.rows[0].join() === '12.50,', 'amounts arrive exactly, NULL stays NULL');
+  for (const bad of ['drop table users', 'truncate users cascade', 'alter table users add x int', 'insert into users default values', 'select 1; drop table users', 'delete from users'])
+    ok((await sql('read', bad)).body.error?.code === 'sql_refused' && (await sql('preview', bad)).body.error?.code === 'sql_refused', `SQL editor refuses: ${bad}`);
+  for (const bad of ['delete from audit_logs where true', "update payments set status = 'x' where true", 'update users set tenant_id = id where true', 'delete from tenants where true'])
+    ok((await sql('preview', bad)).body.error?.code === 'sql_error', `database refuses: ${bad}`);
+  ok((await sql('read', 'select password_hash from users')).body.error?.code === 'sql_error', 'password hashes do not exist in the SQL editor');
+  ok((await sql('read', "update users set full_name = 'x' where true")).body.error?.code === 'sql_refused', 'a write cannot skip the preview');
+  const write = "update users set full_name = full_name || ' *' where role_code = 'owner'";
+  const nameNow = async () => (await sql('read', "select full_name from users where role_code = 'owner'")).body.rows[0][0];
+  const before = await nameNow();
+  const preview = await sql('preview', write);
+  ok(preview.body.rows === 1 && preview.body.sample[0].full_name === before && (await nameNow()) === before, 'preview shows the rows and changes nothing', preview.body);
+  ok((await sql('execute', write, { expectedRows: 1, password: 'not-it' })).body.error?.code === 'wrong_password' && (await nameNow()) === before, 'a write needs the password');
+  ok((await sql('execute', write, { expectedRows: 2, password: newPassword })).status === 409 && (await nameNow()) === before, 'a write stops when the row count changed');
+  ok((await sql('execute', write, { expectedRows: 1, password: newPassword })).body.rows === 1 && (await nameNow()) === `${before} *`, 'confirmed write is applied');
+  // TRUNCATE: same confirmation, chosen restaurant only, protected tables stay protected.
+  const reviews = async (tenant = tenantId) => Number((await sql('read', 'select count(*) from reviews', { tenantId: tenant })).body.rows[0][0]);
+  const [mine, all] = [await reviews(), await reviews(null)];
+  const emptied = await sql('preview', 'TRUNCATE TABLE reviews');
+  ok(mine > 0 && emptied.body.rows === mine && (await reviews()) === mine, 'TRUNCATE shows the rows first and changes nothing', emptied.body);
+  ok((await sql('execute', 'truncate reviews', { expectedRows: mine, password: 'not-it' })).body.error?.code === 'wrong_password' && (await reviews()) === mine, 'TRUNCATE needs the password');
+  ok((await sql('preview', 'truncate payments')).body.error?.code === 'sql_error', 'TRUNCATE cannot empty payments');
+  ok((await sql('execute', 'truncate reviews', { expectedRows: mine, password: newPassword })).body.rows === mine && (await reviews()) === 0 && (await reviews(null)) === all - mine,
+     'confirmed TRUNCATE empties the table for the chosen restaurant only');
+  const kept = await sql('read', "select row_count, rows_before->0->>'full_name' from sql_changes where statement like 'update%' order by created_at desc limit 1", { tenantId: null });
+  ok(kept.body.rows[0].join() === `1,${before}`, 'old values are kept');
+
+  // ---- backups, one restaurant each
+  const dl = (path, body, token = pt) => fetch(`${API}/platform/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  ok((await dl(`tenants/${tenantId}/backup-file`, { password: 'x' }, owner)).status === 401, 'restaurant owners cannot download backups');
+  ok((await dl(`tenants/${tenantId}/backup-file`, { password: 'not-it' })).status === 400, 'a backup download needs the password');
+  const fileRes = await dl(`tenants/${tenantId}/backup-file`, { password: newPassword });
+  const backup = JSON.parse(gunzipSync(Buffer.from(await fileRes.arrayBuffer())).toString());
+  ok(/filename="dinecore-.+\.json\.gz"/.test(fileRes.headers.get('content-disposition')) && backup.tenantId === tenantId && backup.tables.orders.length > 0, 'backup downloads as a file');
+  ok(Object.values(backup.tables).flat().every((row) => !row.tenant_id || row.tenant_id === tenantId), 'a backup holds one restaurant only');
+  const plan0 = (await http('GET', '/platform/backups', { token: pt })).body;
+  ok(plan0.settings.enabled === false, 'automatic backups start switched off');
+  for (let i = 0; i < 4; i++) await http('POST', `/platform/tenants/${tenantId}/backups`, { token: pt, body: {} });
+  const stored = (await http('GET', '/platform/backups', { token: pt })).body.restaurants.find((x) => x.id === tenantId).backups;
+  ok(stored.length === plan0.settings.keep, 'only the newest stored backups are kept', stored.length);
+  ok((await dl(`backups/${stored[0].id}/file`, { password: newPassword })).status === 200, 'a stored backup downloads');
+  ok((await http('PUT', '/platform/backups/settings', { token: pt, body: { enabled: true, everyHours: 1, keep: 3 } })).status === 400, 'backups cannot run more often than every 6 hours');
+
+  // ---- migrations: what is applied, and applying from the console
+  const mig = async (token = pt) => http('GET', '/platform/migrations', { token });
+  const applyMig = (body, token = pt) => http('POST', '/platform/migrations/apply', { token, body: { backup: false, password: newPassword, ...body } });
+  ok((await mig(owner)).status === 401 && (await applyMig({ hash: 'a'.repeat(64) }, owner)).status === 401, 'restaurant owners cannot see or apply migrations');
+  let m = (await mig()).body;
+  ok(m.items.every((i) => i.state === 'applied') && m.problem === null, 'every migration is applied', m.items?.filter((i) => i.state !== 'applied'));
+  ok(m.checks.length === 8 && m.checks.every((c) => c.ok), 'database safety checks pass', m.checks?.filter((c) => !c.ok));
+  ok((await http('GET', `/platform/migrations/file?path=${encodeURIComponent(m.items[0].path)}`, { token: pt })).body.sql.includes('CREATE'), 'a migration file can be read');
+  for (const bad of ['../.env', 'db/../.env', 'package.json'])
+    ok((await http('GET', `/platform/migrations/file?path=${encodeURIComponent(bad)}`, { token: pt })).status === 404, `only migration files can be read, not ${bad}`);
+  ok((await applyMig({ hash: m.hash, password: 'not-it' })).body.error?.code === 'wrong_password', 'applying migrations needs the password');
+  if (m.canApply && process.env.DATABASE_MIGRATION_URL) {
+    ok((await applyMig({ hash: m.hash })).body.error?.code === 'nothing_pending', 'nothing to apply is not an error run');
+    const { default: pg } = await import('pg');
+    const db = new pg.Client({ connectionString: process.env.DATABASE_MIGRATION_URL });
+    await db.connect();
+    const file = 'db/functions/R__82_platform_migrations.sql';
+    const was = (await db.query('SELECT checksum, previous FROM meta.repeatable_scripts WHERE path = $1', [file])).rows[0];
+    // As if the database had an earlier version of this file.
+    await db.query(`UPDATE meta.repeatable_scripts SET checksum = 'x', previous = '{}' WHERE path = $1`, [file]);
+    m = (await mig()).body;
+    ok(m.items.filter((i) => i.state === 'pending').map((i) => i.path).join() === file, 'a changed file shows as pending');
+    ok((await applyMig({ hash: 'a'.repeat(64) })).body.error?.code === 'plan_changed', 'only the list that was shown can be applied');
+    ok((await applyMig({ hash: m.hash })).status === 202, 'pending files are applied from the console');
+    for (let i = 0; i < 40 && (i === 0 || m.running); i++) { await new Promise((r) => setTimeout(r, 250)); m = (await mig()).body; }
+    ok(m.last?.ok && m.items.every((i) => i.state === 'applied') && m.runs[0].actor === opsEmail && m.runs[0].applied.join() === file, 'the run is finished and recorded', m.last);
+    // As if the database had moved on: this server must not put its old copy back.
+    await db.query(`UPDATE meta.repeatable_scripts SET checksum = 'newer', previous = ARRAY[$2] WHERE path = $1`, [file, was.checksum]);
+    m = (await mig()).body;
+    ok(m.problem?.includes('newer') && (await applyMig({ hash: m.hash })).body.error?.code === 'database_newer', 'an older server cannot undo newer functions');
+    await db.query('UPDATE meta.repeatable_scripts SET checksum = $2, previous = $3 WHERE path = $1', [file, was.checksum, was.previous]);
+    await db.end();
+  }
+
   ok((await http('POST', `/platform/tenants/${tenantId}/status`, { token: pt, body: { status: 'suspended', reason: 'E2E check' } })).status === 204, 'tenant suspended');
   const blocked = await http('POST', '/public/sessions', { body: { qrToken } });
   ok(blocked.status === 422 && blocked.body.error.code === 'restaurant_unavailable', 'suspended tenant cannot take new orders');
@@ -669,17 +768,53 @@ if (process.env.PLATFORM_MFA_KEY) {
   ok((await http('GET', '/me', { token: cp.body.accessToken })).status === 200, 'new session works');
   ok((await http('POST', '/auth/login', { body: { email: ownerEmail, password: temp } })).status === 401, 'temporary password no longer works');
 
-  // ---- membership plans
-  const planCode = `e2e-${run}`.slice(0, 30);
-  const plan = await http('PUT', `/platform/plans/${planCode}`, { token: pt, body: {
-    name: 'E2E Pro', description: 'Test plan', priceMonthly: '49.50', priceYearly: '495', currency: 'USD', trialDays: 0,
-    maxBranches: 2, maxTables: 40, maxStaff: 30, features: ['QR ordering', 'Reports'], sortOrder: 9, isActive: true } });
-  ok(plan.status === 200 && plan.body.priceMonthly === '49.50', 'platform defines a membership plan');
-  ok((await http('POST', `/platform/tenants/${newTenant}/subscription`, { token: pt, body: { planCode, billingCycle: 'monthly', billingEmail: `billing-${run}@e2e.test` } })).status === 204, 'restaurant moved to the new plan');
+  // ---- membership plans: four, and each gives exactly what it says
+  const planList = (await http('GET', '/platform/plans', { token: pt })).body.items;
+  ok(planList.map((p) => p.code).join() === 'trial,starter,growth,business', 'there are four plans', planList.map((p) => p.code));
+  ok((await http('PUT', '/platform/plans/extra', { token: pt, body: { ...planList[1], name: 'Extra' } })).status === 404, 'no other plan can be added');
+  ok((await http('PUT', '/platform/plans/trial', { token: pt, body: { ...planList[0], isActive: false } })).body.error?.code === 'trial_needed', 'the free trial stays available');
+  ok((await http('PUT', '/platform/plans/growth', { token: pt, body: planList[2] })).body.priceMonthly === planList[2].priceMonthly, 'a plan can be edited');
+  const signIn = async () => (await http('POST', '/auth/login', { body: { email: ownerEmail, password: 'nadia-new-password-1' } })).body.accessToken;
+  let nadia = await signIn();
+  const day = new Date().toISOString().slice(0, 10);
+  const nadiaBranch = created.body.branchId;
+  const planUse = async () => [
+    (await http('GET', `/reports/sales?branchId=${nadiaBranch}&from=${day}&to=${day}`, { token: nadia })).status,
+    (await http('GET', `/branches/${nadiaBranch}/pay-settings`, { token: nadia })).status].join();
+  const addBranch = (name) => http('POST', '/branches', { token: nadia, body: { name, timezone: 'Asia/Karachi' } });
+  ok((await planUse()) === '403,403', 'Starter: no reports, no payroll', await planUse());
+  ok((await addBranch('Second')).body.error?.code === 'plan_limit', 'Starter: one branch only');
+  const setPlan = (id, planCode, paidThrough = null) => http('POST', `/platform/tenants/${id}/subscription`, { token: pt, body: { planCode, billingCycle: 'monthly', billingEmail: `billing-${run}@e2e.test`, paidThrough } });
+  const toGrowth = await setPlan(newTenant, 'growth');
+  ok(toGrowth.status === 204, 'restaurant moved to Growth', toGrowth.body);
+  nadia = await signIn();
+  ok((await planUse()) === '200,403', 'Growth: reports, but no payroll', await planUse());
+  ok((await addBranch('Second')).status === 201, 'Growth: more branches');
+  const mineNow = (await http('GET', '/tenant', { token: nadia })).body;
+  ok(mineNow.plan_name === 'Growth' && mineNow.used_branches === 2 && mineNow.max_branches === planList[2].maxBranches, 'the restaurant sees its plan and how much is used', mineNow);
+
+  // ---- a plan that runs out: 7 extra days when paid, none for the trial, then no new orders
+  const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  const joinTable = () => http('POST', '/public/sessions', { body: { qrToken } });
+  const stateNow = async () => (await http('GET', '/tenant', { token: owner })).body.plan_state;
+  await setPlan(tenantId, 'growth', ago(3));
+  ok((await stateNow()) === 'grace' && (await joinTable()).status === 201, 'paid plan, 3 days late: still working');
+  await http('GET', '/platform/overview', { token: pt });
+  ok((await http('GET', `/platform/tenants/${tenantId}`, { token: pt })).body.subscriptionStatus === 'past_due', 'a late restaurant is marked past due');
+  await setPlan(tenantId, 'growth', ago(9));
+  ok((await stateNow()) === 'ended' && (await joinTable()).body.error?.code === 'restaurant_unavailable', 'paid plan, 9 days late: guests cannot start');
+  const endedTable = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body.tables.find((x) => x.isActive && !x.linkedTo);
+  const endedOrder = await http('POST', `/tables/${endedTable.id}/orders`, { token: owner, headers: { 'Idempotency-Key': randomUUID() }, body: { items: [{ menuItemId: item.body.id, variantId: full.id, quantity: 1 }] } });
+  ok(endedOrder.body.error?.code === 'plan_ended', 'staff cannot place new orders either', endedOrder.body);
+  ok((await http('GET', `/branches/${branchId}/cashier`, { token: owner })).status === 200, 'open bills can still be handled');
+  await setPlan(tenantId, 'trial', ago(1));
+  ok((await stateNow()) === 'ended', 'the free trial has no extra days');
+  await setPlan(tenantId, 'trial', new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10));
+  ok((await stateNow()) === 'ok' && (await joinTable()).status === 201, 'extended: everything works again');
 
   // ---- invoices, reminders, payment
   const inv = await http('POST', `/platform/tenants/${newTenant}/invoices`, { token: pt, body: { dueDays: 0, sendEmail: true } });
-  ok(inv.status === 201 && inv.body.invoice.amount === '49.50' && inv.body.invoice.status === 'open', 'invoice issued with a due date', inv.body);
+  ok(inv.status === 201 && inv.body.invoice.amount === planList[2].priceMonthly && inv.body.invoice.status === 'open', 'invoice issued with a due date', inv.body);
   ok((await http('POST', `/platform/tenants/${newTenant}/invoices`, { token: pt, body: {} })).body.error?.code === 'open_invoice_exists', 'no second invoice while one is unpaid');
   const due = await http('GET', `/platform/invoices?filter=open&tenantId=${newTenant}`, { token: pt });
   ok(due.body.total === 1 && due.body.items[0].billingEmail === `billing-${run}@e2e.test`, 'billing list shows what is due and who pays');
@@ -691,6 +826,46 @@ if (process.env.PLATFORM_MFA_KEY) {
   ok(paid.status === 200 && paid.body.status === 'paid', 'payment recorded');
   let detail = (await http('GET', `/platform/tenants/${newTenant}`, { token: pt })).body;
   ok(detail.subscription.status === 'active' && detail.subscription.paidThrough && detail.openBalance === '0', 'payment extends the membership');
+
+  // ---- messages, pausing one restaurant, maintenance mode
+  const notice = (body, token = pt) => http('POST', '/platform/notices', { token, body: { tenantId, tone: 'danger', message: 'Your bill is unpaid', ...body } });
+  const endNotice = (id) => http('POST', `/platform/notices/${id}/end`, { token: pt });
+  const nowIso = () => new Date().toISOString();
+  ok((await http('GET', '/platform/notices', { token: owner })).status === 401 && (await notice({}, owner)).status === 401, 'restaurants cannot send or lift messages');
+  const guestNow = (await joinTable()).body.guestToken;
+  const staffSees = async (token = owner) => (await http('GET', '/service', { token })).body;
+  const guestSees = async (path = '/public/service') => (await http('GET', path, { guest: guestNow })).body;
+  const banner = await notice({ stopsAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), password: newPassword });
+  const seen = await staffSees();
+  ok(banner.status === 201 && seen.stopped === null && seen.notices[0].message === 'Your bill is unpaid' && seen.notices[0].stopsAt, 'a warning shows with the day the service stops', seen);
+  ok((await guestSees()).notices.length === 0 && (await guestSees('/public/service?app=staff')).notices.length === 0, 'guests never see the message for staff');
+  ok((await staffSees(b)).notices.length === 0, 'other restaurants do not see it');
+  ok((await http('GET', `/branches/${branchId}/floor`, { token: owner })).status === 200, 'a warning stops nothing');
+  await endNotice(banner.body.id);
+  ok((await staffSees()).notices.length === 0, 'a removed message is gone at once');
+  ok((await notice({ stopsAt: nowIso(), password: 'not-it' })).body.error?.code === 'wrong_password' && (await notice({ stopsAt: nowIso() })).status === 400, 'stopping a restaurant needs the password');
+  const pause = await notice({ stopsAt: nowIso(), password: newPassword });
+  const refusedStaff = await http('GET', `/branches/${branchId}/floor`, { token: owner });
+  ok(refusedStaff.status === 503 && refusedStaff.body.error.code === 'service_stopped' && refusedStaff.body.error.message === 'Your bill is unpaid', 'paused: staff cannot work and see why', refusedStaff.body);
+  const refusedGuest = await http('GET', '/public/menu', { guest: guestNow });
+  ok(refusedGuest.status === 503 && !JSON.stringify(refusedGuest.body).includes('unpaid'), 'paused: guests are refused without the reason', refusedGuest.body);
+  const qrPaused = (await http('GET', `/public/qr/${qrToken}`)).body;
+  ok(qrPaused.unavailableReason === 'service_stopped' && !('tenantId' in qrPaused) && !JSON.stringify(qrPaused).includes('unpaid'), 'paused: the table QR says ordering is not available', qrPaused);
+  ok((await joinTable()).body.error?.code === 'service_stopped', 'paused: the database refuses new guests itself');
+  ok((await http('GET', '/branches', { token: b })).status === 200, 'paused: other restaurants keep working');
+  await endNotice(pause.body.id);
+  ok((await http('GET', `/branches/${branchId}/floor`, { token: owner })).status === 200, 'back on: staff work again at once');
+  const closedAll = await notice({ tenantId: null, message: 'Updating', guestMessage: 'Back in 10 minutes', stopsAt: nowIso(), password: newPassword });
+  ok((await http('GET', '/branches', { token: b })).body.error?.message === 'Updating' && (await http('GET', '/public/menu', { guest: guestNow })).body.error?.message === 'Back in 10 minutes', 'maintenance stops everyone, with a text for guests');
+  ok((await http('GET', '/public/service?app=staff')).body.stopped?.everyone === true, 'maintenance shows before signing in');
+  ok((await http('GET', '/platform/overview', { token: pt })).status === 200 && (await fetch(`${API.replace('/api/v1', '')}/health`)).status === 200, 'the console and the health check keep working');
+  await endNotice(closedAll.body.id);
+  ok((await notice({ untilPaid: true, stopsAt: nowIso(), password: newPassword })).body.error?.code === 'no_open_invoice', '"until paid" needs an unpaid invoice');
+  const bill2 = await http('POST', `/platform/tenants/${newTenant}/invoices`, { token: pt, body: { dueDays: 0, sendEmail: false } });
+  await notice({ tenantId: newTenant, untilPaid: true, stopsAt: nowIso(), password: newPassword });
+  ok((await http('GET', '/branches', { token: nadia })).status === 503, 'paused until the bill is paid');
+  await http('POST', `/platform/invoices/${bill2.body.invoice.id}/payment`, { token: pt, body: { method: 'cash' } });
+  ok((await http('GET', '/branches', { token: nadia })).status === 200, 'recording the payment switches the restaurant back on');
 
   // ---- restaurant email provider (SMTP to the local Mailpit; secrets are write-only)
   const smtpSecret = `smtp-secret-${run}`;
@@ -710,9 +885,10 @@ if (process.env.PLATFORM_MFA_KEY) {
   const mods = await http('GET', '/platform/modules', { token: pt });
   ok(mods.status === 200 && mods.body.items.some((m) => m.code === 'payroll' && !m.core) && mods.body.items.some((m) => m.code === 'ordering' && m.core), 'platform lists the module catalog');
   ok((await http('GET', '/platform/modules', { token: owner })).status === 401, 'staff cannot read the module catalog');
-  const pm = await http('PUT', `/platform/plans/${planCode}/modules`, { token: pt, body: { modules: ['reports', 'payroll'] } });
-  ok(pm.status === 200 && pm.body.modules.join() === 'reports,payroll', 'plan modules ticked', pm.body);
-  ok((await http('PUT', `/platform/plans/${planCode}/modules`, { token: pt, body: { modules: ['ordering'] } })).status === 400, 'core modules cannot be unticked or listed');
+  const pm = await http('PUT', '/platform/plans/growth/modules', { token: pt, body: { modules: [...planList[2].modules, 'payroll'] } });
+  ok(pm.status === 200 && pm.body.modules.includes('payroll'), 'plan modules ticked', pm.body);
+  ok((await http('PUT', '/platform/plans/growth/modules', { token: pt, body: { modules: planList[2].modules } })).body.modules.join() === planList[2].modules.join(), 'and unticked');
+  ok((await http('PUT', '/platform/plans/growth/modules', { token: pt, body: { modules: ['ordering'] } })).status === 400, 'core modules cannot be unticked or listed');
   ok((await http('GET', `/branches/${branchId}/pay-settings`, { token: owner })).status === 200, 'payroll works while the module is on');
   const off = await http('PUT', `/platform/tenants/${tenantId}/modules`, { token: pt, body: { overrides: { payroll: false, ai: false } } });
   ok(off.status === 200 && off.body.items.find((m) => m.code === 'payroll').on === false, 'payroll switched off for one restaurant');

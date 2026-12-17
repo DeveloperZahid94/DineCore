@@ -199,3 +199,8 @@ main { flex: 1; outline: none; position: relative; }
   p { font-size: var(--dc-text-sm); } b { color: var(--dc-text); }
 }
 @media (max-width: 640px) { .shift-btn .t { display: none; } }
+
+.plan-notice { display: flex; align-items: center; gap: 10px; margin: 0; padding: 12px var(--dc-space-4); font-size: var(--dc-text-sm); font-weight: 700;
+  border-bottom: 1px solid color-mix(in oklab, var(--dc-info) 40%, transparent); background: color-mix(in oklab, var(--dc-info) 12%, transparent);
+  dc-icon { flex: none; color: var(--dc-info); }
+  &.bad { border-color: color-mix(in oklab, var(--dc-danger) 45%, transparent); background: color-mix(in oklab, var(--dc-danger) 14%, transparent); dc-icon { color: var(--dc-danger); } } }

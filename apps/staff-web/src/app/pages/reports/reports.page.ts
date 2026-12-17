@@ -5,7 +5,7 @@ import { firstValueFrom } from 'rxjs';
 import { API_URL, BranchStore, errorMessage } from '@dinecore/web-core';
 import { BarListComponent, ColumnChartComponent, type BarRow, type ChartPoint } from '../dashboard/shared/charts';
 import { TenantInfoService } from '../dashboard/shared/tenant-info.service';
-import { CountUpDirective, IconComponent, RevealDirective, SpotlightDirective } from '@dinecore/ui';
+import { CountUpDirective, IconComponent, PagesComponent, RevealDirective, SpotlightDirective, paged } from '@dinecore/ui';
 import { downloadCsv } from '../dashboard/shared/csv';
 import { REVIEW_TAGS, REVIEW_TAG_LABEL, type ReviewTag } from '@dinecore/contracts';
 import { minor, money, todayIn } from '../dashboard/shared/format';
@@ -31,7 +31,7 @@ type Preset = 'today' | '7d' | '30d' | 'month' | 'custom';
 
 @Component({
   selector: 'dc-reports-page',
-  imports: [FormsModule, ColumnChartComponent, BarListComponent, IconComponent, CountUpDirective, SpotlightDirective, RevealDirective],
+  imports: [FormsModule, ColumnChartComponent, BarListComponent, IconComponent, CountUpDirective, SpotlightDirective, RevealDirective, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './reports.page.html',
   styleUrl: './reports.page.scss',
@@ -54,6 +54,7 @@ export class ReportsPage {
   protected readonly orders = signal<OrdersSummary | null>(null);
   protected readonly best = signal<BestSeller[]>([]);
   protected readonly payments = signal<PaymentDay[]>([]);
+  protected readonly paymentsPage = paged(() => this.payments(), () => this.preset());
   protected readonly tables = signal<TablesReport | null>(null);
   protected readonly reviews = signal<ReviewsReport | null>(null);
   protected readonly tagLabel = REVIEW_TAG_LABEL;
@@ -204,6 +205,7 @@ export class ReportsPage {
     const f = this.reviewFilter();
     return f === 'low' ? list.filter((x) => x.rating <= 2) : f === 'comments' ? list.filter((x) => !!x.comment) : list;
   });
+  protected readonly reviewsPage = paged(() => this.shownReviews(), () => this.reviewFilter());
   protected isGood(tag: ReviewTag) {
     return (REVIEW_TAGS.good as readonly string[]).includes(tag);
   }

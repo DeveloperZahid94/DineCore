@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, input, output, signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { IconComponent } from '@dinecore/ui';
+import { IconComponent, PagesComponent, SheetComponent, paged } from '@dinecore/ui';
 import { ToastService, errorMessage } from '@dinecore/web-core';
+import { NoticeFormComponent } from './notice-form.component';
 import { CredentialsCardComponent } from './credentials-card.component';
 import { EmailSettingsComponent } from './email-settings.component';
 import { InvoiceListComponent } from './invoice-list.component';
@@ -17,7 +18,7 @@ type Section = 'overview' | 'membership' | 'modules' | 'invoices' | 'users' | 'e
 /** Everything the platform admin can do for one restaurant. */
 @Component({
   selector: 'dc-tenant-detail',
-  imports: [FormsModule, DatePipe, DecimalPipe, IconComponent, CredentialsCardComponent, EmailSettingsComponent, InvoiceListComponent, TenantModulesComponent],
+  imports: [FormsModule, DatePipe, DecimalPipe, IconComponent, CredentialsCardComponent, EmailSettingsComponent, InvoiceListComponent, TenantModulesComponent, PagesComponent, SheetComponent, NoticeFormComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './tenant-detail.component.html',
   styleUrl: './tenant-detail.component.scss',
@@ -31,8 +32,11 @@ export class TenantDetailComponent implements OnInit {
   readonly changed = output<void>();
 
   protected readonly detail = signal<TenantDetail | null>(null);
+  protected readonly users = paged(() => this.detail()?.users, () => this.tenantId());
+  protected readonly history = paged(() => this.detail()?.history, () => this.tenantId());
   protected readonly section = signal<Section>('overview');
   protected readonly busy = signal(false);
+  protected readonly noticing = signal(false);
   protected readonly subLabel = SUBSCRIPTION_LABEL;
   protected readonly subBadge = SUBSCRIPTION_BADGE;
   protected readonly sections: { id: Section; label: string; icon: 'gauge' | 'layers' | 'receipt' | 'users' | 'mail' | 'grid' }[] = [

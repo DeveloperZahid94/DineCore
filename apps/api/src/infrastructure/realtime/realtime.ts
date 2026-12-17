@@ -102,6 +102,13 @@ export class Realtime {
     this.guest.on('connection', (socket) => socket.join(`session:${socket.data['sessionId']}`));
   }
 
+  /** To every connected app, e.g. "look at the service status again". Never carries data. */
+  broadcast(topic: string) {
+    const message = { topic, payload: {}, at: Date.now() };
+    this.staff.emit('event', message);
+    this.guest.emit('event', message);
+  }
+
   publish(e: OutboxEvent) {
     const message = { topic: e.topic, payload: e.payload, at: Date.now() };
     if (e.branch_id) this.staff.to(`branch:${e.branch_id}`).emit('event', message);

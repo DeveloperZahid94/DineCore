@@ -60,7 +60,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 #variable_conflict use_column
 DECLARE
-    v_plan   uuid;
+    v_plan   core.subscription_plans%ROWTYPE;
     v_tenant uuid;
     v_user   uuid;
     v_branch uuid;
@@ -72,11 +72,12 @@ BEGIN
         RAISE EXCEPTION 'Unknown timezone %', p_timezone USING ERRCODE = 'DC400';
     END IF;
 
-    SELECT id INTO STRICT v_plan FROM core.subscription_plans WHERE code = 'trial';
+    SELECT * INTO STRICT v_plan FROM core.subscription_plans WHERE code = 'trial';
 
     BEGIN
         INSERT INTO core.tenants (name, slug, plan_id, plan_expires_at, currency)
-        VALUES (trim(p_restaurant_name), lower(p_slug), v_plan, now() + interval '30 days', upper(p_currency))
+        VALUES (trim(p_restaurant_name), lower(p_slug), v_plan.id,
+                CASE WHEN v_plan.trial_days > 0 THEN now() + make_interval(days => v_plan.trial_days) END, upper(p_currency))
         RETURNING id INTO v_tenant;
     EXCEPTION WHEN unique_violation THEN
         RAISE EXCEPTION 'This restaurant URL is already taken' USING ERRCODE = 'DC409', HINT = 'slug_taken';

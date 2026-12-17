@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, effect, inject, input, signal, untr
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { IconComponent } from '@dinecore/ui';
+import { IconComponent, PagesComponent, paged } from '@dinecore/ui';
 import { API_URL, BranchStore, ToastService } from '@dinecore/web-core';
 import { opsError } from '../orders/ops-shared';
 
@@ -14,7 +14,7 @@ interface Sent {
 /** Owners / managers write to the team (everyone at this branch, or one person) and see who has read it. */
 @Component({
   selector: 'dc-staff-messages',
-  imports: [FormsModule, IconComponent, DatePipe],
+  imports: [FormsModule, IconComponent, DatePipe, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <form class="dc-card compose" (ngSubmit)="send()" novalidate>
@@ -36,7 +36,7 @@ interface Sent {
     <section class="dc-card">
       <h2>Sent</h2>
       <ul class="sent">
-        @for (m of sent(); track m.id) {
+        @for (m of sentPage.items(); track m.id) {
           <li>
             <div class="mb">
               <p class="meta"><strong>{{ m.toAll ? 'Everyone' : m.to }}</strong> · {{ m.at | date: 'd MMM, h:mm a' }} · from {{ m.mine ? 'you' : m.from }}</p>
@@ -48,6 +48,7 @@ interface Sent {
           </li>
         } @empty { <li class="dc-faint none">No messages yet.</li> }
       </ul>
+      <dc-pages [of]="sentPage" label="Message pages" />
     </section>
   `,
   styles: `
@@ -79,6 +80,7 @@ export class StaffMessagesComponent {
   protected readonly to = signal('');
   protected readonly body = signal('');
   protected readonly sent = signal<Sent[]>([]);
+  protected readonly sentPage = paged(() => this.sent());
   protected readonly busy = signal(false);
 
   constructor() {

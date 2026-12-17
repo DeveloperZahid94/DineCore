@@ -1,7 +1,11 @@
-import { Router, type CookieOptions, type RequestHandler } from 'express';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import { Router, type CookieOptions, type RequestHandler, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
+import { checkSql } from '@dinecore/domain';
 import {
+  backupSettingsSchema,
   emailSettingsSchema,
   emailTestSchema,
   invoiceFilterSchema,
@@ -11,10 +15,17 @@ import {
   invoicesGenerateDueSchema,
   membershipCancelSchema,
   membershipResumeSchema,
+  migrationFileQuery,
+  migrationsApplySchema,
+  noticeCreateSchema,
+  passwordConfirmSchema,
   planCodeParam,
   planModulesSchema,
   planSaveSchema,
+  platformChangePasswordSchema,
   platformLoginSchema,
+  sqlExecuteSchema,
+  sqlRunSchema,
   subscriptionUpdateSchema,
   tenantCreateSchema,
   tenantModulesSchema,
@@ -37,6 +48,8 @@ import {
   type TokenService,
 } from '../../common/security/tokens';
 import { call, type Database, type PlatformContext } from '../../infrastructure/database/db';
+import type { ServiceGate } from './service-gate';
+import type { MigrationsService } from './migrations.service';
 import type { InvoiceEmail, Mailer, TenantEmailRow } from '../../infrastructure/mail/mailer';
 
 declare module 'express-serve-static-core' {
@@ -47,6 +60,14 @@ declare module 'express-serve-static-core' {
 
 const COOKIE = 'dc_prt';
 const COOKIE_PATH = '/api/v1/platform/auth';
+const gzipAsync = promisify(gzip);
+/** Mistakes in a typed statement are the admin's to see, so PostgreSQL's own message is passed on. */
+const sqlError = (err: unknown): unknown => {
+  const e = err as { code?: string; message?: string };
+  if (typeof e.code !== 'string' || e.code.startsWith('DC') || !/^(0A|21|22|23|25|40|42|53|54|55|57|P0)/.test(e.code)) return err;
+  const message = (e.message ?? 'The statement failed').replace('permission denied for view', 'This change is not allowed on');
+  return new AppError(400, 'sql_error', e.code === '42501' && /schema core/.test(message) ? 'Use the table name on its own, without "core.".' : message);
+};
 const INVALID = () => new AppError(401, 'invalid_credentials', 'Incorrect email or password');
 
 /** DineCore super-admin API. Separate realm, separate token audience. */
@@ -54,6 +75,8 @@ export function platformRoutes(
   db: Database,
   tokens: TokenService,
   mailer: Mailer,
+  gate: ServiceGate,
+  migrations: MigrationsService,
   opts: { mfaKey: string; corsOrigins: string[]; secureCookies: boolean; staffAppUrl: string; loginLimit: number },
 ) {
   const emailSecretsKey = deriveKey(opts.mfaKey, 'email-secrets');
@@ -137,6 +160,32 @@ export function platformRoutes(
   });
   const P = (req: Parameters<RequestHandler>[0]): PlatformContext => ({ adminId: req.platform!.adminId, ...requestMeta(req) });
 
+  /** Second check for sensitive actions: a stolen or unattended session is not enough. */
+  const confirmPassword = async (req: Parameters<RequestHandler>[0], password: string, path = 'password') => {
+    const hash = await db.platform(P(req), (q) => call<string>(q, 'plat.admin_password_hash'));
+    if (!(await verifyPassword(hash, password))) {
+      throw new AppError(400, 'wrong_password', 'Your current password is incorrect', [{ path, message: 'Incorrect password' }]);
+    }
+  };
+
+  // ---- Change own password. Same limiter as sign-in, so a stolen session cannot guess the current one.
+  r.post('/me/password', limiter, validateBody(platformChangePasswordSchema), async (req, res) => {
+    const { currentPassword, newPassword } = req.body as z.infer<typeof platformChangePasswordSchema>;
+    await confirmPassword(req, currentPassword, 'currentPassword');
+    if (currentPassword === newPassword) {
+      throw new AppError(400, 'same_password', 'Choose a password different from your current one', [
+        { path: 'newPassword', message: 'Must be different from the current password' },
+      ]);
+    }
+    const passwordHash = await hashPassword(newPassword);
+    const refresh = newOpaqueToken();
+    const expires = new Date(Date.now() + PLATFORM_REFRESH_TTL_MS);
+    const admin = await db.platform(P(req), (q) =>
+      call<{ admin_id: string; email: string; full_name: string }>(q, 'plat.admin_change_password', [passwordHash, refresh.hash, expires]),
+    );
+    await issue(res, admin, refresh.token, expires);
+  });
+
   const refreshMemberships = (req: Parameters<RequestHandler>[0]) =>
     db.system(requestMeta(req), (q) => q('SELECT sys.platform_subscriptions_refresh()'));
   const loginUrl = `${opts.staffAppUrl}/login`;
@@ -145,7 +194,11 @@ export function platformRoutes(
     await refreshMemberships(req);
     res.json(await db.platform(P(req), (q) => call(q, 'plat.overview')));
   });
-  r.get('/audit', async (req, res) => res.json({ items: await db.platform(P(req), (q) => call(q, 'plat.audit_list', [200])) }));
+  const pageQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(15), offset: z.coerce.number().int().min(0).default(0) });
+  r.get('/audit', async (req, res) => {
+    const p = pageQuery.parse(req.query);
+    res.json(await db.platform(P(req), (q) => call(q, 'plat.audit_list', [p.limit, p.offset])));
+  });
 
   // ------------------------------------------------------------- membership plans
   r.get('/plans', async (req, res) => res.json({ items: await db.platform(P(req), (q) => call(q, 'plat.plans_list')) }));
@@ -321,13 +374,13 @@ export function platformRoutes(
   });
   r.post('/invoices/:id/payment', validateBody(invoicePaymentSchema), async (req, res) => {
     const b = req.body as z.infer<typeof invoicePaymentSchema>;
-    res.json(
-      await db.platform(P(req), (q) =>
-        call(q, 'plat.invoice_record_payment', [
-          idParam(req), b.method, b.reference ?? null, b.paidAt ? new Date(`${b.paidAt}T12:00:00Z`) : null, b.notes ?? null,
-        ]),
-      ),
+    const paid = await db.platform(P(req), (q) =>
+      call(q, 'plat.invoice_record_payment', [
+        idParam(req), b.method, b.reference ?? null, b.paidAt ? new Date(`${b.paidAt}T12:00:00Z`) : null, b.notes ?? null,
+      ]),
     );
+    await gate.changed(); // "until the bill is paid" pauses end here
+    res.json(paid);
   });
   r.post('/invoices/:id/void', validateBody(invoiceVoidSchema), async (req, res) => {
     res.json(await db.platform(P(req), (q) => call(q, 'plat.invoice_void', [idParam(req), req.body.reason])));
@@ -368,6 +421,98 @@ export function platformRoutes(
     }
     await db.platform(P(req), (q) => call(q, 'plat.email_settings_test_result', [tenantId, !error, error]));
     res.json({ ok: !error, error });
+  });
+
+  // ------------------------------------------------------------- messages, pauses, maintenance (db/functions/R__83)
+  // These routes are never behind the gate: during maintenance the console is how it ends.
+  r.get('/notices', async (req, res) => {
+    const p = pageQuery.parse(req.query);
+    res.json(await db.platform(P(req), (q) => call(q, 'plat.notices_overview', [p.limit, p.offset])));
+  });
+  r.post('/notices', limiter, validateBody(noticeCreateSchema), async (req, res) => {
+    const b = req.body as z.infer<typeof noticeCreateSchema>;
+    if (b.stopsAt) await confirmPassword(req, b.password ?? '');
+    const notice = await db.platform(P(req), (q) =>
+      call(q, 'plat.notice_create', [b.tenantId, b.tone, b.message, b.guestMessage || null, b.startsAt ?? null, b.stopsAt ?? null, b.endsAt ?? null, b.untilPaid]),
+    );
+    await gate.changed();
+    res.status(201).json(notice);
+  });
+  r.post('/notices/:id/end', async (req, res) => {
+    await db.platform(P(req), (q) => call(q, 'plat.notice_end', [idParam(req)]));
+    await gate.changed();
+    res.status(204).end();
+  });
+
+  // ------------------------------------------------------------- SQL editor (db/functions/R__80)
+  // The database role decides what is possible; these routes choose the path and ask for confirmation.
+  const statement = (sql: string, kind: 'read' | 'write') => {
+    const c = checkSql(sql);
+    if (c.kind === 'refused') throw new AppError(400, 'sql_refused', c.reason);
+    if (c.kind !== kind) throw new AppError(400, 'sql_refused', kind === 'read' ? 'UPDATE and DELETE need a preview first.' : 'This statement does not change anything.');
+    return c.sql;
+  };
+  const asSql = <T>(work: Promise<T>) => work.catch((err: unknown) => { throw sqlError(err); });
+
+  r.get('/sql/tables', async (req, res) => res.json(await db.platform(P(req), (q) => call(q, 'plat.sql_tables'))));
+  r.post('/sql/read', validateBody(sqlRunSchema), async (req, res) => {
+    const { sql, tenantId } = req.body as z.infer<typeof sqlRunSchema>;
+    const text = statement(sql, 'read');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await asSql(db.platform(P(req), (q) => call(q, 'plat.sql_read', [text, tenantId]))));
+  });
+  r.post('/sql/preview', validateBody(sqlRunSchema), async (req, res) => {
+    const { sql, tenantId } = req.body as z.infer<typeof sqlRunSchema>;
+    const text = statement(sql, 'write');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await asSql(db.platform(P(req), (q) => call(q, 'plat.sql_write', [text, tenantId, null]))));
+  });
+  r.post('/sql/execute', limiter, validateBody(sqlExecuteSchema), async (req, res) => {
+    const { sql, tenantId, expectedRows, password } = req.body as z.infer<typeof sqlExecuteSchema>;
+    const text = statement(sql, 'write');
+    await confirmPassword(req, password);
+    res.json(await asSql(db.platform(P(req), (q) => call(q, 'plat.sql_write', [text, tenantId, expectedRows]))));
+  });
+
+  // ------------------------------------------------------------- backups, one restaurant at a time (db/functions/R__81)
+  const sendBackup = async (res: Response, doc: string) => {
+    const { name, takenAt } = JSON.parse(doc) as { name: string; takenAt: string };
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'restaurant';
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-Disposition', `attachment; filename="dinecore-${slug}-${takenAt.slice(0, 16).replace(/[:T]/g, '-')}.json.gz"`);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+    res.send(await gzipAsync(Buffer.from(doc, 'utf8')));
+  };
+  r.get('/backups', async (req, res) => res.json(await db.platform(P(req), (q) => call(q, 'plat.backups_overview'))));
+  r.put('/backups/settings', validateBody(backupSettingsSchema), async (req, res) => {
+    const b = req.body as z.infer<typeof backupSettingsSchema>;
+    await db.platform(P(req), (q) => call(q, 'plat.backup_settings_save', [b.enabled, b.everyHours, b.keep]));
+    res.status(204).end();
+  });
+  r.post('/tenants/:id/backups', async (req, res) => {
+    res.status(201).json({ id: await db.platform(P(req), (q) => call(q, 'plat.backup_create', [idParam(req)])) });
+  });
+  // Files hold guests' phone numbers and staff pay, so downloads ask for the password again.
+  r.post('/tenants/:id/backup-file', limiter, validateBody(passwordConfirmSchema), async (req, res) => {
+    await confirmPassword(req, req.body.password);
+    await sendBackup(res, await db.platform(P(req), (q) => call<string>(q, 'plat.tenant_backup_doc', [idParam(req)])));
+  });
+  r.post('/backups/:id/file', limiter, validateBody(passwordConfirmSchema), async (req, res) => {
+    await confirmPassword(req, req.body.password);
+    await sendBackup(res, await db.platform(P(req), (q) => call<string>(q, 'plat.backup_doc', [idParam(req)])));
+  });
+
+  // ------------------------------------------------------------- migrations and database checks (db/functions/R__82)
+  r.get('/migrations', async (req, res) => res.json(await migrations.overview(P(req))));
+  r.get('/migrations/file', (req, res) => {
+    res.json(migrations.file(migrationFileQuery.parse(req.query).path));
+  });
+  r.post('/migrations/apply', limiter, validateBody(migrationsApplySchema), async (req, res) => {
+    const { password, hash, backup } = req.body as z.infer<typeof migrationsApplySchema>;
+    await confirmPassword(req, password);
+    await migrations.start(P(req), req.platform!.email, hash, backup);
+    res.status(202).json({ started: true });
   });
 
   return r;

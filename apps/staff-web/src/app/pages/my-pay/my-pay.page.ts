@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
-import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, PagesComponent, SheetComponent, paged } from '@dinecore/ui';
 import { API_URL, BranchStore, ToastService } from '@dinecore/web-core';
 import { TenantFormat, opsError } from '../orders/ops-shared';
 import { todayIn } from '../dashboard/shared/format';
@@ -23,7 +23,7 @@ interface MyPay {
 /** Every staff member's own page: hours this month, leave requests, payslips. */
 @Component({
   selector: 'dc-my-pay-page',
-  imports: [FormsModule, IconComponent, MoneyPipe, SheetComponent, PayslipComponent, MyOverviewComponent],
+  imports: [FormsModule, IconComponent, MoneyPipe, SheetComponent, PayslipComponent, MyOverviewComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="dc-page">
@@ -72,7 +72,7 @@ interface MyPay {
               </form>
             }
             <ul class="leave">
-              @for (l of m.leave; track l.id) {
+              @for (l of leave.items(); track l.id) {
                 <li>
                   <span class="ic" aria-hidden="true">{{ leaveKind[l.kind].icon }}</span>
                   <span class="t"><strong>{{ leaveKind[l.kind].label }} · {{ l.days }} day{{ l.days === 1 ? '' : 's' }}</strong>
@@ -82,18 +82,20 @@ interface MyPay {
                 </li>
               } @empty { <li class="dc-faint none">No leave yet.</li> }
             </ul>
+            <dc-pages [of]="leave" label="Leave pages" />
           </section>
 
           <section class="dc-card">
             <header class="c-head"><h2>Payslips</h2></header>
             <ul class="slips">
-              @for (p of m.payslips; track p.slipId) {
+              @for (p of slips.items(); track p.slipId) {
                 <li><button type="button" (click)="open(p.slipId)">
                   <span class="t"><strong>{{ p.label }}</strong><small>{{ p.status === 'paid' ? 'Paid ' + (p.paidOn ?? '') : 'Approved, payment coming' }}</small></span>
                   <span class="amt">{{ minor(p.net) | money: fmt.currency() : fmt.locale() }}</span><dc-icon name="chevronRight" [size]="16" />
                 </button></li>
               } @empty { <li class="dc-faint none">Your payslips appear here once a month's pay is approved.</li> }
             </ul>
+            <dc-pages [of]="slips" label="Payslip pages" />
           </section>
         </div>
       } @else {
@@ -160,6 +162,8 @@ export class MyPayPage {
   protected readonly kinds: LeaveKind[] = ['paid', 'sick', 'unpaid'];
 
   protected readonly me = signal<MyPay | null>(null);
+  protected readonly leave = paged(() => this.me()?.leave);
+  protected readonly slips = paged(() => this.me()?.payslips);
   protected readonly tab = signal<'overview' | 'pay'>('overview');
   protected readonly busy = signal(false);
   protected readonly asking = signal(false);

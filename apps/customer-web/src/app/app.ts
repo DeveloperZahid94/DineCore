@@ -1,11 +1,14 @@
-import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
+import { ServiceStatusComponent } from '@dinecore/ui';
+import { ServiceStatusStore } from '@dinecore/web-core';
+import { GuestStore } from './state/guest.store';
 
 @Component({
   selector: 'dc-root',
-  imports: [RouterOutlet],
+  imports: [RouterOutlet, ServiceStatusComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `<a class="skip" href="#main">Skip to menu</a><router-outlet />`,
+  template: `<a class="skip" href="#main">Skip to menu</a><dc-service-status /><router-outlet />`,
   styles: `
     .skip {
       position: fixed;
@@ -23,4 +26,9 @@ import { RouterOutlet } from '@angular/router';
     }
   `,
 })
-export class App {}
+export class App {
+  constructor() {
+    const guest = inject(GuestStore);
+    inject(ServiceStatusStore).start(() => guest.serviceStatus());
+  }
+}

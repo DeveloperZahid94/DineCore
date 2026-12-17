@@ -9,5 +9,11 @@ export const appRoutes: Route[] = [
     loadComponent: () => import('./console.page').then((m) => m.ConsolePage),
     title: 'DineCore Platform',
   },
+  {
+    path: 'change-password',
+    canActivate: [platformGuard],
+    loadComponent: () => import('./change-password.page').then((m) => m.ChangePasswordPage),
+    title: 'Change password · DineCore Platform',
+  },
   { path: '**', redirectTo: '' },
 ];

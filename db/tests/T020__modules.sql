@@ -2,7 +2,7 @@
 -- Modules (V025). Run AS THE API ROLE. Leaves no data.
 --   * the catalog and the per-plan / per-tenant settings are unreachable for
 --     the API role; changing them needs a real platform admin
---   * a new restaurant has every module (plans start with all of them)
+--   * a new restaurant has every module (the free trial includes all of them)
 --   * app.my_modules answers for the caller's own restaurant only
 -- Turning modules off (and the permission refusal that follows) is covered
 -- end-to-end in tools/e2e/api-flow.mjs, which signs in a real platform admin.

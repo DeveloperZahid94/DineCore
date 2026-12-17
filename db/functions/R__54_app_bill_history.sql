@@ -34,15 +34,14 @@ BEGIN
 
     RETURN (
         WITH f AS (
-            SELECT b.*, br.name AS branch_name, br.timezone, t.label AS table_label
-              FROM core.bills b
-              JOIN core.branches br ON br.id = b.branch_id
-              JOIN core.table_sessions s ON s.id = b.session_id
-              JOIN core.tables t ON t.id = s.table_id
-             WHERE b.branch_id = ANY (v_branches)
-               AND (b.created_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to
+            SELECT b.*, br.name AS branch_name
+              FROM core.branches br
+              JOIN core.bills b ON b.branch_id = br.id
+             WHERE br.id = ANY (v_branches)
+               AND b.created_at >= p_from::timestamp AT TIME ZONE br.timezone AND b.created_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
                -- Short text (e.g. "5", "B2") is a table; 4+ characters also match bill numbers.
-               AND (v_q IS NULL OR lower(t.label) = lower(v_q) OR lower('table ' || t.label) = lower(v_q)
+               AND (v_q IS NULL OR EXISTS (SELECT 1 FROM core.table_sessions s JOIN core.tables t ON t.id = s.table_id WHERE s.id = b.session_id
+                                             AND (lower(t.label) = lower(v_q) OR lower('table ' || t.label) = lower(v_q)))
                     OR (length(v_q) >= 4 AND b.bill_number ILIKE '%' || v_q || '%'))
         ),
         paid AS (
@@ -70,7 +69,7 @@ BEGIN
                 'average', coalesce(round(avg(f.total) FILTER (WHERE f.status = 'paid'), 2), 0)::text)
               FROM f JOIN paid ON paid.id = f.id),
             'items', coalesce((SELECT jsonb_agg(jsonb_build_object(
-                'id', x.id, 'billNumber', x.bill_number, 'status', x.status, 'table', x.table_label, 'branch', x.branch_name,
+                'id', x.id, 'billNumber', x.bill_number, 'status', x.status, 'table', (SELECT t.label FROM core.table_sessions s JOIN core.tables t ON t.id = s.table_id WHERE s.id = x.session_id), 'branch', x.branch_name,
                 'total', x.total::text, 'paid', x.paid::text, 'remaining', greatest(x.total - x.paid, 0)::text,
                 'createdAt', x.created_at, 'paidAt', x.paid_at, 'voidedAt', x.voided_at, 'voidReason', x.void_reason,
                 'splitMode', x.split_mode, 'reversals', x.reversals,

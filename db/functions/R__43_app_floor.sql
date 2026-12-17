@@ -566,7 +566,7 @@ BEGIN
                    coalesce((SELECT b.total FROM core.bills b WHERE b.session_id = s.id AND b.status = 'paid'), 0) AS revenue
             FROM core.table_sessions s JOIN core.branches br ON br.id = s.branch_id
             WHERE s.branch_id = ANY (v_branches) AND s.status = 'closed' AND s.merged_into IS NULL
-              AND (s.opened_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to
+              AND s.opened_at >= p_from::timestamp AT TIME ZONE br.timezone AND s.opened_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
               AND EXISTS (SELECT 1 FROM core.orders o WHERE o.session_id = s.id AND o.status <> 'cancelled')
         ),
         tbl AS (
@@ -584,7 +584,7 @@ BEGIN
             'revenuePerTurn', (SELECT round(avg(revenue), 2)::text FROM turns),
             'moves', (SELECT jsonb_object_agg(kind, n) FROM (
                          SELECT m.kind, count(*) AS n FROM core.table_moves m JOIN core.branches br ON br.id = m.branch_id
-                          WHERE m.branch_id = ANY (v_branches) AND (m.at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to
+                          WHERE m.branch_id = ANY (v_branches) AND m.at >= p_from::timestamp AT TIME ZONE br.timezone AND m.at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
                           GROUP BY m.kind) x),
             'byTable', coalesce((
                 SELECT jsonb_agg(jsonb_build_object(

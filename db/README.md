@@ -6,7 +6,7 @@ PostgreSQL 18. **The SQL in this folder is the source of truth.** Every script c
 
 | Folder                       | What                                             | Runs                                                                          |
 | ---------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------- |
-| `bootstrap/00_roles.sql`     | Creates the 3 database roles                     | Once per server, as superuser                                                 |
+| `bootstrap/00_roles.sql`     | Creates the database roles                          | Once per server, as superuser                                                 |
 | `migrations/V###__name.sql`  | Schemas, tables, indexes, RLS, grants            | Once each, in order. **Never edit after it has been applied**: add a new file |
 | `functions/R__##_module.sql` | Stored functions (all CRUD), one file per module | Re-run whenever changed (`CREATE OR REPLACE`)                                 |
 | `seed/R__*.sql`              | Reference data (roles, permissions, plans)       | Re-run whenever changed (idempotent upserts)                                  |
@@ -20,6 +20,7 @@ PostgreSQL 18. **The SQL in this folder is the source of truth.** Every script c
 | `dinecore_owner` | yes           | tables, `sys.*` functions | Runs migrations                                                                      |
 | `dinecore_exec`  | no            | `app.*` functions         | DML on tenant tables, **subject to RLS**                                             |
 | `dinecore_app`   | yes (the API) | nothing                   | **Only `EXECUTE` on `app.*` and `sys.*` functions.** No table access, no temp tables |
+| `dinecore_sql`   | no            | the two runner functions in `data` | Runs statements typed in the platform SQL editor: `SELECT`, and `UPDATE` / `DELETE` where granted, on the `data.*` views only |
 
 - **`app.*`**: tenant-scoped functions. Tenant and user come from `SET LOCAL app.tenant_id / app.user_id`, which the API sets from the **verified JWT**, never from request input. RLS policies on every tenant table enforce isolation even if a function has a bug.
 - **`sys.*`**: the few functions that run before a tenant is known (register, login, refresh, logout, password reset). They are owned by the table owner, so review them most carefully.
@@ -55,6 +56,12 @@ psql -U postgres -d dinecore -v owner_password='…' -v app_password='…' -f db
 # 2. everything else, as the owner, from the repo root
 psql "postgresql://dinecore_owner:…@host:5432/dinecore" -f db/run_all.sql
 ```
+
+**Lists that grow** need an index that starts with `(tenant_id, branch_id, <date>)`. Filter days as `x >= p_from::timestamp AT TIME ZONE tz AND x < (p_to + 1)::timestamp AT TIME ZONE tz`, because `(x AT TIME ZONE tz)::date BETWEEN …` cannot use it. Call permission helpers once into a variable, never once per row.
+
+After adding a table or column, touch `functions/R__80_platform_sql.sql` so the SQL editor's views are rebuilt (`T021` fails until then). Hide new secret columns there.
+
+The runner (`apps/api/src/infrastructure/database/migrator.ts`) is shared by `npm run db:migrate`, the pipeline and the platform console's Migrations screen.
 
 Remember to add new files to `run_all.sql`; the Node runner discovers them automatically.
 

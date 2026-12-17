@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { IconComponent } from '@dinecore/ui';
+import { IconComponent, PAGE_SIZE, PagerComponent } from '@dinecore/ui';
 import { ToastService, errorMessage } from '@dinecore/web-core';
 import { InvoiceListComponent } from './invoice-list.component';
 import { PlatformApi, moneyLines, type Invoice, type InvoiceFilter, type Overview } from './platform-api';
@@ -17,7 +17,7 @@ const FILTERS: { id: InvoiceFilter; label: string }[] = [
 /** Platform billing: what each restaurant owes DineCore, due dates, reminders and payments. */
 @Component({
   selector: 'dc-billing',
-  imports: [FormsModule, IconComponent, InvoiceListComponent],
+  imports: [PagerComponent, FormsModule, IconComponent, InvoiceListComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="dc-card toolbar">
@@ -69,11 +69,7 @@ const FILTERS: { id: InvoiceFilter; label: string }[] = [
       <div class="list">
         <dc-invoice-list [invoices]="items()" [showTenant]="true" [emptyText]="emptyText()" (changed)="refresh()" (openTenant)="openTenant.emit($event)" />
       </div>
-      <footer class="pager">
-        <span class="dc-faint">{{ total() === 0 ? 0 : offset() + 1 }}–{{ offset() + items().length }} of {{ total() }}</span>
-        <button class="dc-btn dc-btn--sm" type="button" [disabled]="offset() === 0" (click)="page(-1)">Previous</button>
-        <button class="dc-btn dc-btn--sm" type="button" [disabled]="offset() + items().length >= total()" (click)="page(1)">Next</button>
-      </footer>
+      <dc-pager [total]="total()" [page]="page()" [pageSize]="pageSize" [sizes]="[]" label="Invoice pages" (pageChange)="go($event)" />
     </section>
   `,
   styles: `
@@ -105,10 +101,10 @@ export class BillingComponent implements OnInit {
   protected readonly filter = signal<InvoiceFilter>('overdue');
   protected readonly items = signal<Invoice[]>([]);
   protected readonly total = signal(0);
-  protected readonly offset = signal(0);
+  protected readonly page = signal(1);
   protected readonly busy = signal(false);
   protected readonly showGenerate = signal(false);
-  protected readonly pageSize = 25;
+  protected readonly pageSize = PAGE_SIZE;
   protected search = '';
   protected gen = { daysAhead: 7, dueDays: 7, sendEmail: true };
   protected lines = moneyLines;
@@ -129,8 +125,8 @@ export class BillingComponent implements OnInit {
   }
 
   async load(reset = false) {
-    if (reset) this.offset.set(0);
-    const params: Record<string, string> = { limit: String(this.pageSize), offset: String(this.offset()) };
+    if (reset) this.page.set(1);
+    const params: Record<string, string> = { limit: String(this.pageSize), offset: String((this.page() - 1) * this.pageSize) };
     if (this.filter()) params['filter'] = this.filter();
     if (this.search.trim()) params['search'] = this.search.trim();
     try {
@@ -142,8 +138,8 @@ export class BillingComponent implements OnInit {
     }
   }
 
-  protected async page(delta: number) {
-    this.offset.update((o) => Math.max(0, o + delta * this.pageSize));
+  protected async go(page: number) {
+    this.page.set(page);
     await this.load();
   }
 

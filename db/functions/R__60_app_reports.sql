@@ -103,7 +103,7 @@ BEGIN
                          sum(b.subtotal) AS subtotal, sum(b.service_charge) AS service, sum(b.tax) AS tax, sum(b.total) AS total
                   FROM core.bills b JOIN core.branches br ON br.id = b.branch_id
                   WHERE b.status = 'paid' AND b.branch_id = ANY (v_branches)
-                    AND (b.paid_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to
+                    AND b.paid_at >= p_from::timestamp AT TIME ZONE br.timezone AND b.paid_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
                   GROUP BY 1) d), '[]'),
         'byBranch', coalesce((
             SELECT jsonb_agg(jsonb_build_object('branchId', id, 'branchName', name, 'bills', bills, 'total', total::text)
@@ -111,7 +111,7 @@ BEGIN
             FROM (SELECT br.id, br.name, count(b.id) AS bills, coalesce(sum(b.total), 0) AS total
                   FROM core.branches br
                   LEFT JOIN core.bills b ON b.branch_id = br.id AND b.status = 'paid'
-                       AND (b.paid_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to
+                       AND b.paid_at >= p_from::timestamp AT TIME ZONE br.timezone AND b.paid_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
                   WHERE br.id = ANY (v_branches)
                   GROUP BY br.id, br.name) x), '[]'));
 END $$;
@@ -183,7 +183,7 @@ BEGIN
                      coalesce(sum(p.amount) FILTER (WHERE p.status = 'reversed'), 0) AS ramount
               FROM core.payments p JOIN core.branches br ON br.id = p.branch_id
               WHERE p.branch_id = ANY (v_branches)
-                AND (p.recorded_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to
+                AND p.recorded_at >= p_from::timestamp AT TIME ZONE br.timezone AND p.recorded_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
               GROUP BY 1, 2) x), '[]');
 END $$;
 

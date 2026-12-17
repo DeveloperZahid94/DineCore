@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, injec
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
-import { IconComponent, MoneyPipe, PagerComponent, SheetComponent } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, PagerComponent, SheetComponent, PAGE_SIZE } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService } from '@dinecore/web-core';
 import { ORDER_STATUS, TICKET_STATUS, TenantFormat, debounce, opsError, timeIn, waitLabel, type OrderDoc, readyItems } from './ops-shared';
 
@@ -61,7 +61,7 @@ export class OrdersPage {
   protected readonly filtered = computed(() => this.orders());
   protected readonly total = signal(0);
   protected readonly page = signal(1);
-  protected readonly pageSize = signal(25);
+  protected readonly pageSize = signal(PAGE_SIZE);
 
   private seq = 0;
 

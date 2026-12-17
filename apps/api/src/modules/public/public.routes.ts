@@ -7,6 +7,7 @@ import { idParam, idempotencyKey, requestMeta } from '../../common/http';
 import { AppError } from '../../common/errors';
 import { hashToken, newOpaqueToken } from '../../common/security/tokens';
 import { call, type Database, type GuestContext } from '../../infrastructure/database/db';
+import type { ServiceGate } from '../platform/service-gate';
 import type { AiService } from '../../infrastructure/ai/ai.service';
 
 declare module 'express-serve-static-core' {
@@ -29,10 +30,10 @@ const limit = (windowMinutes: number, max: number, key?: (req: Parameters<Reques
  * Customer (guest) API. A guest proves access with the opaque X-Guest-Token
  * issued when they scanned the table QR; it maps to exactly one table session.
  */
-export function publicRoutes(db: Database, ai: AiService | undefined) {
+export function publicRoutes(db: Database, gate: ServiceGate, ai: AiService | undefined) {
   const r = Router();
 
-  const guestAuth: RequestHandler = async (req, _res, next) => {
+  const identify = async (req: Parameters<RequestHandler>[0]) => {
     const token = req.headers['x-guest-token'];
     if (typeof token !== 'string' || token.length < 20 || token.length > 200) {
       throw new AppError(401, 'session_invalid', 'Please scan the QR code on your table.');
@@ -48,15 +49,30 @@ export function publicRoutes(db: Database, ai: AiService | undefined) {
       tenantId: row.tenant_id, sessionId: row.session_id, guestId: row.guest_id,
       sessionStatus: row.session_status, ...requestMeta(req),
     };
+    return req.guest;
+  };
+  const guestAuth: RequestHandler = async (req, _res, next) => {
+    await gate.assertOpen((await identify(req)).tenantId, 'guest');
     next();
   };
   const G = (req: Parameters<RequestHandler>[0]) => req.guest!;
 
+  // Messages and pauses. With a guest token: for that restaurant; without: for everyone.
+  r.get('/service', async (req, res) => {
+    const guest = req.headers['x-guest-token'] ? await identify(req).catch(() => null) : null;
+    res.setHeader('Cache-Control', 'no-store');
+    // The staff wording only for the staff sign-in page, where it can only be a message to everyone.
+    res.json(await gate.status(guest?.tenantId ?? null, req.query['app'] === 'staff' && !guest ? 'staff' : 'guest'));
+  });
+
   // What a QR code points to (restaurant & table names, or why it can't take orders).
   r.get('/qr/:token', limit(10, 120), async (req, res) => {
-    const info = await db.system(requestMeta(req), (q) => call(q, 'sys.qr_resolve', [String(req.params['token'])]));
-    if (!info) throw new AppError(404, 'qr_invalid', 'This QR code is not valid. Please ask a member of staff.');
-    res.json(info);
+    const found = await db.system(requestMeta(req), (q) =>
+      call<{ tenantId: string; unavailableReason: string | null } | null>(q, 'sys.qr_resolve', [String(req.params['token'])]));
+    if (!found) throw new AppError(404, 'qr_invalid', 'This QR code is not valid. Please ask a member of staff.');
+    const { tenantId, ...info } = found;
+    const { stopped } = await gate.status(tenantId, 'guest');
+    res.json(stopped ? { ...info, unavailableReason: 'service_stopped', unavailableMessage: stopped.message } : info);
   });
 
   // Join (or open) the table session; returns a guest token for this device.

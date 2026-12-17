@@ -5,7 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { toMinor } from '@dinecore/domain';
-import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, PagesComponent, SheetComponent, paged } from '@dinecore/ui';
 import { API_URL, BranchStore, ToastService, newIdempotencyKey } from '@dinecore/web-core';
 import { TenantFormat, opsError } from '../orders/ops-shared';
 import { METHODS, cleanAmount, type PayMethod } from '../expenses/expense-shared';
@@ -18,7 +18,7 @@ interface Line extends Adjustment { userId: string; name: string; roleName: stri
 /** Bonuses, deductions and salary advances for a month, across everyone. */
 @Component({
   selector: 'dc-payroll-adjustments',
-  imports: [FormsModule, RouterLink, IconComponent, MoneyPipe, SheetComponent],
+  imports: [FormsModule, RouterLink, IconComponent, MoneyPipe, SheetComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './payroll-adjustments.page.html',
   styleUrls: ['./payroll-adjustments.page.scss', './payroll-forms.scss'],
@@ -54,6 +54,7 @@ export class PayrollAdjustmentsPage {
     .flatMap((r) => r.detail.adjustments.map((a) => ({ ...a, userId: r.userId, name: r.name, roleName: r.roleName })))
     .sort((a, b) => b.at.localeCompare(a.at)));
   protected readonly shown = computed(() => this.lines().filter((l) => !this.kind() || l.kind === this.kind()));
+  protected readonly shownPage = paged(() => this.shown(), () => `${this.period()} ${this.kind()}`);
   protected readonly totals = computed(() => {
     const t: Record<Kind, number> = { bonus: 0, deduction: 0, advance: 0 };
     for (const l of this.lines()) t[l.kind] += toMinor(l.amount);

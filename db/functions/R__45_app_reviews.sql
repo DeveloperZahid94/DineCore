@@ -76,7 +76,7 @@ BEGIN
             SELECT rv.*, br.name AS branch_name, t.label AS table_label
               FROM core.reviews rv JOIN core.branches br ON br.id = rv.branch_id JOIN core.tables t ON t.id = rv.table_id
              WHERE rv.branch_id = ANY (v_branches)
-               AND (rv.created_at AT TIME ZONE br.timezone)::date BETWEEN p_from AND p_to
+               AND rv.created_at >= p_from::timestamp AT TIME ZONE br.timezone AND rv.created_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
         )
         SELECT jsonb_build_object(
             'count', (SELECT count(*) FROM r),
@@ -90,7 +90,7 @@ BEGIN
                                     'id', id, 'rating', rating, 'food', food, 'service', service, 'tags', to_jsonb(tags),
                                     'comment', comment, 'table', table_label, 'branch', branch_name, 'at', created_at)
                                     ORDER BY created_at DESC)
-                                FROM (SELECT * FROM r ORDER BY created_at DESC LIMIT 50) l), '[]'))
+                                FROM (SELECT * FROM r ORDER BY created_at DESC LIMIT 300) l), '[]'))
     );
 END $$;
 

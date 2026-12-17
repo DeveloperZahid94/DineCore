@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { IconComponent } from '@dinecore/ui';
+import { IconComponent, PagesComponent, paged } from '@dinecore/ui';
 import { API_URL, BranchStore, ToastService } from '@dinecore/web-core';
 import { opsError } from '../orders/ops-shared';
 import { todayIn } from '../dashboard/shared/format';
@@ -13,7 +13,7 @@ interface LeaveDoc { pending: Leave[]; upcoming: Leave[]; recent: Leave[] }
 /** Managers: approve or turn down leave requests, and record leave for someone. */
 @Component({
   selector: 'dc-staff-leave',
-  imports: [FormsModule, IconComponent],
+  imports: [FormsModule, IconComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (doc(); as d) {
@@ -41,7 +41,7 @@ interface LeaveDoc { pending: Leave[]; upcoming: Leave[]; recent: Leave[] }
           </form>
         }
         <ul class="list">
-          @for (l of d.pending; track l.id) {
+          @for (l of pending.items(); track l.id) {
             <li class="pending">
               <span class="ic" aria-hidden="true">{{ leaveKind[l.kind].icon }}</span>
               <span class="t"><strong>{{ l.name }} · {{ leaveKind[l.kind].label }} · {{ l.days }} day{{ l.days === 1 ? '' : 's' }}</strong>
@@ -54,26 +54,29 @@ interface LeaveDoc { pending: Leave[]; upcoming: Leave[]; recent: Leave[] }
             </li>
           } @empty { <li class="dc-faint none">No requests waiting.</li> }
         </ul>
+        <dc-pages [of]="pending" label="Leave pages" />
       </section>
 
       <section class="dc-card block">
         <header class="b-head"><h2>Coming up</h2></header>
         <ul class="list">
-          @for (l of d.upcoming; track l.id) {
+          @for (l of upcoming.items(); track l.id) {
             <li><span class="ic" aria-hidden="true">{{ leaveKind[l.kind].icon }}</span>
               <span class="t"><strong>{{ l.name }} · {{ l.days }} day{{ l.days === 1 ? '' : 's' }}</strong><small>{{ leaveKind[l.kind].label }} · {{ l.from }}@if (l.to !== l.from) { → {{ l.to }} }</small></span>
               <span class="dc-badge {{ leaveStatus[l.status].badge }}">{{ leaveStatus[l.status].label }}</span></li>
           } @empty { <li class="dc-faint none">Nobody is off soon.</li> }
         </ul>
+        <dc-pages [of]="upcoming" label="Leave pages" />
         @if (d.recent.length) {
           <h3 class="sub">Earlier</h3>
           <ul class="list">
-            @for (l of d.recent; track l.id) {
+            @for (l of recent.items(); track l.id) {
               <li><span class="ic" aria-hidden="true">{{ leaveKind[l.kind].icon }}</span>
                 <span class="t"><strong>{{ l.name }} · {{ l.days }} day{{ l.days === 1 ? '' : 's' }}</strong><small>{{ l.from }} · decided by {{ l.decidedBy ?? '—' }}</small></span>
                 <span class="dc-badge {{ leaveStatus[l.status].badge }}">{{ leaveStatus[l.status].label }}</span></li>
             }
           </ul>
+        <dc-pages [of]="recent" label="Leave pages" />
         }
       </section>
     } @else {
@@ -115,6 +118,9 @@ export class StaffLeaveComponent {
   protected readonly leaveStatus = LEAVE_STATUS;
   protected readonly kinds: LeaveKind[] = ['paid', 'sick', 'unpaid'];
   protected readonly doc = signal<LeaveDoc | null>(null);
+  protected readonly pending = paged(() => this.doc()?.pending);
+  protected readonly upcoming = paged(() => this.doc()?.upcoming);
+  protected readonly recent = paged(() => this.doc()?.recent);
   protected readonly busy = signal(false);
   protected readonly adding = signal(false);
   protected readonly who = signal('');

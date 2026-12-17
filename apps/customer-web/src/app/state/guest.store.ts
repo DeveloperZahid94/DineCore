@@ -2,8 +2,8 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { io, type Socket } from 'socket.io-client';
-import type { GuestSuggestion, PlaceOrder, PublicMenu } from '@dinecore/contracts';
-import { API_URL, REALTIME_URL, fillTemplate, mediaUrl, speak, warmUpVoices } from '@dinecore/web-core';
+import type { GuestSuggestion, PlaceOrder, PublicMenu, ServiceStatus } from '@dinecore/contracts';
+import { API_URL, REALTIME_URL, ServiceStatusStore, fillTemplate, mediaUrl, speak, warmUpVoices } from '@dinecore/web-core';
 import { DEMO_MENU } from '../data/demo-menu';
 
 export type GuestOrderStatus =
@@ -99,6 +99,7 @@ export class GuestStore {
   private readonly api = inject(API_URL);
   private readonly realtimeUrl = inject(REALTIME_URL);
   private readonly zone = inject(NgZone);
+  private readonly service = inject(ServiceStatusStore);
 
   readonly mode = signal<'live' | 'demo'>('live');
   readonly menu = signal<PublicMenu | null>(null);
@@ -135,7 +136,7 @@ export class GuestStore {
   /** Resolve a QR token (restaurant/table names or why it is unavailable). */
   resolveQr(qrToken: string) {
     return firstValueFrom(
-      this.http.get<{ restaurantName: string; branchName: string; tableLabel: string; brandColor: string | null; unavailableReason: string | null }>(
+      this.http.get<{ restaurantName: string; branchName: string; tableLabel: string; brandColor: string | null; unavailableReason: string | null; unavailableMessage?: string }>(
         `${this.api}/api/v1/public/qr/${encodeURIComponent(qrToken)}`,
       ),
     );
@@ -345,6 +346,11 @@ export class GuestStore {
     );
   }
 
+  /** Messages for guests, or that the service is stopped (this restaurant's once a table is open). */
+  serviceStatus() {
+    return firstValueFrom(this.http.get<ServiceStatus>(`${this.api}/api/v1/public/service`, this.stored() ? { headers: this.headers() } : {}));
+  }
+
   endSession() {
     this.sessionEnded.set(true);
     this.socket?.disconnect();
@@ -370,6 +376,7 @@ export class GuestStore {
     this.socket.on('disconnect', () => this.zone.run(() => this.connected.set(false)));
     this.socket.on('event', (e: { topic: string }) =>
       this.zone.run(() => {
+        if (e.topic === 'service.changed') return void this.service.load();
         if (e.topic === 'table.session.closed') this.sessionEnded.set(true);
         void this.loadSession().catch(() => undefined);
       }),
