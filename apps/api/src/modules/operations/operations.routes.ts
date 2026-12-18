@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  billRegisterQuery,
+  expenseBookQuery,
+  payrollBookQuery,
   dayQuerySchema,
   kitchenVoiceSchema,
   guestVoiceSchema,
@@ -236,6 +239,28 @@ export function operationsRoutes(db: Database) {
   r.get('/reports/payments', requirePermission('report.read'), report('app.report_payments'));
   r.get('/reports/tables', requirePermission('report.read'), report('app.report_tables'));
   r.get('/reports/reviews', requirePermission('report.read'), report('app.report_reviews'));
+
+  // ---------------------------------------------------------------- finance books (R__61)
+  // Every number is summed by the database; the screens and the exports show the same JSON.
+  r.get('/reports/profit-loss', requirePermission('report.read'), report('app.report_pnl'));
+  r.get('/reports/sales-book', requirePermission('report.read'), report('app.report_sales_book'));
+  r.get('/reports/item-sales', requirePermission('report.read'), report('app.report_item_sales'));
+  r.get('/reports/tax', requirePermission('report.read'), report('app.report_tax'));
+  r.get('/reports/cash-book', requirePermission('report.read'), report('app.report_cash_book'));
+  r.get('/reports/bill-register', requirePermission('report.read'), async (req, res) => {
+    const p = billRegisterQuery.parse(req.query);
+    res.json(await db.tenant(T(req), (q) =>
+      call(q, 'app.report_bill_register', [p.branchId ?? null, p.from, p.to, p.status, p.limit, p.offset])));
+  });
+  r.get('/reports/expense-book', requirePermission('expense.read'), async (req, res) => {
+    const p = expenseBookQuery.parse(req.query);
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.report_expense_book',
+      [p.branchId ?? null, p.from, p.to, p.categoryId ?? null, p.supplierId ?? null, p.salaries, p.limit, p.offset])));
+  });
+  r.get('/reports/payroll-book', requirePermission('payroll.manage'), async (req, res) => {
+    const p = payrollBookQuery.parse(req.query);
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.report_payroll_book', [p.branchId, p.from, p.to])));
+  });
 
   return r;
 }

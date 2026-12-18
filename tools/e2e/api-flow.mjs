@@ -234,6 +234,34 @@ const revRep = await http('GET', `/reports/reviews?branchId=${branchId}&from=${y
 ok(revRep.status === 200 && revRep.body.count === 1 && Number(revRep.body.average) === 5 && revRep.body.latest[0].tags[0] === 'tasty_food', 'reviews report', revRep.body);
 ok((await http('GET', `/reports/reviews?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: chef })).status === 403, 'a chef cannot read reviews');
 {
+  // Finance books (R__61): every report tells the same story about the same money.
+  const range = `from=${yesterday}&to=${tomorrow}`;
+  const get = (path, token = owner) => http('GET', `/reports/${path}${path.includes('?') ? '&' : '?'}${range}`, { token });
+  const [pnl, book, items, tax, reg, cash, exp] = await Promise.all([
+    get('profit-loss'), get('sales-book'), get('item-sales'), get('tax'), get('bill-register?limit=1'), get('cash-book'), get('expense-book'),
+  ]);
+  ok([pnl, book, items, tax, reg, cash, exp].every((r) => r.status === 200), 'finance reports answer',
+     [pnl, book, items, tax, reg, cash, exp].map((r) => r.status));
+  const cents = (v) => Math.round(Number(v) * 100);
+  ok(cents(pnl.body.income.grossReceipts) === cents(book.body.totals.total) && cents(book.body.totals.total) === cents(reg.body.totals.total)
+     && cents(tax.body.totals.tax) === cents(pnl.body.income.taxCollected), 'profit & loss, sales, register and tax agree',
+     { pnl: pnl.body.income, book: book.body.totals, reg: reg.body.totals });
+  ok(cents(pnl.body.income.total) === cents(book.body.totals.netSales) + cents(book.body.totals.serviceCharges)
+     && cents(pnl.body.income.netSales) + cents(pnl.body.income.serviceCharges) + cents(pnl.body.income.taxCollected) === cents(pnl.body.income.grossReceipts),
+     'income is net sales plus service charges; tax is not income');
+  ok(reg.body.items.length === 1 && reg.body.total >= 1 && reg.body.head.restaurant, 'bill register pages and names the restaurant');
+  ok(items.body.totals.quantity > 0 && cents(cash.body.totals.in) === cents(book.body.payments.reduce((a, p) => a + Number(p.amount), 0)),
+     'item sales and the cash book agree with payments');
+  ok(pnl.body.expenses === null || cents(pnl.body.expenses.total) === cents(exp.body.totals.amount), 'profit & loss expenses = expense book');
+  ok((await get('bill-register?status=open')).status === 400 && (await get('bill-register?limit=60000')).status === 400
+     && (await get('expense-book?salaries=maybe')).status === 400, 'report filters are checked');
+  ok((await http('GET', `/reports/payroll-book?${range}`, { token: owner })).status === 400
+     && (await http('GET', `/reports/payroll-book?branchId=${branchId}&${range}`, { token: owner })).status === 200, 'payroll report needs a branch');
+  const refused = await Promise.all(['profit-loss', 'sales-book', 'tax', 'bill-register', 'cash-book', 'expense-book'].map((x) => get(x, chef)));
+  ok(refused.every((r) => r.status === 403) && (await http('GET', `/reports/payroll-book?branchId=${branchId}&${range}`, { token: chef })).status === 403,
+     'a chef cannot read the finance reports', refused.map((r) => r.status));
+}
+{
   const range = `from=${yesterday}&to=${tomorrow}`;
   const list = await http('GET', `/bills?branchId=${branchId}&${range}`, { token: owner });
   ok(list.status === 200 && list.body.items.length >= 1 && Number(list.body.summary.collected) >= 4628.4, 'bill history with a summary', list.body.summary);

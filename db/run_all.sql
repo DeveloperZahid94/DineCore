@@ -40,6 +40,7 @@
 \i db/migrations/V028__migration_history.sql
 \i db/migrations/V029__plans_and_speed.sql
 \i db/migrations/V030__platform_notices.sql
+\i db/migrations/V031__finance_report_indexes.sql
 
 \echo '== functions =='
 \i db/functions/R__09_core_modules.sql
@@ -70,6 +71,7 @@
 \i db/functions/R__63_app_payroll_overview.sql
 \i db/functions/R__64_app_modules.sql
 \i db/functions/R__60_app_reports.sql
+\i db/functions/R__61_app_finance_reports.sql
 \i db/functions/R__70_platform.sql
 \i db/functions/R__71_platform_memberships.sql
 \i db/functions/R__72_platform_modules.sql

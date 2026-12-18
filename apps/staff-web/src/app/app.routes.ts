@@ -119,7 +119,26 @@ export const appRoutes: Route[] = [
         title: 'Reports · DineCore',
         canActivate: [permissionGuard],
         data: { perms: ['report.read'] },
-        loadComponent: () => import('./pages/reports/reports.page').then((m) => m.ReportsPage),
+        loadComponent: () => import('./pages/reports/reports-layout.component').then((m) => m.ReportsLayoutComponent),
+        children: [
+          { path: '', title: 'Reports · DineCore', loadComponent: () => import('./pages/reports/reports.page').then((m) => m.ReportsPage) },
+          { path: 'profit-loss', title: 'Profit & loss · Reports', loadComponent: () => import('./pages/reports/books/pnl.page').then((m) => m.PnlReportPage) },
+          { path: 'sales', title: 'Sales · Reports', loadComponent: () => import('./pages/reports/books/sales.page').then((m) => m.SalesReportPage) },
+          { path: 'items', title: 'Item sales · Reports', loadComponent: () => import('./pages/reports/books/items.page').then((m) => m.ItemsReportPage) },
+          { path: 'tax', title: 'Tax · Reports', loadComponent: () => import('./pages/reports/books/tax.page').then((m) => m.TaxReportPage) },
+          { path: 'bills', title: 'Bill register · Reports', loadComponent: () => import('./pages/reports/books/bills.page').then((m) => m.BillsReportPage) },
+          { path: 'cash', title: 'Cash book · Reports', loadComponent: () => import('./pages/reports/books/cash.page').then((m) => m.CashReportPage) },
+          {
+            path: 'expenses', title: 'Expenses · Reports', canActivate: [permissionGuard], data: { perms: ['expense.read'] },
+            loadComponent: () => import('./pages/reports/books/expenses.page').then((m) => m.ExpensesReportPage),
+          },
+          {
+            path: 'payroll', title: 'Payroll · Reports', canActivate: [permissionGuard], data: { perms: ['payroll.manage'] },
+            loadComponent: () => import('./pages/reports/books/payroll.page').then((m) => m.PayrollReportPage),
+          },
+          { path: 'staff', title: 'Staff performance · Reports', loadComponent: () => import('./pages/reports/books/staff.page').then((m) => m.StaffReportPage) },
+          { path: '**', redirectTo: '' },
+        ],
       },
       {
         path: 'audit',

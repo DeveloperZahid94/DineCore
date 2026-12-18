@@ -25,7 +25,7 @@ export const NAV: NavItem[] = [
   { path: '/staff', label: 'Staff', icon: 'users', perms: ['staff.read'], group: 'Setup', hint: 'Team, shifts & performance' },
   { path: '/payroll', label: 'Payroll', icon: 'cash', perms: ['payroll.manage'], group: 'Setup', hint: 'Pay runs, leave, bonuses, advances & payslips', module: 'payroll' },
   { path: '/settings', label: 'Settings', icon: 'settings', perms: ['tenant.manage', 'branch.manage'], group: 'Setup', hint: 'Brand, branches, tax' },
-  { path: '/reports', label: 'Reports', icon: 'chart', perms: ['report.read'], group: 'Insights', hint: 'Sales & performance', module: 'reports' },
+  { path: '/reports', label: 'Reports', icon: 'chart', perms: ['report.read'], group: 'Insights', hint: 'Profit & loss, sales, tax, expenses, payroll', module: 'reports' },
   { path: '/audit', label: 'Audit log', icon: 'audit', perms: ['audit.read'], group: 'Insights', hint: 'Who did what', module: 'audit' },
   // Everyone (no permission needed).
   { path: '/me', label: 'My dashboard', icon: 'gauge', perms: [], group: 'Insights', hint: 'Your day, rewards, leave, payslips & messages' },

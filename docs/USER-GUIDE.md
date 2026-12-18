@@ -167,6 +167,30 @@ Every move is recorded in the **Moves** tab with who made it, when, and the opti
 
 You can download the per-table figures as a CSV file.
 
+### Reports for your accounts and tax returns
+
+**Reports** has a menu of plain reports: tables of numbers, no charts. Pick a period once (this or last month, quarter, year, or **financial year**) and it stays while you move between reports. Every report has **CSV** (opens in Excel) and **Print / PDF** (choose "Save as PDF" in the print window). The printout shows your restaurant name, tax registration number, branches and period.
+
+| Report | What it shows |
+|---|---|
+| **Profit & loss** | Income from paid bills without tax, expenses by category, net profit, and month by month. Tax collected is shown separately because it is owed to the tax office, not income. |
+| **Sales** | Paid bills day by day: net sales, service charges, tax and total; payments received; voided bills. |
+| **Item sales** | How many of each dish sold and for how much, by category. |
+| **Tax** | Each tax and charge line, month by month, with your registration number: what you file for sales tax. |
+| **Bill register** | Every bill number in the period, paid and voided, for audits. |
+| **Cash book** | Money in from guests and out for expenses, per day and payment method. |
+| **Expenses** | By category, supplier and month, and every expense. Filter by category or supplier, and include, leave out or show only salaries. |
+| **Payroll** | Per employee over up to 12 months: days, hours, basic pay, extras, deductions, advances and net pay. |
+| **Staff performance** | Hours, tables, guests, sales, guest calls and ratings per person. |
+
+How the numbers are counted, the same in every report:
+- A sale counts on the day its bill was **paid**. A reversed payment re-opens the bill, so it is not a sale. Voided bills are never sales.
+- **Net sales** leave tax out, whether or not your menu prices include tax.
+- An expense counts on its **expense date**. Salaries become an expense on the day a payroll is paid, and staff advances when they are given.
+- **All branches** includes closed branches, so a year's totals stay complete.
+
+The financial year starts in July for PKR and BDT, in April for INR and GBP, and in January otherwise. A long bill or expense list (more than 2,000 rows) is too long to print; use CSV for it.
+
 ## 6. Set up your own restaurant
 
 1. Open http://localhost:4201 and choose **Create your restaurant**.

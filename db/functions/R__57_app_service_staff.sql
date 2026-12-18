@@ -406,6 +406,7 @@ BEGIN
         )
         SELECT jsonb_build_object(
             'from', p_from, 'to', p_to,
+            'head', app._report_head(v_branches, p_from, p_to),   -- db/functions/R__61
             'totals', jsonb_build_object(
                 'calls', (SELECT count(*) FROM calls),
                 'answered', (SELECT count(*) FROM calls WHERE acknowledged_at IS NOT NULL),
