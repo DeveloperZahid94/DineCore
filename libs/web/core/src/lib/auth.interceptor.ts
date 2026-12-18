@@ -7,6 +7,10 @@ import { AuthStore } from './auth.store';
 import { API_URL } from './config';
 import { errorCode, errorMessage } from './errors';
 
+/** Sign-in and account pages: never a place to come back to after signing in. */
+export const isSignInUrl = (url: string): boolean =>
+  /^\/(login|register|forgot-password|reset-password|invite|change-password)(?=$|[/?#])/.test(url);
+
 /** Adds the Bearer token to API calls; on 401 refreshes once and retries. */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthStore);
@@ -28,7 +32,9 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
             // e.g. "you were signed out because your account signed in on another device"
             const code = errorCode(err);
             if (!auth.endedReason() && SESSION_END_CODES.some((c) => c === code)) auth.endedReason.set(errorMessage(err));
-            void router.navigate(['/login'], { queryParams: { returnUrl: router.url } });
+            // Already on a sign-in page (a call left over from before signing out): stay; and
+            // never make a sign-in page the place to return to, or signing in goes nowhere.
+            if (!isSignInUrl(router.url)) void router.navigate(['/login'], { queryParams: { returnUrl: router.url } });
             return throwError(() => err);
           }
           return next(withToken(auth.accessToken));

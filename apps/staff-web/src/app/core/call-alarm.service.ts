@@ -43,6 +43,7 @@ export class CallAlarmService {
   private ctx: AudioContext | null = null;
   private beepTimer: ReturnType<typeof setInterval> | undefined;
   private pollTimer: ReturnType<typeof setInterval> | undefined;
+  private offEvents: (() => void) | undefined;
   private readonly started = signal(false);
 
   constructor() {
@@ -50,6 +51,12 @@ export class CallAlarmService {
       if (!this.started()) return;
       this.branches.currentId();
       untracked(() => void this.load());
+    });
+    // Signed out (button, idle, another device or tab): stop asking, or each call fails
+    // with 401 on the sign-in page. The shell starts it again after the next sign-in.
+    effect(() => {
+      if (this.auth.isAuthenticated()) return;
+      untracked(() => this.stop());
     });
     // Ring while anything is ringing for me.
     effect(() => {
@@ -68,7 +75,7 @@ export class CallAlarmService {
     };
     document.addEventListener('pointerdown', unlock, { capture: true });
     document.addEventListener('keydown', unlock, { capture: true });
-    this.realtime.on(['service.request.created', 'service.request.updated', 'table.assigned', 'staff.shift', 'table.session.closed'],
+    this.offEvents = this.realtime.on(['service.request.created', 'service.request.updated', 'table.assigned', 'staff.shift', 'table.session.closed'],
       () => void this.load());
     // Calls escalate by time (no event), so look again regularly.
     this.pollTimer = setInterval(() => void this.load(), 15_000);
@@ -76,7 +83,7 @@ export class CallAlarmService {
 
   async load() {
     const b = this.branches.currentId();
-    if (!b) return;
+    if (!b || !this.auth.isAuthenticated()) return;
     try {
       const r = await firstValueFrom(this.http.get<{ items: GuestCall[] }>(`${this.api}/api/v1/branches/${b}/requests`));
       this.open.set(r.items);
@@ -146,8 +153,14 @@ export class CallAlarmService {
     }
   }
 
+  /** Stop polling and ringing (signed out); init() starts it again. */
   stop() {
     this.stopRinging();
     clearInterval(this.pollTimer);
+    this.pollTimer = undefined;
+    this.offEvents?.();
+    this.offEvents = undefined;
+    this.open.set([]);
+    this.started.set(false);
   }
 }

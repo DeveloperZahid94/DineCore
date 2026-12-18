@@ -54,6 +54,7 @@ export class StaffPage {
   protected readonly shiftLabel = shiftLabel;
   /** Pages a manager can give, in menu order (those the restaurant's plan includes). */
   protected readonly pageChoices = computed(() => NAV.filter((n) => n.page && this.modules.has(n.module)));
+  protected readonly formTab = signal<'details' | 'pages' | 'shift'>('details');
 
   protected readonly staff = signal<StaffMember[] | null>(null);
   protected readonly roles = signal<Role[]>([]);
@@ -156,6 +157,7 @@ export class StaffPage {
           pages: s.pages ? [...s.pages] : this.rolePages(s.role),
           shiftCode: s.shift?.code ?? '', shiftStarts: s.shift?.starts ?? '', shiftEnds: s.shift?.ends ?? '' };
     if (s === 'new' && !this.assignable().some((r) => r.code === this.draft.role)) this.draft.role = this.assignable().at(-1)?.code ?? '';
+    this.formTab.set('details');
     this.editing.set(s);
   }
 
@@ -202,6 +204,14 @@ export class StaffPage {
     };
   }
 
+  /** Open the tab that holds the first error, so it is not hidden behind another tab. */
+  private showErrorTab() {
+    const keys = Object.keys(this.errors());
+    if (keys.some((k) => ['fullName', 'email', 'role', 'branchIds', 'phone'].includes(k))) this.formTab.set('details');
+    else if (keys.some((k) => k.startsWith('pages'))) this.formTab.set('pages');
+    else if (keys.some((k) => k.startsWith('shift') || k === 'maxTables')) this.formTab.set('shift');
+  }
+
   protected pageSummary(s: StaffMember): string {
     if (!s.pages) return 'All pages for this role';
     const names = s.pages.map((p) => NAV.find((n) => n.page === p)?.label ?? p);
@@ -237,6 +247,7 @@ export class StaffPage {
           ...this.access(this.draft.role) });
         if (!parsed.success) {
           this.errors.set(Object.fromEntries(parsed.error.issues.map((i) => [i.path.join('.'), i.message])));
+          this.showErrorTab();
           return;
         }
         if (parsed.data.access === 'password') {
@@ -272,6 +283,7 @@ export class StaffPage {
         await this.load();
       } else {
         this.errors.set(fieldErrors(err));
+        this.showErrorTab();
         this.toast.error(errorMessage(err));
       }
     } finally {

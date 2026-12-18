@@ -4,7 +4,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { DatePipe } from '@angular/common';
 import { filter, map } from 'rxjs';
 import { IconComponent, ThemeService, applyRestaurantLook } from '@dinecore/ui';
-import { AuthStore, BranchStore, RealtimeService, ToastService, errorMessage } from '@dinecore/web-core';
+import { AuthStore, BranchStore, RealtimeService, ToastService, errorMessage, isSignInUrl } from '@dinecore/web-core';
 import { NAV } from '../core/nav';
 import { CommandPaletteComponent } from './command-palette.component';
 import { ModulesStore } from '../core/modules.store';
@@ -122,7 +122,10 @@ export class ShellComponent {
     effect(() => {
       if (this.auth.user()) return;
       untracked(() => {
+        // "Sign out" was pressed: the next person starts on their own home page.
+        if (this.signingOut) return;
         const here = this.router.url;
+        if (isSignInUrl(here)) return;
         void this.router.navigate(['/login'], here && here !== '/' ? { queryParams: { returnUrl: here } } : {});
       });
     });
@@ -155,8 +158,15 @@ export class ShellComponent {
     this.branches.select((event.target as HTMLSelectElement).value);
   }
 
+  private signingOut = false;
+
   protected async signOut() {
-    await this.auth.logout();
-    await this.router.navigate(['/login']);
+    this.signingOut = true;
+    try {
+      await this.auth.logout();
+    } finally {
+      await this.router.navigate(['/login']);
+      this.signingOut = false;
+    }
   }
 }

@@ -28,6 +28,13 @@
   &.always { cursor: default; opacity: 0.85; }
   &.off { cursor: not-allowed; opacity: 0.45; } }
 .page-all { display: flex; gap: 8px; flex-wrap: wrap; }
+.staff-form { gap: 18px; }
+.form-tabs { align-self: flex-start;
+  button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+  .count { min-width: 20px; padding: 0 6px; border-radius: 999px; background: color-mix(in oklab, var(--dc-brand) 18%, transparent); font-size: var(--dc-text-xs); text-align: center; } }
+.panel-grid { display: grid; gap: 16px 28px; align-items: start;
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; } }
+@media (min-width: 768px) { .panel-grid { grid-template-columns: 1fr 1fr; } }
 .times { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .shift-time, .pages-line { display: inline-flex; align-items: center; gap: 4px; font-size: var(--dc-text-xs); }
 .pages-line { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; }

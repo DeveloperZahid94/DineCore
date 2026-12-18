@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { AuthStore, errorCode, errorMessage, fieldErrors } from '@dinecore/web-core';
+import { AuthStore, errorCode, errorMessage, fieldErrors, isSignInUrl } from '@dinecore/web-core';
 import { IconComponent } from '@dinecore/ui';
 import { AuthLayoutComponent } from './auth-layout.component';
 import { ConfirmComponent } from '../pages/dashboard/shared/confirm.component';
@@ -80,7 +80,9 @@ export class LoginPage {
       await this.auth.login({ email: this.email, password: this.password, ...(replace ? { replace: true } : {}) });
       this.elsewhere.set(null);
       const target = this.returnUrl();
-      await this.router.navigateByUrl(target && target.startsWith('/') && !target.startsWith('//') ? target : homeFor(this.auth));
+      // Only a page inside the app (never another sign-in page: the router would stay put).
+      const safe = !!target && target.startsWith('/') && !target.startsWith('//') && !isSignInUrl(target);
+      await this.router.navigateByUrl(safe ? target : homeFor(this.auth), { replaceUrl: true });
     } catch (err) {
       if (errorCode(err) === 'session_active') {
         const d = fieldErrors(err);

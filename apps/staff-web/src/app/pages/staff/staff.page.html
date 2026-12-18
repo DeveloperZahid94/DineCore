@@ -96,7 +96,7 @@
   }
 </section>
 
-<dc-sheet [open]="!!editing()" [label]="editing() === 'new' ? 'Add staff' : 'Edit staff member'" (closed)="editing.set(null)">
+<dc-sheet [open]="!!editing()" [wide]="!issued() && !inviteLink()" [label]="editing() === 'new' ? 'Add staff' : 'Edit staff member'" (closed)="editing.set(null)">
   @if (editing(); as e) {
     @if (issued(); as i) {
       <div class="small-form">
@@ -113,89 +113,122 @@
           <button type="button" class="dc-btn dc-btn--primary" (click)="editing.set(null)">Done</button></div>
       </div>
     } @else {
-      <form class="small-form" (ngSubmit)="save()" novalidate>
+      <form class="small-form staff-form" (ngSubmit)="save()" novalidate>
         <h2><span class="dc-icon-tile dc-icon-tile--brand"><dc-icon [name]="e === 'new' ? 'userPlus' : 'user'" [size]="18" /></span>{{ e === 'new' ? 'Add a team member' : e.isSelf ? 'Your profile' : 'Edit ' + e.fullName }}</h2>
-        <label class="dc-field"><span>Full name</span>
-          <input class="dc-input" name="fullName" [(ngModel)]="draft.fullName" maxlength="120" required [attr.aria-invalid]="!!errors()['fullName']" />
-          @if (errors()['fullName']) { <span class="dc-error">{{ errors()['fullName'] }}</span> }
-        </label>
-        @if (e === 'new') {
-          <label class="dc-field"><span>Email (they sign in with it)</span>
-            <input class="dc-input" type="email" name="email" [(ngModel)]="draft.email" required [attr.aria-invalid]="!!errors()['email']" />
-            @if (errors()['email']) { <span class="dc-error">{{ errors()['email'] }}</span> }
-          </label>
-          <fieldset class="access">
-            <legend>How they get in</legend>
-            <label class="dc-check"><input type="radio" name="access" value="invite" [(ngModel)]="draft.access" />
-              <span><strong>Email an invitation</strong><small class="dc-faint">They open the link and choose their own password.</small></span></label>
-            <label class="dc-check"><input type="radio" name="access" value="password" [(ngModel)]="draft.access" />
-              <span><strong>Give a temporary password now</strong><small class="dc-faint">Active straight away. You hand over the password; they choose their own at the first sign-in.</small></span></label>
-            @if (draft.access === 'password') {
-              <label class="dc-check email-too"><input type="checkbox" name="sendEmail" [(ngModel)]="draft.sendEmail" /> Also email it to them</label>
-            }
-          </fieldset>
-        } @else {
-          <label class="dc-field"><span>Phone</span><input class="dc-input" type="tel" name="phone" [(ngModel)]="draft.phone" maxlength="30" /></label>
-        }
-        @if (e === 'new' || !e.isSelf) {
-          <label class="dc-field"><span>Role</span>
-            <select class="dc-select" name="role" [(ngModel)]="draft.role">
-              @for (r of assignable(); track r.code) { <option [value]="r.code">{{ r.name }}</option> }
-            </select>
-            <small>{{ roleDescription(draft.role) }}</small>
-          </label>
-          <fieldset class="branch-pick">
-            <legend>Branches</legend>
-            @for (b of branches.branches(); track b.id) {
-              <label class="dc-check"><input type="checkbox" [checked]="draft.branchIds.includes(b.id)" (change)="toggleBranch(b.id)" /> {{ b.name }}</label>
-            }
-            <small class="dc-faint">Admins and auditors can work without a branch (they see all).</small>
-            @if (errors()['branchIds']) { <span class="dc-error">{{ errors()['branchIds'] }}</span> }
-          </fieldset>
-          <label class="dc-field"><span>Tables at once</span>
-            <input class="dc-input tables-input" type="number" name="maxTables" min="0" max="50" inputmode="numeric"
-                   [placeholder]="'Default: ' + roleDefaultTables(draft.role)" [(ngModel)]="draft.maxTables" />
-            <small>How many tables they serve at the same time while on shift. Empty = role default ({{ roleDefaultTables(draft.role) ? roleDefaultTables(draft.role) + ' for waiters' : 'no tables for this role' }}); 0 = never given tables.</small>
-          </label>
-          <fieldset class="page-pick">
-            <legend>Pages they can open</legend>
-            <p class="dc-faint hint">My dashboard is always there. Tick the rest. A page their role can’t use stays off.</p>
-            <div class="chips">
-              <label class="chip always"><input type="checkbox" checked disabled /><dc-icon name="gauge" [size]="15" />My dashboard</label>
-              @for (n of pageChoices(); track n.path) {
-                <label class="chip" [class.off]="!roleAllows(draft.role, n.page)" [title]="roleAllows(draft.role, n.page) ? n.hint : 'Not with this role'">
-                  <input type="checkbox" [checked]="hasPage(n.page) && roleAllows(draft.role, n.page)" [disabled]="!roleAllows(draft.role, n.page)"
-                         (change)="togglePage(n.page)" /><dc-icon [name]="n.icon" [size]="15" />{{ n.label }}</label>
+        <div class="dc-tabs form-tabs" role="tablist" aria-label="Staff member">
+          <button type="button" role="tab" [attr.aria-selected]="formTab() === 'details'" (click)="formTab.set('details')"><dc-icon name="user" [size]="15" />Details</button>
+          @if (e === 'new' || !e.isSelf) {
+            <button type="button" role="tab" [attr.aria-selected]="formTab() === 'pages'" (click)="formTab.set('pages')"><dc-icon name="grid" [size]="15" />Pages<span class="count">{{ draft.pages.length + 1 }}</span></button>
+          }
+          <button type="button" role="tab" [attr.aria-selected]="formTab() === 'shift'" (click)="formTab.set('shift')"><dc-icon name="hourglass" [size]="15" />Shift{{ e === 'new' || !e.isSelf ? ' & tables' : '' }}</button>
+        </div>
+
+        @switch (formTab()) {
+          @case ('details') {
+            <div class="panel-grid" role="tabpanel" aria-label="Details">
+              <div class="col">
+                <label class="dc-field"><span>Full name</span>
+                  <input class="dc-input" name="fullName" [(ngModel)]="draft.fullName" maxlength="120" required [attr.aria-invalid]="!!errors()['fullName']" />
+                  @if (errors()['fullName']) { <span class="dc-error">{{ errors()['fullName'] }}</span> }
+                </label>
+                @if (e === 'new') {
+                  <label class="dc-field"><span>Email (they sign in with it)</span>
+                    <input class="dc-input" type="email" name="email" [(ngModel)]="draft.email" required [attr.aria-invalid]="!!errors()['email']" />
+                    @if (errors()['email']) { <span class="dc-error">{{ errors()['email'] }}</span> }
+                  </label>
+                } @else {
+                  <label class="dc-field"><span>Phone</span><input class="dc-input" type="tel" name="phone" [(ngModel)]="draft.phone" maxlength="30" /></label>
+                }
+                @if (e === 'new' || !e.isSelf) {
+                  <label class="dc-field"><span>Role</span>
+                    <select class="dc-select" name="role" [(ngModel)]="draft.role">
+                      @for (r of assignable(); track r.code) { <option [value]="r.code">{{ r.name }}</option> }
+                    </select>
+                    <small>{{ roleDescription(draft.role) }}</small>
+                  </label>
+                } @else {
+                  <p class="dc-faint">You can’t change your own role, branches or pages. Ask another owner or admin.</p>
+                }
+              </div>
+              <div class="col">
+                @if (e === 'new') {
+                  <fieldset class="access">
+                    <legend>How they get in</legend>
+                    <label class="dc-check"><input type="radio" name="access" value="invite" [(ngModel)]="draft.access" />
+                      <span><strong>Email an invitation</strong><small class="dc-faint">They open the link and choose their own password.</small></span></label>
+                    <label class="dc-check"><input type="radio" name="access" value="password" [(ngModel)]="draft.access" />
+                      <span><strong>Give a temporary password now</strong><small class="dc-faint">Active straight away. You hand over the password; they choose their own at the first sign-in.</small></span></label>
+                    @if (draft.access === 'password') {
+                      <label class="dc-check email-too"><input type="checkbox" name="sendEmail" [(ngModel)]="draft.sendEmail" /> Also email it to them</label>
+                    }
+                  </fieldset>
+                }
+                @if (e === 'new' || !e.isSelf) {
+                  <fieldset class="branch-pick">
+                    <legend>Branches</legend>
+                    @for (b of branches.branches(); track b.id) {
+                      <label class="dc-check"><input type="checkbox" [checked]="draft.branchIds.includes(b.id)" (change)="toggleBranch(b.id)" /> {{ b.name }}</label>
+                    }
+                    <small class="dc-faint">Admins and auditors can work without a branch (they see all).</small>
+                    @if (errors()['branchIds']) { <span class="dc-error">{{ errors()['branchIds'] }}</span> }
+                  </fieldset>
+                  @if (e !== 'new' && e.status !== 'invited') {
+                    <label class="dc-check"><input type="checkbox" name="status" [ngModel]="draft.status === 'active'" (ngModelChange)="draft.status = $event ? 'active' : 'disabled'" /> Can sign in</label>
+                  }
+                }
+              </div>
+            </div>
+          }
+          @case ('pages') {
+            <fieldset class="page-pick" role="tabpanel" aria-label="Pages">
+              <legend>Pages they can open</legend>
+              <p class="dc-faint hint">My dashboard is always there. Tick the rest. A page their role can’t use stays off.</p>
+              <div class="chips">
+                <label class="chip always"><input type="checkbox" checked disabled /><dc-icon name="gauge" [size]="15" />My dashboard</label>
+                @for (n of pageChoices(); track n.path) {
+                  <label class="chip" [class.off]="!roleAllows(draft.role, n.page)" [title]="roleAllows(draft.role, n.page) ? n.hint : 'Not with this role'">
+                    <input type="checkbox" [checked]="hasPage(n.page) && roleAllows(draft.role, n.page)" [disabled]="!roleAllows(draft.role, n.page)"
+                           (change)="togglePage(n.page)" /><dc-icon [name]="n.icon" [size]="15" />{{ n.label }}</label>
+                }
+              </div>
+              <div class="page-all">
+                <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="allPages(true)">All this role can use</button>
+                <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="allPages(false)">None</button>
+              </div>
+              @if (errors()['pages']) { <span class="dc-error">{{ errors()['pages'] }}</span> }
+            </fieldset>
+          }
+          @case ('shift') {
+            <div class="panel-grid" role="tabpanel" aria-label="Shift and tables">
+              <fieldset class="shift-pick col">
+                <legend>Shift</legend>
+                <label class="dc-field"><span class="dc-sr-only">Shift</span>
+                  <select class="dc-select" name="shiftCode" [ngModel]="draft.shiftCode" (ngModelChange)="pickShift($event)">
+                    <option value="">Not set</option>
+                    @for (x of shifts; track x.code) { <option [value]="x.code">{{ x.label }}{{ x.code === 'custom' ? '' : ' (' + x.starts + '–' + x.ends + ')' }}</option> }
+                  </select>
+                </label>
+                @if (draft.shiftCode) {
+                  <div class="times">
+                    <label class="dc-field"><span>Starts</span><input class="dc-input" type="time" name="shiftStarts" required [(ngModel)]="draft.shiftStarts" /></label>
+                    <label class="dc-field"><span>Ends</span><input class="dc-input" type="time" name="shiftEnds" required [(ngModel)]="draft.shiftEnds" /></label>
+                  </div>
+                  <small class="dc-faint">An end earlier than the start runs past midnight.</small>
+                }
+                @if (errors()['shift.ends'] || errors()['shift']) { <span class="dc-error">{{ errors()['shift.ends'] || errors()['shift'] }}</span> }
+              </fieldset>
+              @if (e === 'new' || !e.isSelf) {
+                <div class="col">
+                  <label class="dc-field"><span>Tables at once</span>
+                    <input class="dc-input tables-input" type="number" name="maxTables" min="0" max="50" inputmode="numeric"
+                           [placeholder]="'Default: ' + roleDefaultTables(draft.role)" [(ngModel)]="draft.maxTables" />
+                    <small>How many tables they serve at the same time while on shift. Empty = role default ({{ roleDefaultTables(draft.role) ? roleDefaultTables(draft.role) + ' for waiters' : 'no tables for this role' }}); 0 = never given tables.</small>
+                  </label>
+                </div>
               }
             </div>
-            <div class="page-all">
-              <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="allPages(true)">All this role can use</button>
-              <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="allPages(false)">None</button>
-            </div>
-          </fieldset>
-          @if (e !== 'new' && e.status !== 'invited') {
-            <label class="dc-check"><input type="checkbox" name="status" [ngModel]="draft.status === 'active'" (ngModelChange)="draft.status = $event ? 'active' : 'disabled'" /> Can sign in</label>
           }
-        } @else {
-          <p class="dc-faint">You can’t change your own role, branches or pages. Ask another owner or admin.</p>
         }
-        <fieldset class="shift-pick">
-          <legend>Shift</legend>
-          <label class="dc-field"><span class="dc-sr-only">Shift</span>
-            <select class="dc-select" name="shiftCode" [ngModel]="draft.shiftCode" (ngModelChange)="pickShift($event)">
-              <option value="">Not set</option>
-              @for (x of shifts; track x.code) { <option [value]="x.code">{{ x.label }}{{ x.code === 'custom' ? '' : ' (' + x.starts + '–' + x.ends + ')' }}</option> }
-            </select>
-          </label>
-          @if (draft.shiftCode) {
-            <div class="times">
-              <label class="dc-field"><span>Starts</span><input class="dc-input" type="time" name="shiftStarts" required [(ngModel)]="draft.shiftStarts" /></label>
-              <label class="dc-field"><span>Ends</span><input class="dc-input" type="time" name="shiftEnds" required [(ngModel)]="draft.shiftEnds" /></label>
-            </div>
-            <small class="dc-faint">An end earlier than the start runs past midnight.</small>
-          }
-          @if (errors()['shift.ends'] || errors()['shift']) { <span class="dc-error">{{ errors()['shift.ends'] || errors()['shift'] }}</span> }
-        </fieldset>
         <div class="actions"><button type="button" class="dc-btn" (click)="editing.set(null)">Cancel</button>
           <button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving()"><dc-icon [name]="e === 'new' ? 'send' : 'save'" [size]="16" />{{ saving() ? 'Saving…' : e !== 'new' ? 'Save' : draft.access === 'password' ? 'Create sign-in' : 'Send invitation' }}</button></div>
       </form>
