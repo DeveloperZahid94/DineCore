@@ -21,15 +21,21 @@ import {
   tableCreateSchema,
   tableUpdateSchema,
   tablesGamesSchema,
+  tablesOnlinePaySchema,
   taxSettingsSchema,
   type TaxSettingsInput,
+  securitySettingsSchema,
+  branchLocationSchema,
   tenantUpdateSchema,
+  userPasswordResetSchema,
 } from '@dinecore/contracts';
 import { requirePermission, tenantContext } from '../../common/middleware/authenticate';
 import { validateBody } from '../../common/middleware/validate';
 import { idParam } from '../../common/http';
 import { AppError } from '../../common/errors';
 import { newOpaqueToken } from '../../common/security/tokens';
+import { hashPassword } from '../../common/security/passwords';
+import { TEMP_PASSWORD_TTL_MS, generateTempPassword } from '../../common/security/secrets';
 import { call, type Database } from '../../infrastructure/database/db';
 import type { Mailer } from '../../infrastructure/mail/mailer';
 import type { MediaStore } from '../../infrastructure/storage/media-store';
@@ -78,10 +84,34 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
   r.put('/tenant', requirePermission('tenant.manage'), validateBody(tenantUpdateSchema), async (req, res) => {
     const b = req.body;
     const [row] = await db.tenant(T(req), (q) =>
-      q<{ v: number }>('SELECT app.tenant_update($1, $2, $3, $4, $5, $6, $7) AS v',
-        [b.version, b.name, b.currency, b.locale, b.brandColor ?? null, b.logoUrl ?? null, b.tagline ?? null]),
+      q<{ v: number }>('SELECT app.tenant_update($1, $2, $3, $4, $5, $6) AS v',
+        [b.version, b.name, b.currency, b.locale, b.logoUrl ?? null, b.tagline ?? null]),
     );
     res.json({ version: row.v });
+  });
+
+  // Sign-in rules: idle sign-out and one device at a time (owners).
+  r.get('/tenant/security', requirePermission('tenant.manage'), async (req, res) => {
+    const [row] = await db.tenant(T(req), (q) =>
+      q<{ idle_minutes: number | null; one_device: boolean; version: number }>('SELECT * FROM app.security_settings_get()'),
+    );
+    res.json({ idleMinutes: row.idle_minutes, oneDevice: row.one_device, version: row.version });
+  });
+
+  r.put('/tenant/security', requirePermission('tenant.manage'), validateBody(securitySettingsSchema), async (req, res) => {
+    const b = req.body;
+    const v = await db.tenant(T(req), (q) => call<number>(q, 'app.security_settings_update', [b.version, b.idleMinutes, b.oneDevice]));
+    res.json({ version: v });
+  });
+
+  // Ordering only at the restaurant: where the branch is and how strict to be.
+  r.get('/branches/:id/location', requirePermission('branch.manage'), async (req, res) => {
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.branch_location_get', [idParam(req)])));
+  });
+  r.put('/branches/:id/location', requirePermission('branch.manage'), validateBody(branchLocationSchema), async (req, res) => {
+    const b = req.body;
+    const v = await db.tenant(T(req), (q) => call<number>(q, 'app.branch_location_save', [idParam(req), b.version, b.mode, b.lat, b.lng, b.radiusM]));
+    res.json({ version: v });
   });
 
   r.put('/branches/:id/settings', requirePermission('branch.manage'), validateBody(branchSettingsSchema), async (req, res) => {
@@ -119,8 +149,34 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     res.json({ items: await db.tenant(T(req), (q) => call(q, 'app.staff_list')) });
   });
 
+  // A temporary password, shown once (and emailed if asked). The person must choose their own at sign-in.
+  type StaffNotice = { userId: string; email: string; fullName: string; tenantName: string; inviterName: string; roleName: string };
+  const withTempPassword = async (req: Parameters<typeof T>[0], sendEmail: boolean, kind: 'staff' | 'reset',
+                                  run: (hash: string, expiresAt: Date) => Promise<StaffNotice>) => {
+    const tempPassword = generateTempPassword();
+    const expiresAt = new Date(Date.now() + TEMP_PASSWORD_TTL_MS);
+    const who = await run(await hashPassword(tempPassword), expiresAt);
+    const loginUrl = `${staffAppUrl}/login`;
+    const emailed = sendEmail
+      ? await mailer.temporaryPassword(who.email, { name: who.fullName, restaurant: who.tenantName, email: who.email, tempPassword, loginUrl, expiresAt }, kind, T(req).tenantId)
+      : false;
+    return { id: who.userId, credentials: { email: who.email, tempPassword, expiresAt: expiresAt.toISOString(), loginUrl }, emailed };
+  };
+
   r.post('/staff', requirePermission('staff.manage'), validateBody(staffInviteSchema), async (req, res) => {
     const b = req.body;
+    if (b.access === 'password') {
+      const out = await withTempPassword(req, b.sendEmail, 'staff', (hash, expiresAt) =>
+        db.tenant(T(req), async (q) => {
+          const r = await call<StaffNotice>(q, 'app.staff_create', [b.email, b.fullName, b.role, b.branchIds, hash, expiresAt]);
+          if (b.maxTables != null) await call(q, 'app.staff_set_capacity', [r.userId, b.maxTables]);
+          return r;
+        }),
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json(out);
+      return;
+    }
     const invite = newOpaqueToken();
     const result = await db.tenant(T(req), async (q) => {
       const r = await call<{ userId: string; tenantName: string; inviterName: string; roleName: string }>(q, 'app.staff_invite', [
@@ -148,6 +204,15 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
       name: result.fullName, inviter: result.inviterName, restaurant: result.tenantName, role: result.roleName, url,
     }, T(req).tenantId);
     res.json({ ok: true, ...(exposeDevLinks ? { inviteUrl: url } : {}) });
+  });
+
+  // Forgotten password, or an invitation never accepted (this activates them).
+  r.post('/staff/:id/reset-password', requirePermission('staff.manage'), validateBody(userPasswordResetSchema), async (req, res) => {
+    const out = await withTempPassword(req, req.body.sendEmail, 'reset', (hash, expiresAt) =>
+      db.tenant(T(req), (q) => call<StaffNotice>(q, 'app.staff_reset_password', [idParam(req), hash, expiresAt])),
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(out);
   });
 
   r.put('/staff/:id', requirePermission('staff.manage'), validateBody(staffUpdateSchema), async (req, res) => {
@@ -199,17 +264,22 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
 
   r.post('/branches/:id/tables', requirePermission('table.manage'), validateBody(tableCreateSchema), async (req, res) => {
     const b = req.body;
-    const id = await db.tenant(T(req), (q) => call<string>(q, 'app.table_create', [idParam(req), b.areaId, b.label, b.seats, newQrToken(), b.splitBill, b.games]));
+    const id = await db.tenant(T(req), (q) => call<string>(q, 'app.table_create', [idParam(req), b.areaId, b.label, b.seats, newQrToken(), b.splitBill, b.games, b.onlinePay]));
     res.status(201).json({ id });
   });
   r.put('/tables/:id', requirePermission('table.manage'), validateBody(tableUpdateSchema), async (req, res) => {
     const b = req.body;
-    const v = await db.tenant(T(req), (q) => call<number>(q, 'app.table_update', [idParam(req), b.version, b.areaId, b.label, b.seats, b.isActive, b.splitBill ?? null, b.games ?? null]));
+    const v = await db.tenant(T(req), (q) => call<number>(q, 'app.table_update', [idParam(req), b.version, b.areaId, b.label, b.seats, b.isActive, b.splitBill ?? null, b.games ?? null, b.onlinePay ?? null]));
     res.json({ version: v });
   });
   // Guest games on/off for every table in the branch.
   r.post('/branches/:id/tables/games', requirePermission('table.manage'), validateBody(tablesGamesSchema), async (req, res) => {
     const changed = await db.tenant(T(req), (q) => call<number>(q, 'app.tables_set_games', [idParam(req), req.body.allowed]));
+    res.json({ changed });
+  });
+  // Scan to pay on/off for every table in the branch.
+  r.post('/branches/:id/tables/online-pay', requirePermission('table.manage'), validateBody(tablesOnlinePaySchema), async (req, res) => {
+    const changed = await db.tenant(T(req), (q) => call<number>(q, 'app.tables_set_online_pay', [idParam(req), req.body.allowed]));
     res.json({ changed });
   });
   r.put('/branches/:id/floor-layout', requirePermission('table.manage'), validateBody(floorLayoutSchema), async (req, res) => {
@@ -308,7 +378,8 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1, fields: 0 } });
   r.post('/media', requirePermission('menu.manage'), upload.single('file'), async (req, res) => {
     if (!req.file) throw new AppError(400, 'file_required', 'Choose a file to upload');
-    res.status(201).json(await media.save(req.auth!.tenantId, req.file.buffer));
+    // ?purpose=qr: a payment QR, kept sharp (no lossy compression) so phones can scan it.
+    res.status(201).json(await media.save(req.auth!.tenantId, req.file.buffer, { lossless: req.query['purpose'] === 'qr' }));
   });
 
   // ---------------------------------------------------------------- AI menu copy

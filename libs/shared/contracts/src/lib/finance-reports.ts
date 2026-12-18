@@ -60,7 +60,9 @@ export interface SalesBook {
   days: (SalesBookRow & { day: string })[];
   totals: SalesBookRow & { averageBill: string | null; days: number };
   byBranch: (SalesBookRow & { branch: string })[];
+  months: (SalesBookRow & { month: string })[];
   payments: { method: string; count: number; amount: string; reversedCount: number; reversedAmount: string }[];
+  byAccount: { account: string; kind: string; count: number; amount: string; reversedCount: number; reversedAmount: string }[];
   voided: { count: number; amount: string };
 }
 
@@ -114,11 +116,18 @@ export interface PayrollBook {
   totals: PayrollBookTotals & { people: number };
 }
 
-export interface CashBook {
+export const accountsReportQuery = z.object({ ...range, ...paging, accountId: z.uuid().optional() });
+
+/** Money accounts over a period (R__65): per account, day by day, and every entry. */
+export interface AccountsReport {
   head: ReportHead;
-  expensesIncluded: boolean;
-  methodsIn: string[];
-  methodsOut: string[];
-  days: { day: string; in: string; out: string; net: string; cashNet: string; inBy: Record<string, string> | null; outBy: Record<string, string> | null }[];
-  totals: { in: string; out: string; net: string; cashNet: string; inBy: Record<string, string>; outBy: Record<string, string> };
+  accounts: { id: string; name: string; kind: string; branch: string | null; closed: boolean; opening: string; in: string; out: string; closing: string }[];
+  totals: { opening: string; in: string; out: string; closing: string };
+  days: { day: string; in: string; out: string; net: string }[];
+  total: number;
+  entries: {
+    day: string; time: string; account: string;
+    kind: 'guest_payment' | 'expense' | 'salary' | 'supplier_advance' | 'transfer_in' | 'transfer_out';
+    ref: string; description: string; in: string; out: string; balance: string;
+  }[];
 }

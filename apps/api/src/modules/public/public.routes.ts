@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Router, type RequestHandler } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
-import { conciergeSchema, guestBillRequestSchema, guestRequestSchema, guestReviewSchema, guestWhatsappSchema, joinSessionSchema, placeOrderSchema, whatsappStopSchema, type PublicMenu } from '@dinecore/contracts';
+import { conciergeSchema, guestBillRequestSchema, guestPayClaimSchema, guestRequestSchema, guestReviewSchema, guestWhatsappSchema, guestPositionSchema, joinSessionSchema, placeOrderSchema, whatsappStopSchema, type PublicMenu } from '@dinecore/contracts';
 import { validateBody } from '../../common/middleware/validate';
 import { idParam, idempotencyKey, requestMeta } from '../../common/http';
 import { AppError } from '../../common/errors';
@@ -78,9 +78,21 @@ export function publicRoutes(db: Database, gate: ServiceGate, ai: AiService | un
   // Join (or open) the table session; returns a guest token for this device.
   r.post('/sessions', limit(10, 30), validateBody(joinSessionSchema), async (req, res) => {
     const guest = newOpaqueToken();
-    const result = await db.system(requestMeta(req), (q) => call<{ sessionId: string }>(q, 'sys.guest_join', [req.body.qrToken, guest.hash]));
+    const pos = req.body.position;
+    const result = await db.system(requestMeta(req), (q) =>
+      call<{ sessionId: string }>(q, 'sys.guest_join', [req.body.qrToken, guest.hash, pos?.lat ?? null, pos?.lng ?? null, pos?.accuracy ?? null]));
     res.setHeader('Cache-Control', 'no-store');
     res.status(201).json({ guestToken: guest.token, ...result });
+  });
+
+  // This phone shows it is at the restaurant after joining (its orders then stop waiting for a waiter).
+  r.post('/location', limit(10, 20), validateBody(guestPositionSchema), async (req, res) => {
+    const token = req.headers['x-guest-token'];
+    if (typeof token !== 'string' || token.length < 20 || token.length > 200) {
+      throw new AppError(401, 'session_invalid', 'Please scan the QR code on your table.');
+    }
+    const b = req.body;
+    res.json(await db.system(requestMeta(req), (q) => call(q, 'sys.guest_locate', [hashToken(token), b.lat, b.lng, b.accuracy])));
   });
 
   r.get('/menu', guestAuth, async (req, res) => {
@@ -124,6 +136,16 @@ export function publicRoutes(db: Database, gate: ServiceGate, ai: AiService | un
   r.post('/bill-request', guestAuth, limit(10, 20, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(guestBillRequestSchema), async (req, res) => {
     const id = await db.guest(G(req), (q) => call<string>(q, 'app.guest_bill_request', [req.body.split ? JSON.stringify(req.body.split) : null]));
     res.status(201).json({ id });
+  });
+
+  // Paid online (scanned the restaurant's payment QR): a cashier confirms it. The amount is the server's.
+  r.post('/pay-claims', guestAuth, limit(10, 10, (req) => req.guest?.guestId ?? ipKeyGenerator(req.ip ?? '')), validateBody(guestPayClaimSchema), async (req, res) => {
+    const b = req.body;
+    res.status(201).json(await db.guest(G(req), (q) => call(q, 'app.guest_pay_claim', [b.optionId, b.partId ?? null, b.reference ?? null])));
+  });
+  r.post('/pay-claims/:id/withdraw', guestAuth, async (req, res) => {
+    await db.guest(G(req), (q) => call(q, 'app.guest_pay_claim_withdraw', [idParam(req)]));
+    res.status(204).end();
   });
 
   // Rate the visit (one review per phone per visit; can be changed).

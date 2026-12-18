@@ -9,15 +9,15 @@ import type { NavItem } from '../core/nav';
   imports: [IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events, @angular-eslint/template/interactive-supports-focus -->
-    <dialog #dlg class="palette" aria-label="Jump to" (cancel)="$event.preventDefault(); closed.emit()" (click)="backdrop($event)">
+    <!-- Like every staff pop-up, it closes with its Close button (or Esc), not a tap outside. -->
+    <dialog #dlg class="palette" aria-label="Jump to" (cancel)="$event.preventDefault(); closed.emit()">
       <div class="box">
         <label class="search">
           <dc-icon name="search" [size]="18" />
           <span class="dc-sr-only">Search pages</span>
           <input #q type="text" placeholder="Jump to…" autocomplete="off" [value]="query()" (input)="query.set($any($event.target).value); active.set(0)"
                  (keydown)="key($event)" role="combobox" aria-controls="cmd-list" [attr.aria-activedescendant]="'cmd-' + active()" aria-expanded="true" />
-          <kbd>Esc</kbd>
+          <button type="button" class="shut" aria-label="Close" title="Close (Esc)" (click)="closed.emit()"><dc-icon name="close" [size]="18" /></button>
         </label>
         <ul id="cmd-list" role="listbox">
           @for (item of results(); track item.path; let i = $index) {
@@ -34,7 +34,7 @@ import type { NavItem } from '../core/nav';
             <li class="none">No matching pages</li>
           }
         </ul>
-        <footer><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>Ctrl</kbd><kbd>K</kbd> toggle</span></footer>
+        <footer><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>Ctrl</kbd><kbd>K</kbd> toggle</span><span><kbd>Esc</kbd> close</span></footer>
       </div>
     </dialog>
   `,
@@ -46,6 +46,11 @@ import type { NavItem } from '../core/nav';
       backdrop-filter: var(--dc-blur); box-shadow: var(--dc-highlight), var(--dc-shadow-lg), 0 0 80px -30px var(--dc-brand); overflow: hidden; }
     .search { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-bottom: 1px solid var(--dc-border); color: var(--dc-text-faint);
       input { flex: 1; border: 0; background: none; outline: none; color: var(--dc-text); font-size: var(--dc-text-lg); } }
+    .shut { display: grid; place-items: center; width: 44px; height: 44px; margin: -8px -10px -8px 0; flex: none; border-radius: 50%;
+      border: 1px solid var(--dc-border-strong); background: var(--dc-surface-2); color: var(--dc-text-muted); cursor: pointer;
+      transition: color var(--dc-dur-fast), transform var(--dc-dur-fast) var(--dc-ease-out);
+      &:hover { color: var(--dc-text); transform: rotate(90deg); } }
+    @media (prefers-reduced-motion: reduce) { .shut:hover { transform: none; } }
     ul { list-style: none; margin: 0; padding: 8px; max-height: 50vh; overflow-y: auto; }
     li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--dc-radius-sm); cursor: pointer;
       transition: background var(--dc-dur-fast); }
@@ -102,7 +107,4 @@ export class CommandPaletteComponent {
     void this.router.navigateByUrl(item.path);
   }
 
-  protected backdrop(e: MouseEvent) {
-    if (e.target === this.dlg().nativeElement) this.closed.emit();
-  }
 }

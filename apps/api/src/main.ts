@@ -14,6 +14,7 @@ import { OutboxDispatcher } from './infrastructure/realtime/outbox-dispatcher';
 import { WhatsAppDispatcher } from './infrastructure/whatsapp/dispatcher';
 import { ServiceGate } from './modules/platform/service-gate';
 import { createApp } from './app';
+import { SessionGuard } from './common/security/session-guard';
 
 async function main() {
   const envFile = resolve(process.cwd(), '.env');
@@ -38,9 +39,10 @@ async function main() {
   const ai = env.aiEnabled ? new AiService(env.AI_MODEL, logger) : undefined;
 
   const gate = new ServiceGate(db, logger);
-  const app = createApp({ env, db, tokens, logger, mailer, media, ai, gate });
+  const sessions = new SessionGuard(db);
+  const app = createApp({ env, db, tokens, logger, mailer, media, ai, gate, sessions });
   const server = createServer(app);
-  const realtime = new Realtime(server, env.CORS_ORIGINS, tokens, db, logger);
+  const realtime = new Realtime(server, env.CORS_ORIGINS, tokens, db, logger, sessions);
   gate.onChange = () => realtime.broadcast('service.changed');
   const dispatcher = new OutboxDispatcher(env.DATABASE_URL, db, realtime, logger);
 

@@ -36,13 +36,17 @@ const COLUMNS: { status: KdsStatus; label: string; icon: IconName }[] = [
   { status: 'ready', label: 'Ready', icon: 'serve' },
 ];
 
+/** Any of these counts as the touch a browser needs before a page may play sound. */
+const UNLOCK_EVENTS = ['pointerdown', 'keydown', 'touchend'] as const;
+
 @Component({
   selector: 'dc-kitchen-page',
   imports: [IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './kitchen.page.html',
   styleUrl: './kitchen.page.scss',
-  host: { '[class.fs]': 'fullscreen()' },
+  // A wall screen in a bright kitchen: always dark, whatever the app's theme.
+  host: { class: 'dc-theme-dark', '[class.fs]': 'fullscreen()' },
 })
 export class KitchenPage {
   private readonly http = inject(HttpClient);
@@ -64,7 +68,13 @@ export class KitchenPage {
   protected readonly now = signal(Date.now());
   protected readonly flash = signal<ReadonlySet<string>>(new Set());
   protected readonly busy = signal<ReadonlySet<string>>(new Set());
+  /** The saved choice on this device: stays on until someone turns it off. */
   protected readonly soundOn = signal(localStorage.getItem(SOUND_KEY) === '1');
+  /**
+   * Sound is on, but the browser has not let this page play it yet (every page load
+   * needs one touch). The first touch anywhere starts it; nothing has to be set again.
+   */
+  protected readonly soundBlocked = signal(localStorage.getItem(SOUND_KEY) === '1');
   protected readonly fullscreen = signal(false);
   protected readonly announcement = signal('');
   protected readonly canOperate = this.auth.can('kitchen.operate');
@@ -110,6 +120,17 @@ export class KitchenPage {
       document.removeEventListener('fullscreenchange', onFs);
       void this.audio?.close();
     });
+
+    // Saved "sound on": start it at once if the browser allows, otherwise on the first touch anywhere.
+    const unlock = () => {
+      if (!this.soundOn()) return;
+      void this.startAudio().then((ok) => {
+        if (ok) for (const e of UNLOCK_EVENTS) document.removeEventListener(e, unlock, true);
+      });
+    };
+    for (const e of UNLOCK_EVENTS) document.addEventListener(e, unlock, true);
+    destroyRef.onDestroy(() => { for (const e of UNLOCK_EVENTS) document.removeEventListener(e, unlock, true); });
+    if (this.soundOn()) void this.startAudio();
 
     void this.loadStations();
     effect(() => {
@@ -321,14 +342,48 @@ export class KitchenPage {
     return this.stations().find((s) => s.id === t.stationId)?.color ?? null;
   }
 
+  /**
+   * Make sure audio (and speech) may play. Must run inside a touch / key press the first
+   * time on each page load, unless the browser already trusts this site. True when ready.
+   */
+  private async startAudio(): Promise<boolean> {
+    try {
+      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return false;
+      this.audio ??= new Ctor();
+      await this.audio.resume();
+      const ready = this.audio.state === 'running';
+      if (ready && this.soundBlocked() && this.canSpeak) {
+        // Some browsers only speak after a first, user-started utterance: a silent one.
+        const u = new SpeechSynthesisUtterance(' ');
+        u.volume = 0;
+        window.speechSynthesis.speak(u);
+      }
+      this.soundBlocked.set(!ready);
+      return ready;
+    } catch {
+      return false;
+    }
+  }
+
   protected async toggleSound() {
+    // Sound is already on but waiting for this first touch: start it, don't switch it off.
+    if (this.soundOn() && this.soundBlocked()) {
+      if (await this.startAudio()) {
+        this.chime();
+        this.toast.success('Sound is on. New orders will chime' + (this.voice().enabled && this.canSpeak ? ' and be read aloud.' : '.'));
+      } else {
+        this.toast.error('This device won’t play sound. New orders still flash on screen.');
+      }
+      return;
+    }
     const on = !this.soundOn();
     this.soundOn.set(on);
     localStorage.setItem(SOUND_KEY, on ? '1' : '0');
     if (on) {
       try {
-        this.audio ??= new AudioContext();
-        await this.audio.resume();
+        this.soundBlocked.set(true);   // this tap starts it (and primes the voice)
+        if (!(await this.startAudio())) throw new Error('no audio');
         this.chime();
         const v = this.voice();
         const talking = v.enabled && this.canSpeak;
@@ -340,12 +395,14 @@ export class KitchenPage {
         this.toast.error('This device won’t play sound. New orders still flash on screen.');
       }
     } else {
+      this.soundBlocked.set(false);
       if (this.canSpeak) window.speechSynthesis.cancel();
       this.toast.show('Sound off: new orders only flash on screen.', 'info');
     }
   }
 
   private chime() {
+    if (this.audio && this.audio.state !== 'running') return; // not started yet: the first touch starts it
     try {
       this.audio ??= new AudioContext();
       const ctx = this.audio;

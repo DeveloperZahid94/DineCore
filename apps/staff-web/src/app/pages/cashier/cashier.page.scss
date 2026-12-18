@@ -50,7 +50,7 @@
   button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 8px; border: 0; border-radius: var(--dc-radius-pill);
     background: none; color: var(--dc-text-muted); font-weight: 800; font-size: var(--dc-text-xs); white-space: nowrap; cursor: pointer;
     span { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--dc-surface-2); font-variant-numeric: tabular-nums; }
-    &.on { background: var(--dc-text); color: #0a0908; span { background: rgb(0 0 0 / 0.12); } } } }
+    &.on { background: var(--dc-text); color: var(--dc-bg-raised); span { background: color-mix(in oklab, var(--dc-bg-raised) 18%, transparent); } } } }
 .q-list { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; scrollbar-width: thin; min-height: 0; padding: 2px; }
 .sk { height: 64px; border-radius: var(--dc-radius-md); }
 .q {
@@ -110,7 +110,7 @@
   .qty { font-weight: 800; color: var(--dc-text-muted); font-variant-numeric: tabular-nums; }
   .desc { overflow-wrap: anywhere; }
   .amt { font-weight: 700; font-variant-numeric: tabular-nums; } }
-.perf { height: 0; border-top: 2px dashed rgb(255 255 255 / 0.12); margin: 0 calc(var(--dc-space-5) * -1); }
+.perf { height: 0; border-top: 2px dashed var(--dc-border-strong); margin: 0 calc(var(--dc-space-5) * -1); }
 .totals {
   margin: 0; display: flex; flex-direction: column; gap: 6px;
   div { display: flex; justify-content: space-between; gap: 12px; }

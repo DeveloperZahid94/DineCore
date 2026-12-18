@@ -1,10 +1,12 @@
 import { ChangeDetectionStrategy, Component, ElementRef, NgZone, OnDestroy, afterNextRender, inject, input, viewChild } from '@angular/core';
+import { lookColors, onLookChange } from './theme';
 
 /**
  * Real-time 3D hero scene (Three.js, lazy-loaded): glossy floating forms —
  * a plate, a bowl, droplets and ring "garnishes" — lit like a studio, drifting,
  * and parallaxing with the pointer. Static frame for reduced motion; hidden
- * gracefully when WebGL is unavailable.
+ * gracefully when WebGL is unavailable. Accent colours follow the restaurant's
+ * theme (and change with it) unless accent / accent2 are given.
  */
 @Component({
   selector: 'dc-scene',
@@ -20,8 +22,9 @@ import { ChangeDetectionStrategy, Component, ElementRef, NgZone, OnDestroy, afte
 export class SceneComponent implements OnDestroy {
   /** 'dining' = plate + bowl + garnish; 'orbs' = abstract glossy forms. */
   readonly variant = input<'dining' | 'orbs'>('dining');
-  readonly accent = input('#ff7a2f');
-  readonly accent2 = input('#7c5cff');
+  readonly accent = input<string | null>(null);
+  readonly accent2 = input<string | null>(null);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('c');
   private readonly zone = inject(NgZone);
@@ -44,6 +47,16 @@ export class SceneComponent implements OnDestroy {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
+    const look = lookColors(this.host.nativeElement);
+    const accent = this.accent() ?? look.brand;
+    const accent2 = this.accent2() ?? look.violet;
+    // Everything wearing a theme colour, to recolour when the theme changes.
+    const tinted: { target: { color: import('three').Color }; role: 'brand' | 'violet' | 'cyan' }[] = [];
+    const tint = <T extends { color: import('three').Color }>(target: T, role: 'brand' | 'violet' | 'cyan') => {
+      tinted.push({ target, role });
+      return target;
+    };
+
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
     camera.position.set(0, 0.2, 9);
@@ -53,10 +66,10 @@ export class SceneComponent implements OnDestroy {
     const key = new THREE.DirectionalLight(0xffffff, 2.4);
     key.position.set(3, 5, 6);
     scene.add(key);
-    const rim1 = new THREE.PointLight(new THREE.Color(this.accent()), 60, 20);
+    const rim1 = tint(new THREE.PointLight(new THREE.Color(accent), 60, 20), 'brand');
     rim1.position.set(-4, 2, 2);
     scene.add(rim1);
-    const rim2 = new THREE.PointLight(new THREE.Color(this.accent2()), 50, 20);
+    const rim2 = tint(new THREE.PointLight(new THREE.Color(accent2), 50, 20), 'violet');
     rim2.position.set(4, -3, 1);
     scene.add(rim2);
 
@@ -64,6 +77,8 @@ export class SceneComponent implements OnDestroy {
     scene.add(group);
     const glossy = (color: string, metalness = 0.1, roughness = 0.18) =>
       new THREE.MeshPhysicalMaterial({ color, metalness, roughness, clearcoat: 1, clearcoatRoughness: 0.12 });
+    const themed = (role: 'brand' | 'violet' | 'cyan', color: string, metalness?: number, roughness?: number) =>
+      tint(glossy(color, metalness, roughness), role);
 
     const floaters: { mesh: import('three').Object3D; speed: number; amp: number; phase: number; spin: number; y: number }[] = [];
     const add = (mesh: import('three').Object3D, x: number, y: number, z: number, speed = 1, amp = 0.15, spin = 0.2) => {
@@ -87,21 +102,22 @@ export class SceneComponent implements OnDestroy {
         const a = (i / 23) * Math.PI * 0.5;
         return new THREE.Vector2(Math.sin(a) * 0.95 + 0.05, -Math.cos(a) * 0.7 + 0.7);
       });
-      const bowl = new THREE.Mesh(new THREE.LatheGeometry(bowlProfile, 96), glossy(this.accent(), 0.2, 0.22));
+      const bowl = new THREE.Mesh(new THREE.LatheGeometry(bowlProfile, 96), themed('brand', accent, 0.2, 0.22));
       (bowl.material as import('three').MeshPhysicalMaterial).side = THREE.DoubleSide;
       bowl.rotation.x = 0.35;
       bowl.scale.setScalar(0.85);
       add(bowl, -0.2, 1.75, -0.8, 0.8, 0.18, 0.25);
 
       // Garnish: glossy droplets and rings.
-      const palette = ['#ffb547', '#5ad58d', '#ff5d5d', this.accent2(), '#f7f1e8'];
+      const palette = ['#ffb547', '#5ad58d', '#ff5d5d', accent2, '#f7f1e8'];
       for (let i = 0; i < 9; i++) {
         const r = 0.12 + Math.random() * 0.22;
-        const m = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 24), glossy(palette[i % palette.length], 0.15, 0.12));
+        const c = i % palette.length;
+        const m = new THREE.Mesh(new THREE.SphereGeometry(r, 32, 24), c === 3 ? themed('violet', accent2, 0.15, 0.12) : glossy(palette[c], 0.15, 0.12));
         add(m, 0.2 + Math.random() * 3.4, -0.4 + Math.random() * 3.0, -1 - Math.random() * 2, 0.7 + Math.random(), 0.25, 0.3);
       }
       for (let i = 0; i < 3; i++) {
-        const t = new THREE.Mesh(new THREE.TorusGeometry(0.32 + i * 0.08, 0.06, 32, 96), glossy(i === 1 ? this.accent2() : '#ffb547', 0.6, 0.2));
+        const t = new THREE.Mesh(new THREE.TorusGeometry(0.32 + i * 0.08, 0.06, 32, 96), i === 1 ? themed('violet', accent2, 0.6, 0.2) : glossy('#ffb547', 0.6, 0.2));
         add(t, [0.9, 3.0, 1.9][i], [-0.4, 2.2, 1.3][i], -1.5, 0.6 + i * 0.3, 0.2, 0.6);
       }
     } else {
@@ -111,14 +127,15 @@ export class SceneComponent implements OnDestroy {
         new THREE.TorusGeometry(0.7, 0.24, 48, 128),
         new THREE.CapsuleGeometry(0.35, 0.9, 12, 32),
       ];
-      const colors = [this.accent(), this.accent2(), '#22d3ee', '#f7f1e8'];
-      forms.forEach((g, i) => add(new THREE.Mesh(g, glossy(colors[i], 0.35, 0.15)), [-2.4, 2.3, 0.4, -0.6][i], [0.9, 1.1, -1.4, -1.2][i], -i * 0.4, 0.6 + i * 0.2, 0.2, 0.35));
+      const roles = ['brand', 'violet', 'cyan'] as const;
+      const colors = [accent, accent2, look.cyan, '#f7f1e8'];
+      forms.forEach((g, i) => add(new THREE.Mesh(g, i < 3 ? themed(roles[i], colors[i], 0.35, 0.15) : glossy(colors[i], 0.35, 0.15)), [-2.4, 2.3, 0.4, -0.6][i], [0.9, 1.1, -1.4, -1.2][i], -i * 0.4, 0.6 + i * 0.2, 0.2, 0.35));
     }
 
     // Soft "contact" glow under the group.
     const glow = new THREE.Mesh(
       new THREE.CircleGeometry(4, 64),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(this.accent()), transparent: true, opacity: 0.08 }),
+      tint(new THREE.MeshBasicMaterial({ color: new THREE.Color(accent), transparent: true, opacity: 0.08 }), 'brand'),
     );
     glow.rotation.x = -Math.PI / 2;
     glow.position.y = -2.6;
@@ -185,7 +202,16 @@ export class SceneComponent implements OnDestroy {
     }
     requestAnimationFrame(() => canvas.classList.add('on'));
 
+    // The restaurant's theme arrived (or changed): recolour what wears it.
+    const stopLook = onLookChange(() => {
+      const now = lookColors(this.host.nativeElement);
+      const pick = { brand: this.accent() ?? now.brand, violet: this.accent2() ?? now.violet, cyan: now.cyan };
+      for (const t of tinted) t.target.color.set(pick[t.role]);
+      if (frozen) renderer.render(scene, camera);
+    });
+
     this.dispose = () => {
+      stopLook();
       cancelAnimationFrame(frame);
       ro.disconnect();
       io.disconnect();

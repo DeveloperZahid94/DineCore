@@ -1,13 +1,13 @@
 -- =============================================================================
 -- app.* finance reports: plain books for the accountant, tax returns and audits.
 --   report_pnl            profit & loss: income (excl. tax), expenses by category, month by month
---   report_sales_book     sales by day and branch, payments received, voided bills
+--   report_sales_book     sales by day, month and branch; payments received per method and account; voided bills
 --   report_item_sales     quantity and amount per dish, by category (adds up to the bills' subtotal)
 --   report_tax            every tax and charge line, month by month, with the registration number
 --   report_bill_register  every bill in the period, paid and voided (paged)
 --   report_expense_book   expenses by category / supplier / month and the list (filters, paged)
 --   report_payroll_book   per employee over up to 12 months (approved payslips, else worked out live)
---   report_cash_book      money in and out per day, by payment method
+--   (money per account: report_accounts in R__65)
 --
 -- One set of accounting rules, so every report agrees with every other:
 --   * a sale counts on the branch-local day its bill was PAID. Reversing a payment re-opens the
@@ -187,8 +187,24 @@ BEGIN
                                    FROM (SELECT branch_id, count(*) AS n, sum(net) AS net, sum(service) AS service, sum(tax) AS tax,
                                                 sum(total) AS total FROM pb GROUP BY branch_id) x
                                    JOIN core.branches br ON br.id = x.branch_id), '[]'),
+            'months', coalesce((SELECT jsonb_agg(jsonb_build_object('month', month, 'bills', n, 'netSales', net::text,
+                                      'serviceCharges', service::text, 'tax', tax::text, 'total', total::text) ORDER BY month)
+                               FROM (SELECT date_trunc('month', day)::date AS month, count(*) AS n, sum(net) AS net, sum(service) AS service,
+                                            sum(tax) AS tax, sum(total) AS total FROM pb GROUP BY 1) m), '[]'),
             'payments', coalesce((SELECT jsonb_agg(jsonb_build_object('method', method, 'count', n, 'amount', amount::text,
                                           'reversedCount', rn, 'reversedAmount', ramount::text) ORDER BY method) FROM pay), '[]'),
+            'byAccount', coalesce((SELECT jsonb_agg(jsonb_build_object('account', a.name, 'kind', a.kind, 'count', x.n, 'amount', x.amount::text,
+                                           'reversedCount', x.rn, 'reversedAmount', x.ramount::text)
+                                           ORDER BY array_position(ARRAY['cash', 'bank', 'card', 'wallet'], a.kind), a.name)
+                                    FROM (SELECT p.account_id, count(*) FILTER (WHERE p.status = 'completed') AS n,
+                                                 coalesce(sum(p.amount) FILTER (WHERE p.status = 'completed'), 0) AS amount,
+                                                 count(*) FILTER (WHERE p.status = 'reversed') AS rn,
+                                                 coalesce(sum(p.amount) FILTER (WHERE p.status = 'reversed'), 0) AS ramount
+                                            FROM core.branches br JOIN core.payments p ON p.branch_id = br.id
+                                             AND p.recorded_at >= p_from::timestamp AT TIME ZONE br.timezone
+                                             AND p.recorded_at <  (p_to + 1)::timestamp AT TIME ZONE br.timezone
+                                           WHERE br.id = ANY (v_branches) GROUP BY p.account_id) x
+                                    JOIN core.money_accounts a ON a.id = x.account_id), '[]'),
             'voided', (SELECT jsonb_build_object('count', n, 'amount', amount::text) FROM vd))
     );
 END $$;
@@ -481,63 +497,5 @@ BEGIN
     );
 END $$;
 
--- -----------------------------------------------------------------------------
--- Cash book: money received from guests and paid out for expenses, per day and method.
--- Paying a bill from a supplier advance moves no money, so it is left out.
--- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION app.report_cash_book(p_branch_id uuid, p_from date, p_to date)
-RETURNS jsonb
-LANGUAGE plpgsql STABLE SECURITY DEFINER
-SET search_path = pg_catalog, pg_temp
-AS $$
-DECLARE v_branches uuid[]; v_exp boolean;
-BEGIN
-    v_branches := app._finance_branches(p_branch_id, 'report.read');
-    PERFORM app._check_range(p_from, p_to);
-    v_exp := core.has_permission('expense.read');
-    RETURN (
-        -- Money grouped once per day, direction and method; everything below reads these few rows.
-        WITH mv AS MATERIALIZED (
-            SELECT day, dir, method, sum(amount) AS amount FROM (
-                SELECT (p.recorded_at AT TIME ZONE br.timezone)::date AS day, 'in' AS dir, p.method, p.amount
-                  FROM core.branches br JOIN core.payments p ON p.branch_id = br.id AND p.status = 'completed'
-                   AND p.recorded_at >= p_from::timestamp AT TIME ZONE br.timezone AND p.recorded_at < (p_to + 1)::timestamp AT TIME ZONE br.timezone
-                 WHERE br.id = ANY (v_branches)
-                UNION ALL
-                SELECT p.paid_on, 'out', p.method, p.amount
-                  FROM core.expense_payments p
-                 WHERE v_exp AND p.branch_id = ANY (v_branches) AND p.voided_at IS NULL AND p.method <> 'advance'
-                   AND p.paid_on BETWEEN p_from AND p_to) x
-             GROUP BY 1, 2, 3
-        ), d AS (
-            SELECT day, coalesce(sum(amount) FILTER (WHERE dir = 'in'), 0) AS inflow,
-                   coalesce(sum(amount) FILTER (WHERE dir = 'out'), 0) AS outflow,
-                   coalesce(sum(amount) FILTER (WHERE dir = 'in' AND method = 'cash'), 0)
-                     - coalesce(sum(amount) FILTER (WHERE dir = 'out' AND method = 'cash'), 0) AS cash_net,
-                   jsonb_object_agg(method, amount::text) FILTER (WHERE dir = 'in') AS in_by,
-                   jsonb_object_agg(method, amount::text) FILTER (WHERE dir = 'out') AS out_by
-              FROM mv GROUP BY day
-        ), m AS (
-            SELECT dir, method, sum(amount) AS amount FROM mv GROUP BY 1, 2
-        )
-        SELECT jsonb_build_object(
-            'head', app._report_head(v_branches, p_from, p_to),
-            'expensesIncluded', v_exp,
-            'methodsIn', coalesce((SELECT jsonb_agg(method ORDER BY method) FROM m WHERE dir = 'in'), '[]'),
-            'methodsOut', coalesce((SELECT jsonb_agg(method ORDER BY method) FROM m WHERE dir = 'out'), '[]'),
-            'days', coalesce((SELECT jsonb_agg(jsonb_build_object(
-                                  'day', day, 'in', inflow::text, 'out', outflow::text, 'net', (inflow - outflow)::text,
-                                  'cashNet', cash_net::text, 'inBy', in_by, 'outBy', out_by) ORDER BY day) FROM d), '[]'),
-            'totals', (SELECT jsonb_build_object(
-                           'in', coalesce(sum(amount) FILTER (WHERE dir = 'in'), 0)::text,
-                           'out', coalesce(sum(amount) FILTER (WHERE dir = 'out'), 0)::text,
-                           'net', (coalesce(sum(amount) FILTER (WHERE dir = 'in'), 0) - coalesce(sum(amount) FILTER (WHERE dir = 'out'), 0))::text,
-                           'cashNet', (coalesce(sum(amount) FILTER (WHERE dir = 'in' AND method = 'cash'), 0)
-                                       - coalesce(sum(amount) FILTER (WHERE dir = 'out' AND method = 'cash'), 0))::text,
-                           'inBy', coalesce(jsonb_object_agg(method, amount::text) FILTER (WHERE dir = 'in'), '{}'),
-                           'outBy', coalesce(jsonb_object_agg(method, amount::text) FILTER (WHERE dir = 'out'), '{}'))
-                         FROM m))
-    );
-END $$;
 
 COMMIT;

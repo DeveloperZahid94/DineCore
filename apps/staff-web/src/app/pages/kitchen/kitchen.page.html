@@ -22,10 +22,12 @@
       <span class="dot" aria-hidden="true"></span>
       {{ connected() ? 'Live' : 'Reconnecting' }} · {{ syncedLabel() }}
     </span>
-    <button type="button" class="tool sound" [class.on]="soundOn()" (click)="toggleSound()" [attr.aria-pressed]="soundOn()"
-            [attr.title]="soundOn() ? 'A chime plays for every new order. Tap to mute.' : 'Tap to hear a chime for every new order'">
+    <button type="button" class="tool sound" [class.on]="soundOn() && !soundBlocked()" [class.blocked]="soundOn() && soundBlocked()"
+            (click)="toggleSound()" [attr.aria-pressed]="soundOn()"
+            [attr.title]="soundOn() && soundBlocked() ? 'Sound is on: the browser needs one touch after opening this page. Tap anywhere.'
+                          : soundOn() ? 'A chime plays for every new order. Tap to mute.' : 'Tap to hear a chime for every new order'">
       <dc-icon [name]="soundOn() ? 'bell' : 'bellOff'" />
-      <span class="tool-label">{{ soundOn() ? (voice().enabled && canSpeak ? 'Sound + voice on' : 'Sound on') : 'Sound off' }}</span>
+      <span class="tool-label">{{ soundOn() ? (soundBlocked() ? 'Tap anywhere to start sound' : voice().enabled && canSpeak ? 'Sound + voice on' : 'Sound on') : 'Sound off' }}</span>
     </button>
     <button type="button" class="tool" (click)="load()" aria-label="Refresh now" title="Refresh"><dc-icon name="refresh" /></button>
     <button type="button" class="tool" (click)="toggleFullscreen()" [attr.aria-label]="fullscreen() ? 'Exit full screen' : 'Full screen'"

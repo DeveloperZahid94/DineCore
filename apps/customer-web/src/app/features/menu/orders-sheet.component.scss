@@ -154,6 +154,13 @@
   &.paid { opacity: 0.55; }
   .share-items { grid-column: 1 / -1; color: var(--dc-text-muted); font-size: var(--dc-text-xs); } }
 
+// Scan to pay
+.pay-online { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 52px; margin-top: 10px;
+  border-radius: 999px; border: 0; background: var(--dc-gradient); color: var(--dc-brand-ink); font-weight: 800; cursor: pointer; box-shadow: var(--dc-glow); }
+.claim-note { margin: 8px 0 0; padding: 8px 12px; border-radius: var(--dc-radius-md); font-size: var(--dc-text-sm);
+  background: color-mix(in oklab, var(--dc-info) 12%, transparent);
+  &[data-tone='bad'] { background: color-mix(in oklab, var(--dc-warning) 14%, transparent); } }
+
 // Final bill actions
 .bill-actions { display: flex; gap: 8px; margin-top: 12px;
   button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; border-radius: 999px; font-weight: 800; cursor: pointer; }

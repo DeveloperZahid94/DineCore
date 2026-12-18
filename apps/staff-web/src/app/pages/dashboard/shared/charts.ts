@@ -54,8 +54,8 @@ const axisFmt = (v: number) =>
         <svg [attr.width]="width()" [attr.height]="height()" role="img" [attr.aria-label]="ariaLabel()">
           <defs>
             <linearGradient id="dcColGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#ffb547" />
-              <stop offset="100%" stop-color="#ff7a2f" stop-opacity="0.55" />
+              <stop offset="0%" style="stop-color: var(--dc-brand-soft)" />
+              <stop offset="100%" style="stop-color: var(--dc-brand); stop-opacity: 0.55" />
             </linearGradient>
           </defs>
           @for (t of geo().ticks; track t.v) {

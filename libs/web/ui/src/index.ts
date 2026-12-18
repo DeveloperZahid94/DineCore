@@ -14,3 +14,5 @@ export * from './lib/pages.component';
 export * from './lib/countdown';
 export * from './lib/notice-bar.component';
 export * from './lib/service-status.component';
+export * from './lib/theme';
+export * from './lib/theme-picker.component';

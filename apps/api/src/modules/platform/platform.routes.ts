@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
-import { Router, type CookieOptions, type RequestHandler, type Response } from 'express';
+import express, { Router, type CookieOptions, type RequestHandler, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { checkSql } from '@dinecore/domain';
@@ -28,6 +29,9 @@ import {
   sqlRunSchema,
   subscriptionUpdateSchema,
   tenantCreateSchema,
+  tenantDeleteFinishSchema,
+  tenantDeleteStartSchema,
+  tenantThemeSchema,
   tenantModulesSchema,
   tenantStatusSchema,
   userPasswordResetSchema,
@@ -38,6 +42,8 @@ import { idParam, requestMeta } from '../../common/http';
 import { AppError } from '../../common/errors';
 import { hashPassword, verifyPassword } from '../../common/security/passwords';
 import { encryptSecret } from '../../common/security/mfa';
+import type { MediaStore } from '../../infrastructure/storage/media-store';
+import { MAX_BACKUP_UPLOAD, backupFileName, buildBackupFile, readBackupFile } from './tenant-backup-file';
 import { TEMP_PASSWORD_TTL_MS, deriveKey, generateTempPassword, secretHint } from '../../common/security/secrets';
 import {
   PLATFORM_REFRESH_TTL_MS,
@@ -77,7 +83,7 @@ export function platformRoutes(
   mailer: Mailer,
   gate: ServiceGate,
   migrations: MigrationsService,
-  opts: { mfaKey: string; corsOrigins: string[]; secureCookies: boolean; staffAppUrl: string; loginLimit: number },
+  opts: { mfaKey: string; corsOrigins: string[]; secureCookies: boolean; staffAppUrl: string; loginLimit: number; media: MediaStore },
 ) {
   const emailSecretsKey = deriveKey(opts.mfaKey, 'email-secrets');
   const r = Router();
@@ -93,11 +99,11 @@ export function platformRoutes(
   });
   const guard = requireTrustedOrigin(opts.corsOrigins);
 
-  const issue = async (res: Parameters<RequestHandler>[1], admin: { admin_id: string; email: string; full_name: string }, refresh: string, expires: Date) => {
+  const issue = async (res: Parameters<RequestHandler>[1], admin: { admin_id: string; email: string; full_name: string; session_id: string }, refresh: string, expires: Date) => {
     res.cookie(COOKIE, refresh, cookie(expires));
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      accessToken: await tokens.signPlatformToken({ id: admin.admin_id, email: admin.email }),
+      accessToken: await tokens.signPlatformToken({ id: admin.admin_id, email: admin.email, sessionId: admin.session_id }),
       expiresIn: PLATFORM_TOKEN_TTL_SECONDS,
       admin: { id: admin.admin_id, email: admin.email, fullName: admin.full_name },
     });
@@ -114,7 +120,7 @@ export function platformRoutes(
     const refresh = newOpaqueToken();
     const expires = new Date(Date.now() + PLATFORM_REFRESH_TTL_MS);
     const [admin] = await db.system(requestMeta(req), (q) =>
-      q<{ admin_id: string; email: string; full_name: string }>('SELECT * FROM sys.platform_login_complete($1, $2, $3, $4, $5)', [
+      q<{ admin_id: string; email: string; full_name: string; session_id: string }>('SELECT * FROM sys.platform_login_complete($1, $2, $3, $4, $5)', [
         acct.admin_id, ok, refresh.hash, expires, req.ip ?? null,
       ]),
     );
@@ -128,7 +134,7 @@ export function platformRoutes(
     const expires = new Date(Date.now() + PLATFORM_REFRESH_TTL_MS);
     const [admin] = presented
       ? await db.system(requestMeta(req), (q) =>
-          q<{ admin_id: string; email: string; full_name: string }>('SELECT * FROM sys.platform_rotate($1, $2, $3)', [
+          q<{ admin_id: string; email: string; full_name: string; session_id: string }>('SELECT * FROM sys.platform_rotate($1, $2, $3)', [
             hashToken(presented), next.hash, expires,
           ]),
         )
@@ -156,6 +162,11 @@ export function platformRoutes(
     } catch {
       throw AppError.unauthorized('Your session has expired. Please sign in again.');
     }
+    // Signed out (here or in another tab), password changed, or the admin disabled: the token stops now,
+    // not when it expires. Platform requests are few, so this is checked every time.
+    const [row] = await db.system(requestMeta(req), (q) =>
+      q<{ state: string }>('SELECT sys.platform_session_state($1) AS state', [req.platform!.sessionId]));
+    if (row?.state !== 'active') throw new AppError(401, 'session_ended', 'Your session has ended. Please sign in again.');
     next();
   });
   const P = (req: Parameters<RequestHandler>[0]): PlatformContext => ({ adminId: req.platform!.adminId, ...requestMeta(req) });
@@ -181,7 +192,7 @@ export function platformRoutes(
     const refresh = newOpaqueToken();
     const expires = new Date(Date.now() + PLATFORM_REFRESH_TTL_MS);
     const admin = await db.platform(P(req), (q) =>
-      call<{ admin_id: string; email: string; full_name: string }>(q, 'plat.admin_change_password', [passwordHash, refresh.hash, expires]),
+      call<{ admin_id: string; email: string; full_name: string; session_id: string }>(q, 'plat.admin_change_password', [passwordHash, refresh.hash, expires]),
     );
     await issue(res, admin, refresh.token, expires);
   });
@@ -247,12 +258,14 @@ export function platformRoutes(
     const b = req.body as z.infer<typeof tenantCreateSchema>;
     const tempPassword = generateTempPassword();
     const expiresAt = new Date(Date.now() + TEMP_PASSWORD_TTL_MS);
-    const created = await db.platform(P(req), async (q) =>
-      call<{ tenantId: string; userId: string; branchId: string }>(q, 'plat.tenant_create', [
+    const created = await db.platform(P(req), async (q) => {
+      const made = await call<{ tenantId: string; userId: string; branchId: string }>(q, 'plat.tenant_create', [
         b.restaurantName, b.slug, b.currency, b.timezone, b.branchName, b.ownerName, b.ownerEmail,
         await hashPassword(tempPassword), expiresAt, b.planCode, b.billingCycle, b.billingEmail || null,
-      ]),
-    );
+      ]);
+      await call(q, 'plat.tenant_theme_set', [made.tenantId, b.theme, b.brandColor ?? null]);
+      return made;
+    });
     const emailed = b.sendEmail
       ? await mailer.temporaryPassword(
           b.ownerEmail,
@@ -262,6 +275,13 @@ export function platformRoutes(
       : false;
     res.setHeader('Cache-Control', 'no-store');
     res.status(201).json({ ...created, credentials: { email: b.ownerEmail, tempPassword, expiresAt, loginUrl }, emailed });
+  });
+
+  // The restaurant's look: only the platform chooses it.
+  r.put('/tenants/:id/theme', validateBody(tenantThemeSchema), async (req, res) => {
+    const b = req.body as z.infer<typeof tenantThemeSchema>;
+    await db.platform(P(req), (q) => call(q, 'plat.tenant_theme_set', [idParam(req), b.theme, b.brandColor]));
+    res.status(204).end();
   });
 
   r.post('/tenants/:id/status', validateBody(tenantStatusSchema), async (req, res) => {
@@ -475,14 +495,20 @@ export function platformRoutes(
   });
 
   // ------------------------------------------------------------- backups, one restaurant at a time (db/functions/R__81)
-  const sendBackup = async (res: Response, doc: string) => {
-    const { name, takenAt } = JSON.parse(doc) as { name: string; takenAt: string };
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'restaurant';
+  const { media } = opts;
+  const sendFile = (res: Response, body: Buffer, fileName: string, headers: Record<string, string> = {}) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/gzip');
-    res.setHeader('Content-Disposition', `attachment; filename="dinecore-${slug}-${takenAt.slice(0, 16).replace(/[:T]/g, '-')}.json.gz"`);
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
-    res.send(await gzipAsync(Buffer.from(doc, 'utf8')));
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+    res.setHeader('Access-Control-Expose-Headers', ['Content-Disposition', ...Object.keys(headers)].join(', '));
+    res.send(body);
+  };
+  /** A fresh backup carries the photos too (version 2); a stored one is the database rows only. */
+  const sendBackup = async (res: Response, doc: string, tenantId?: string) => {
+    const { name, takenAt } = JSON.parse(doc) as { name: string; takenAt: string };
+    const body = tenantId ? await buildBackupFile(doc, await media.listTenant(tenantId)) : await gzipAsync(Buffer.from(doc, 'utf8'));
+    sendFile(res, body, backupFileName(name, takenAt));
   };
   r.get('/backups', async (req, res) => res.json(await db.platform(P(req), (q) => call(q, 'plat.backups_overview'))));
   r.put('/backups/settings', validateBody(backupSettingsSchema), async (req, res) => {
@@ -496,11 +522,65 @@ export function platformRoutes(
   // Files hold guests' phone numbers and staff pay, so downloads ask for the password again.
   r.post('/tenants/:id/backup-file', limiter, validateBody(passwordConfirmSchema), async (req, res) => {
     await confirmPassword(req, req.body.password);
-    await sendBackup(res, await db.platform(P(req), (q) => call<string>(q, 'plat.tenant_backup_doc', [idParam(req)])));
+    const id = idParam(req);
+    await sendBackup(res, await db.platform(P(req), (q) => call<string>(q, 'plat.tenant_backup_doc', [id])), id);
   });
   r.post('/backups/:id/file', limiter, validateBody(passwordConfirmSchema), async (req, res) => {
     await confirmPassword(req, req.body.password);
     await sendBackup(res, await db.platform(P(req), (q) => call<string>(q, 'plat.backup_doc', [idParam(req)])));
+  });
+
+  // ------------------------------------------------------------- deleting a restaurant for good (db/functions/R__84)
+  // 1. start: name + password; the restaurant is closed and its backup comes back as a file.
+  // 2. finish: the browser sends the file's SHA-256; only a match deletes (the file arrived whole).
+  r.post('/tenants/:id/delete/start', limiter, validateBody(tenantDeleteStartSchema), async (req, res) => {
+    const { confirmName, password } = req.body as z.infer<typeof tenantDeleteStartSchema>;
+    await confirmPassword(req, password);
+    const id = idParam(req);
+    const out = await db.platform(P(req), async (q) => {
+      const s = await call<{ doc: string; rows: number; name: string }>(q, 'plat.tenant_delete_start', [id, confirmName]);
+      const body = await buildBackupFile(s.doc, await media.listTenant(id));
+      const sha256 = createHash('sha256').update(body).digest('hex');
+      await call(q, 'plat.tenant_delete_file', [id, sha256]);
+      return { body, sha256, rows: s.rows, name: s.name, takenAt: (JSON.parse(s.doc) as { takenAt: string }).takenAt };
+    });
+    sendFile(res, out.body, backupFileName(out.name, out.takenAt, 'before-delete'), { 'X-Backup-Sha256': out.sha256, 'X-Backup-Rows': String(out.rows) });
+  });
+  r.post('/tenants/:id/delete/finish', limiter, validateBody(tenantDeleteFinishSchema), async (req, res) => {
+    const id = idParam(req);
+    const out = await db.platform(P(req), (q) => call<{ name: string; slug: string; rows: number }>(q, 'plat.tenant_delete_finish', [id, req.body.sha256]));
+    // The rows are gone; the photos follow. A leftover folder would only take disk space.
+    await media.removeTenant(id).catch((err: unknown) => req.log.warn({ err, tenantId: id }, 'media folder of a deleted restaurant not removed'));
+    await gate.changed();
+    res.json(out);
+  });
+  r.post('/tenants/:id/delete/cancel', async (req, res) => {
+    await db.platform(P(req), (q) => call(q, 'plat.tenant_delete_cancel', [idParam(req)]));
+    await gate.changed();
+    res.status(204).end();
+  });
+
+  // ------------------------------------------------------------- restore a restaurant from its backup file
+  // The file is the request body; the password travels in a header (headers are never logged).
+  r.post('/restore', limiter, express.raw({ type: () => true, limit: MAX_BACKUP_UPLOAD }), async (req, res) => {
+    await confirmPassword(req, String(req.get('X-Confirm-Password') ?? ''));
+    const file = await readBackupFile(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+    let wrote = false;
+    try {
+      const out = await db.platform(P(req), async (q) => {
+        const result = await call<{ tenantId: string; name: string; slug: string; status: string; rows: number; takenAt: string }>(
+          q, 'plat.tenant_restore', [file.text]);
+        // Inside the transaction: if the files cannot be written, nothing is restored.
+        wrote = true;
+        const files = await media.restoreTenant(result.tenantId, file.media);
+        return { ...result, files };
+      });
+      await gate.changed();
+      res.status(201).json(out);
+    } catch (err) {
+      if (wrote) await media.removeTenant(file.tenantId).catch(() => undefined);
+      throw err;
+    }
   });
 
   // ------------------------------------------------------------- migrations and database checks (db/functions/R__82)

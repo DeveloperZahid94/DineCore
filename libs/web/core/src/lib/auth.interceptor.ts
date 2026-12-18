@@ -2,8 +2,10 @@ import { HttpErrorResponse, type HttpInterceptorFn } from '@angular/common/http'
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { catchError, from, switchMap, throwError } from 'rxjs';
+import { SESSION_END_CODES } from '@dinecore/contracts';
 import { AuthStore } from './auth.store';
 import { API_URL } from './config';
+import { errorCode, errorMessage } from './errors';
 
 /** Adds the Bearer token to API calls; on 401 refreshes once and retries. */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
@@ -23,6 +25,9 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       return from(auth.refresh()).pipe(
         switchMap((ok) => {
           if (!ok) {
+            // e.g. "you were signed out because your account signed in on another device"
+            const code = errorCode(err);
+            if (!auth.endedReason() && SESSION_END_CODES.some((c) => c === code)) auth.endedReason.set(errorMessage(err));
             void router.navigate(['/login'], { queryParams: { returnUrl: router.url } });
             return throwError(() => err);
           }

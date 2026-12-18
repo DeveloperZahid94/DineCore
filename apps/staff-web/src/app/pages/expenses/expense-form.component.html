@@ -103,12 +103,7 @@
       }
 
       @if (paidMinor() > 0) {
-        <div class="methods" role="radiogroup" aria-label="Paid by">
-          @for (m of methods; track m.code) {
-            <button type="button" role="radio" class="chip" [class.on]="method() === m.code" [attr.aria-checked]="method() === m.code" (click)="method.set(m.code)">
-              <dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
-          }
-        </div>
+        <dc-account-select label="Paid from" purpose="pay" [branchId]="branchId()" [(value)]="accountId" />
       }
       @if (payment() === 'part' || owedMinor() > 0) {
         <div class="pay-row">

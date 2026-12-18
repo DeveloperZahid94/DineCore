@@ -34,6 +34,15 @@
   </div>
 </header>
 
+@if (locationAsk(); as ask) {
+  <div class="locate" [class.dc-theme-light]="light()" role="status">
+    <dc-icon name="pin" [size]="18" />
+    <p>{{ ask === 'strict' ? 'Share your location to order from this table.' : 'A waiter confirms your orders before the kitchen starts them. Share your location to order directly.' }}
+      @if (locateError()) { <span class="err">{{ locateError() }}</span> }</p>
+    <button type="button" class="dc-btn dc-btn--sm" [disabled]="locating()" (click)="shareLocation()">{{ locating() ? 'Checking…' : 'Share location' }}</button>
+  </div>
+}
+
 @if (store.sessionEnded()) {
   <div class="ended" [class.dc-theme-light]="light()" role="status">This table session has ended. Thank you for dining with us! Scan the QR code to start a new order.</div>
 }
@@ -189,7 +198,9 @@
   </div>
 }
 <dc-orders-sheet [open]="ordersOpen()" [currency]="currency()" [locale]="locale()" (closed)="ordersOpen.set(false)"
-                 (rateVisit)="ordersOpen.set(false); reviewOpen.set(true)" (playGames)="ordersOpen.set(false); gamesOpen.set(true)" />
+                 (rateVisit)="ordersOpen.set(false); reviewOpen.set(true)" (playGames)="ordersOpen.set(false); gamesOpen.set(true)"
+                 (payOnline)="ordersOpen.set(false); payOpen.set(true)" />
+<dc-pay-online-sheet [open]="payOpen()" [currency]="currency()" [locale]="locale()" (closed)="payOpen.set(false)" />
 <!-- Games load only when a guest first opens them (separate download). -->
 @if (gamesOpen()) {
   @defer {

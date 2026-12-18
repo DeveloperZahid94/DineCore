@@ -109,7 +109,7 @@ These shortcuts appear only when running with `npm run dev`. Production builds r
 ## 5. Try a complete order (5 minutes)
 
 1. **Guest orders.** Sign in to the staff app as the **owner**, go to **Tables & QR**, and open the QR link of a free table (for example table 5). The menu opens. Pick a dish, choose a size and extras, then **Add to order → Send to kitchen**.
-2. **Kitchen cooks.** In another window, sign in as the **chef**. The ticket appears within a second. Tap **Accept**, then **Start**, then tick each item or press **Ready**. Turn on the 🔔 sound switch to hear new orders.
+2. **Kitchen cooks.** In another window, sign in as the **chef**. The ticket appears within a second. Tap **Accept**, then **Start**, then tick each item or press **Ready**. Turn on the 🔔 sound switch once to hear new orders. Each screen remembers it, including after signing out and in, until someone turns it off.
 3. **Guest follows along.** On the guest screen, tap the table pill at the top (**My orders**). The progress bar moves live: Sent → Accepted → Preparing → Ready.
 4. **Waiter serves.** Sign in as the **waiter**. Under **Ready to serve**, tap **Serve**.
 5. **Guest asks for the bill.** In **My orders**, tap **Request bill**.
@@ -167,38 +167,89 @@ Every move is recorded in the **Moves** tab with who made it, when, and the opti
 
 You can download the per-table figures as a CSV file.
 
+### Guests paying online (scan to pay)
+
+Guests can pay from their phone with Google Pay, JazzCash, Easypaisa, Raast or similar, into your own account. DineCore does not take the money or see your account, so **a cashier confirms every online payment** before the bill counts as paid.
+
+1. **Settings → Online payment (owners):** press **Add a way to pay** for each method, and fill in:
+   - the name guests see (e.g. "JazzCash");
+   - the account the money goes into (a bank or mobile-wallet account from **Settings → Accounts**);
+   - the account title and number;
+   - a clear picture of your merchant QR code;
+   - optionally, a note (e.g. "Put your table number in the payment note").
+
+   Each method can be for all branches or one branch.
+2. **Tables & QR:** switch **Allow paying online** on for a table (Edit), or use **Turn on for all**.
+3. **The guest**, once the bill is ready, taps **Pay online** on their bill. They see:
+   - the exact amount, with a **Copy** button;
+   - the QR, and **Save QR picture** so they can choose it in their payment app (a phone cannot scan its own screen);
+   - the account number, with **Copy**.
+
+   They pay in their own app, may add the transaction ID, and tap **I've paid**. On a split bill they choose their share or the whole bill.
+4. **The cashier** gets a notice. At the top of the **Cashier** screen, under **Online payments to check**, each one shows the table, amount, method and transaction ID. Check your bank or wallet app, then:
+   - **Received:** recorded as a normal bank or wallet payment into that account. The bill is paid, and the guest sees "Payment confirmed".
+   - **Not received:** pick or write a reason. The guest sees it, and can pay again or pay a member of staff.
+- The amount is always what the bill says; guests cannot type their own.
+- One payment per bill is checked at a time. A guest who has not paid yet can cancel their "I've paid".
+- Only staff who can take payments (owners, managers, cashiers) see and confirm online payments.
+
+### Money accounts
+
+**Settings → Accounts** lists where your money is: the cash drawer, each bank account, a card machine, JazzCash or Easypaisa. Add each one with its type, branch (or all branches), account number and the balance it had on a given day.
+
+Every rupee then says which account it touched:
+- **Cashier → Received into**: the account a guest's payment goes into. Only cash asks for "cash received" and works out change.
+- **Expenses, supplier advances, salaries and staff advances → Paid from**: the account the money left. Paying from a supplier's advance moves no money, so it names no account.
+- **Move money** (Settings → Accounts): cash banked, a float topped up. A move made by mistake can be undone with a reason.
+
+Each device remembers the account you last used for receiving and for paying. An account with money in it can't be closed; move the money out first. Past payments were filed under accounts named after how they were paid ("Cash", "Bank" and so on), so nothing changed in your totals.
+
 ### Reports for your accounts and tax returns
 
-**Reports** has a menu of plain reports: tables of numbers, no charts. Pick a period once (this or last month, quarter, year, or **financial year**) and it stays while you move between reports. Every report has **CSV** (opens in Excel) and **Print / PDF** (choose "Save as PDF" in the print window). The printout shows your restaurant name, tax registration number, branches and period.
+**Reports** has a menu of plain reports. Each one shows the filters and **one table**: pick the period (this or last month, quarter, year, or **financial year**), the branch, and what to **Show**. **CSV** (opens in Excel) and **Print / PDF** export exactly that table; the printout carries your restaurant name, tax number, branches and period.
 
-| Report | What it shows |
+| Report | Show |
 |---|---|
-| **Profit & loss** | Income from paid bills without tax, expenses by category, net profit, and month by month. Tax collected is shown separately because it is owed to the tax office, not income. |
-| **Sales** | Paid bills day by day: net sales, service charges, tax and total; payments received; voided bills. |
-| **Item sales** | How many of each dish sold and for how much, by category. |
-| **Tax** | Each tax and charge line, month by month, with your registration number: what you file for sales tax. |
-| **Bill register** | Every bill number in the period, paid and voided, for audits. |
-| **Cash book** | Money in from guests and out for expenses, per day and payment method. |
-| **Expenses** | By category, supplier and month, and every expense. Filter by category or supplier, and include, leave out or show only salaries. |
-| **Payroll** | Per employee over up to 12 months: days, hours, basic pay, extras, deductions, advances and net pay. |
-| **Staff performance** | Hours, tables, guests, sales, guest calls and ratings per person. |
+| **Profit & loss** | the statement (income without tax, expenses by category, net profit, tax collected as "not income") · month by month |
+| **Sales** | by day · by month · by branch · payments by account |
+| **Item sales** | by dish (filter by category) · by category |
+| **Tax** | by tax and charge · month by month (one column per tax rate) |
+| **Bill register** | every bill number, paid and voided |
+| **Accounts** | balances (opening, in, out, closing per account) · day by day · every entry (one account: a statement with a running balance) |
+| **Expenses** | every expense · by category · by supplier · by month; filter salaries, category, supplier |
+| **Payroll** | by employee · by month (up to 12 months, one branch) |
+| **Staff performance** | hours, tables, guests, sales, calls and ratings per person |
 
 How the numbers are counted, the same in every report:
 - A sale counts on the day its bill was **paid**. A reversed payment re-opens the bill, so it is not a sale. Voided bills are never sales.
 - **Net sales** leave tax out, whether or not your menu prices include tax.
-- An expense counts on its **expense date**. Salaries become an expense on the day a payroll is paid, and staff advances when they are given.
-- **All branches** includes closed branches, so a year's totals stay complete.
+- An expense counts on its **expense date**. Salaries become an expense when a payroll is paid, staff advances when given.
+- An account's money counts from its opening date. **All branches** includes closed branches.
 
-The financial year starts in July for PKR and BDT, in April for INR and GBP, and in January otherwise. A long bill or expense list (more than 2,000 rows) is too long to print; use CSV for it.
+The financial year starts in July for PKR and BDT, in April for INR and GBP, and in January otherwise. Lists over 2,000 rows are too long to print; use CSV for them.
 
 ## 6. Set up your own restaurant
 
 1. Open http://localhost:4201 and choose **Create your restaurant**.
-2. **Menu:** create categories, then dishes. Upload a photo (JPEG/PNG/WebP) and optionally a 3D model (`.glb`). Add sizes (variants) and extras (add-ons). **✦ Write with AI** drafts the description (needs AI, see section 8).
-3. **Settings → Billing & service:** set your tax %, service charge %, and whether prices include tax.
+2. **Settings → Restaurant (owners and admins):** your name, tagline, currency and logo. **Look** shows the restaurant's theme. Only DineCore (the platform admin) can change it; see **Choose a restaurant's look** in section 7.
+3. **Menu:** create categories, then dishes. Upload a photo (JPEG/PNG/WebP) and optionally a 3D model (`.glb`). Add sizes (variants) and extras (add-ons). **✦ Write with AI** drafts the description (needs AI, see section 8).
+4. **Settings → Billing & service:** set your tax %, service charge %, and whether prices include tax.
    - Turn on **"Waiter confirms the first order"** if you're worried about people ordering from a photo of a QR code.
-4. **Tables & QR:** add dining areas and tables, then **Print QR cards** and place one on each table.
-5. **Staff:** invite your team by email. Invitation emails appear at http://localhost:8026; the link is also shown on screen in development.
+   - **Orders only at the restaurant** (same tab) stops QR codes working from home. Set it up once per branch:
+     1. Stand inside the restaurant and press **Use my current location**. Use **Check on the map** to make sure the pin is right, or press **Type coordinates** to enter them from Google Maps.
+     2. Choose how far still counts as "at the restaurant". 150 m suits most places; pick more for outdoor seating or a food court.
+     3. Choose what happens when a guest scans:
+        - **Works from anywhere:** no check (as before).
+        - **Check the location** (recommended): the phone shares its location once. A phone that is clearly elsewhere is refused before the table even opens. A phone that can't or won't share its location can still order, but each of its orders waits until a waiter confirms the table. The guest sees a **Share location** button to order directly.
+        - **Location required:** only phones that share a location at the restaurant can order. Others ask a waiter.
+     - Guests' locations are only compared, never stored.
+     - Phones indoors can be off by 20–100 m, so some extra distance is always allowed.
+     - Someone determined can fake their phone's location. That's why phones that don't share a location still go through a waiter, and why **Waiter confirms the first order** remains a useful second check.
+     - Location needs a secure page. On the live site (https) it works; when you test from a phone on your home network over http, the phone can't share it, so it counts as "no location".
+5. **Tables & QR:** add dining areas and tables, then **Print QR cards** and place one on each table.
+6. **Staff:** choose **Add staff**, then how the person gets in:
+   - **Email an invitation:** they open the link and choose their own password. Invitation emails appear at http://localhost:8026; in development the link is also shown on screen.
+   - **Give a temporary password now:** they can sign in straight away. The password is shown once, with buttons to copy it or copy a ready-made message. Tick **Also email it to them** to send it as well. They must choose their own password the first time they sign in. The temporary password stops working after 3 days.
 
 Your new restaurant starts on a 30-day trial plan (1 branch, 15 tables, 10 staff). The platform admin can change plans.
 
@@ -239,6 +290,28 @@ Phone numbers are cleared a day after the visit, and from the message log after 
 
 **Guests see their bill on the phone.** In **My orders**, guests see an itemised bill with every tax and charge, marked **Preview**. Once the cashier generates the bill, it shows the bill number and becomes final.
 
+**Forgotten passwords.** On the **Staff** page, **Reset password** gives the person a new temporary password, shown once and emailed if you tick the box.
+- They are signed out on every device at once and must choose a new password at their next sign-in.
+- For someone who never accepted their invitation, the button reads **Activate**. It does the same, and the old invitation link stops working.
+- You can reset anyone ranked below you: the owner can reset Admins, and Admins and managers can reset the roles below them.
+- Your own password is changed under your name → **Change password**. Anyone can also use **Forgot password?** on the sign-in page.
+
+**Light or dark.** The sun / moon button at the top of the staff app (and of the platform console) switches between the dark and light look. Each browser remembers its choice. The sign-in pages and the kitchen display always stay dark.
+
+**Sign-in rules (Settings → Security, owners only).** They apply to everyone in the restaurant:
+- **One device at a time per person** is on unless you turn it off.
+  - If someone signs in on a second phone or computer while still signed in on the first, DineCore asks: *"Already signed in on another device. Sign in here instead?"* It names the other device, for example *Chrome on Windows (last active 3 minutes ago)*.
+  - **Sign in here** signs the first device out within a second or two. That device then shows *"You were signed out because your account signed in on another device."*
+  - **Cancel** changes nothing.
+  - Turn this off only if several devices share one login.
+- **Sign out a screen nobody is using after** is set to **Never** at first. You can choose 5, 10, 15 or 30 minutes, or 1, 2 or 4 hours.
+  - When nobody touches the screen for that long, it asks **"Are you still there?"** and counts down for a minute. **I'm still here** keeps working; no answer signs it out.
+  - A phone or computer that was asleep longer than the limit is signed out as soon as it wakes.
+  - Using any tab in the same browser keeps all of its tabs signed in.
+  - The **kitchen display** never signs out, because it is meant to be watched rather than touched.
+
+Changes reach every device within 15 minutes, and the device you change them on straight away. Signing out in one tab also signs out the other tabs. Changing a password signs out every other device.
+
 ---
 
 ## 7. Platform admin (you, as the DineCore operator)
@@ -266,17 +339,40 @@ To replace it with your own, use **Change password** at the top of the console. 
 | **Messages** | Show a banner to one restaurant or all of them, warn with a countdown and stop the service on that date, pause one restaurant at once (for example for an unpaid bill), or switch on maintenance mode for everyone. Stopping needs your password. Guests never see the text for staff. A pause can end by itself on a date or when the unpaid invoice is paid. This console keeps working during maintenance. |
 | **Audit log** | Every platform action: who did it, when, from which IP, and why. |
 | **SQL** | Read any table, for one restaurant or all. UPDATE, DELETE and TRUNCATE open a popup with the rows they would change and run only after you confirm with your password. TRUNCATE empties the table for the chosen restaurant only. DROP, CREATE and ALTER are impossible. Passwords and tokens are hidden, money records and history are read-only, and the old values are kept in the table `sql_changes`. At most 5,000 rows per change, and every statement is in the audit log. |
-| **Backups** | One backup per restaurant: download it to your computer, store one in the database, or switch on automatic backups (how often, how many to keep). |
+| **Backups** | One backup per restaurant: download it to your computer, store one in the database, or switch on automatic backups (how often, how many to keep). **Restore from a file** brings back a deleted restaurant. |
 | **Migrations** | Which database changes are applied and which are waiting, with the SQL of each file. Waiting files are applied here after your password, with an optional backup of every restaurant first. Also: run history, and eight safety checks on the live database. On the live site it is view only, because GitHub applies migrations before each release. |
 
 **Backups on your computer.**
 
 ```bash
 node tools/platform/tenant-backup.mjs save                 # every restaurant, one file each, into var/backup
-node tools/platform/tenant-backup.mjs restore <file>       # puts a restaurant back where it no longer exists
+node tools/platform/tenant-backup.mjs restore <file>       # puts a restaurant back where it no longer exists (photos into MEDIA_DIR)
 ```
 
 For the live database put `--env-file=var/deploy/production.env` right after `node`. Automatic backups stay in the same database, so they help against mistakes, not if the database itself is lost: save files on your computer too. Files contain personal data.
+
+**Choose a restaurant's look.** Only you set it; the restaurant's owner and staff can see it but not change it. When onboarding (**New restaurant → Look**) or later (open the restaurant → **Look** tab), pick one of 7 themes:
+- **Ember** (the default, warm orange)
+- **Garden** (greens)
+- **Ocean** (blues)
+- **Blossom** (pinks)
+- **Royal** (purple)
+- **Bistro** (deep reds)
+- **Noir & Gold**
+
+Each card shows the theme's colours. **Use the restaurant's own accent colour** keeps the theme but swaps its main colour (buttons, prices) for the restaurant's brand colour; choosing another theme turns it off. Press **Save look**: the guest menu, QR page, sign-in page, staff screens and kitchen display change at once. Every change is in the audit log.
+
+**Delete a restaurant that has left.** Open the restaurant, go to **Membership**, and at the bottom choose **Delete restaurant…**. Type its name and your password, then press **Download backup and delete**.
+1. The restaurant is closed straight away: its staff are signed out and guests can't order.
+2. Its complete backup downloads to your computer (`dinecore-<name>-<date>-before-delete.json.gz`). The file holds every row and its photos and 3D models.
+3. Only when the file has arrived complete does the server delete everything: menu, orders, bills, payments, staff, pay, reviews, its audit log and its photos. The platform's own log keeps one line saying who deleted it and when.
+- If anything goes wrong in between (the download fails, someone changed something), nothing is deleted. The restaurant shows **Finish deleting…** and **Keep the restaurant**; keeping it opens it again as it was.
+- Keep the file somewhere safe and private: it holds staff and guests' personal data and scrambled passwords. Without it the restaurant can't come back.
+
+**Bring a restaurant back.** In **Backups → Restore from a file**, choose the backup file, enter your password and press **Restore restaurant**.
+- Everything comes back exactly as it was in the file, photos included. Staff sign in with their own passwords.
+- It only works if the restaurant isn't here any more, its web address isn't used by another restaurant, and its staff emails aren't in use elsewhere. Otherwise you get a clear message and nothing changes.
+- Any backup file works, including ones from **Download** and older ones made on the command line (those have no photos).
 
 **Onboard a restaurant.** On the Restaurants tab, click **New restaurant**. Fill in:
 - the restaurant, its first branch and the owner's name and email;
@@ -373,7 +469,7 @@ QR codes you printed or downloaded while `npm run dev:phone` was running contain
 | Port 3000 / 4200 / 4201 / 4202 "already in use" | An old dev server is still running. Close its terminal, or restart your computer. |
 | Staff app says "Your session has expired" | Normal after a long break or an API restart. Sign in again. |
 | Guest page says "session has ended" | The table was closed by the cashier. Scan (open) the table's QR link again. |
-| Kitchen makes no sound | Browsers block sound until you interact. Turn on the 🔔 switch on the kitchen screen. |
+| Kitchen makes no sound | If the 🔔 button says **Tap anywhere to start sound**, touch the screen once: browsers only allow sound after a touch each time the page opens. The setting itself stays on. If it says **Sound off**, press it once. |
 | Emails never arrive | They aren't really sent in development. Open http://localhost:8026. |
 | Menu photos don't show | The demo photos come from the internet (Unsplash). Check your connection, or upload your own photos. |
 

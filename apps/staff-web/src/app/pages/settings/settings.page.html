@@ -10,6 +10,9 @@
     @if (canTenant()) {
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'restaurant'" (click)="tab.set('restaurant')"><dc-icon name="palette" [size]="15" />Restaurant</button>
       <button type="button" role="tab" [attr.aria-selected]="tab() === 'taxes'" (click)="tab.set('taxes')"><dc-icon name="percent" [size]="15" />Taxes &amp; charges</button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'accounts'" (click)="tab.set('accounts')"><dc-icon name="wallet" [size]="15" />Accounts</button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'online'" (click)="tab.set('online')"><dc-icon name="qr" [size]="15" />Online payment</button>
+      <button type="button" role="tab" [attr.aria-selected]="tab() === 'security'" (click)="tab.set('security')"><dc-icon name="shield" [size]="15" />Security</button>
       @if (modules.has('whatsapp')) {
         <button type="button" role="tab" [attr.aria-selected]="tab() === 'whatsapp'" (click)="tab.set('whatsapp')"><dc-icon name="send" [size]="15" />WhatsApp</button>
       }
@@ -38,21 +41,19 @@
                 <select class="dc-select" name="locale" [(ngModel)]="t.locale">@for (l of locales; track l) { <option [value]="l">{{ l }}</option> }</select>
               </label>
             </div>
-            <div class="dc-form-grid">
-              <label class="dc-field"><span>Brand colour</span>
-                <div class="color-row">
-                  <input class="dc-input color" type="color" name="brandColor" [(ngModel)]="t.brandColor" (ngModelChange)="previewColor.set($event)" />
-                  <input class="dc-input" name="brandColorHex" [(ngModel)]="t.brandColor" (ngModelChange)="previewColor.set($event)" pattern="#[0-9a-fA-F]{6}" />
-                </div>
-              </label>
-              <div class="dc-field"><span>Logo</span>
-                <div class="logo-row">
-                  @if (t.logoUrl) { <img class="logo" [src]="mediaUrl(api, t.logoUrl)" alt="Current logo" /> }
-                  <label class="dc-btn dc-btn--sm"><input type="file" accept="image/jpeg,image/png,image/webp" class="dc-sr-only" (change)="uploadLogo($event)" /><dc-icon name="upload" [size]="15" />
-                    {{ uploading() ? 'Uploading…' : t.logoUrl ? 'Replace' : 'Upload logo' }}</label>
-                  @if (t.logoUrl) { <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="t.logoUrl = null">Remove</button> }
-                </div>
+            <div class="dc-field"><span>Logo</span>
+              <div class="logo-row">
+                @if (t.logoUrl) { <img class="logo" [src]="mediaUrl(api, t.logoUrl)" alt="Current logo" /> }
+                <label class="dc-btn dc-btn--sm"><input type="file" accept="image/jpeg,image/png,image/webp" class="dc-sr-only" (change)="uploadLogo($event)" /><dc-icon name="upload" [size]="15" />
+                  {{ uploading() ? 'Uploading…' : t.logoUrl ? 'Replace' : 'Upload logo' }}</label>
+                @if (t.logoUrl) { <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="t.logoUrl = null">Remove</button> }
               </div>
+            </div>
+
+            <div class="dc-field"><span>Look</span>
+              <p class="look"><span class="dots dc-theme-dark" [class]="'dc-palette-' + theme()" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span><strong>{{ themeName() }}</strong>{{ t.brandColor ? ' with your own accent colour' : '' }}. Set by DineCore for your guest menu,
+                  sign-in page, staff screens and kitchen display. To change it, contact DineCore.</span></p>
             </div>
             <div class="plan"><span class="dc-badge dc-badge--brand">{{ tn.plan_name }}</span>
               <span class="dc-faint">{{ tn.used_branches }} of {{ tn.max_branches }} branches · {{ tn.used_tables }} of {{ tn.max_tables }} tables · {{ tn.used_staff }} of {{ tn.max_staff }} staff used
@@ -60,15 +61,22 @@
             <div class="actions"><button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving() || uploading()"><dc-icon name="save" [size]="16" />Save restaurant</button></div>
           </form>
 
-          <aside class="preview" [style.--p]="previewColor()" aria-label="Guest app preview">
-            <p class="dc-faint cap">Guest menu preview</p>
-            <div class="phone">
+          <aside class="preview" aria-label="Guest app preview">
+            <div class="preview-head">
+              <p class="dc-faint cap">Guest menu preview</p>
+              <div class="dc-tabs mode" role="group" aria-label="Preview mode">
+                <button type="button" [class.on]="!previewLight()" [attr.aria-pressed]="!previewLight()" (click)="previewLight.set(false)"><dc-icon name="moon" [size]="14" />Dark</button>
+                <button type="button" [class.on]="previewLight()" [attr.aria-pressed]="previewLight()" (click)="previewLight.set(true)"><dc-icon name="sun" [size]="14" />Light</button>
+              </div>
+            </div>
+            <div class="phone dc-theme-dark" [class]="'dc-palette-' + theme()" [class.dc-theme-light]="previewLight()" [style.--dc-p-brand]="t.brandColor || null">
               <div class="p-top">
                 @if (t.logoUrl) { <img [src]="mediaUrl(api, t.logoUrl)" alt="" /> } @else { <span class="mark">{{ t.name.charAt(0) || 'R' }}</span> }
                 <strong>{{ t.name || 'Your restaurant' }}</strong>
               </div>
               <p class="p-hero">What are you <em>craving</em> tonight?</p>
               <div class="p-chips"><span class="on">Mains</span><span>Drinks</span></div>
+              <div class="p-dish"><span class="pic"></span><div><strong>Chicken karahi</strong><span>Slow-cooked, served hot</span></div><b>1,450</b></div>
               <div class="p-cta">Add to order</div>
             </div>
           </aside>
@@ -118,11 +126,15 @@
             </label>
             <div class="actions"><button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving()"><dc-icon name="save" [size]="16" />Save settings</button></div>
           </form>
+          <dc-order-location-settings [branchId]="branch()!.id" [branchName]="branch()!.name" [branchVersion]="branch()!.version" (saved)="loadBranch()" />
         </div>
       } @else { <div class="dc-skeleton" style="height: 320px"></div> }
     }
 
     @case ('taxes') { <dc-tax-settings /> }
+    @case ('accounts') { <dc-accounts-settings /> }
+    @case ('online') { <dc-online-pay-settings /> }
+    @case ('security') { <dc-security-settings (saved)="loadTenant()" /> }
     @case ('whatsapp') { <dc-whatsapp-settings /> }
     @case ('kitchen') { <dc-kitchen-voice-settings /> }
 

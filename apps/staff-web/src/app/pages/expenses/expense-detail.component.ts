@@ -1,3 +1,5 @@
+import { AccountSelectComponent } from '../../core/account-select.component';
+import { MoneyAccountsStore } from '../../core/money-accounts.store';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -6,12 +8,12 @@ import { fromMinor, toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe } from '@dinecore/ui';
 import { API_URL, ToastService, newIdempotencyKey } from '@dinecore/web-core';
 import { dateTimeIn, opsError } from '../orders/ops-shared';
-import { EXPENSE_STATUS, METHODS, cleanAmount, methodLabel, type ExpenseDoc, type PayMethod } from './expense-shared';
+import { EXPENSE_STATUS, METHODS, cleanAmount, methodLabel, type ExpenseDoc } from './expense-shared';
 
 /** One expense: what is owed, its payments, and paying / voiding it. */
 @Component({
   selector: 'dc-expense-detail',
-  imports: [FormsModule, IconComponent, MoneyPipe],
+  imports: [AccountSelectComponent, FormsModule, IconComponent, MoneyPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './expense-detail.component.html',
   styleUrl: './expense-detail.component.scss',
@@ -37,7 +39,9 @@ export class ExpenseDetailComponent {
   protected readonly minor = toMinor;
 
   protected readonly payAmount = signal('');
-  protected readonly payMethod = signal<PayMethod | 'advance'>('cash');
+  /** An account id, or 'advance' (from the supplier's advance). '' until the accounts load. */
+  protected readonly payAccount = signal('');
+  private readonly accounts = inject(MoneyAccountsStore);
   protected readonly payDate = signal('');
   protected readonly payNote = signal('');
   protected readonly paying = signal(false);
@@ -60,7 +64,7 @@ export class ExpenseDetailComponent {
     const a = cleanAmount(this.payAmount());
     if (!a || !toMinor(a)) return 'Enter the amount paid.';
     if (toMinor(a) > this.dueMinor()) return 'That is more than what is owed.';
-    if (this.payMethod() === 'advance' && toMinor(a) > this.advanceMinor()) return 'That is more than the advance available.';
+    if (this.payAccount() === 'advance' && toMinor(a) > this.advanceMinor()) return 'That is more than the advance available.';
     return null;
   });
 
@@ -70,7 +74,8 @@ export class ExpenseDetailComponent {
       untracked(() => {
         const due = toMinor(e.due);
         const adv = toMinor(e.advanceAvailable);
-        this.payMethod.set(adv > 0 ? 'advance' : 'cash');
+        const list = this.accounts.listFor(e.branchId) ?? [];
+        this.payAccount.set(adv > 0 ? 'advance' : this.accounts.defaultFor(list, 'pay', e.branchId));
         this.payAmount.set(due ? fromMinor(adv > 0 ? Math.min(adv, due) : due) : '');
         this.payDate.set(this.today());
         this.payNote.set('');
@@ -79,21 +84,25 @@ export class ExpenseDetailComponent {
     });
   }
 
-  protected setMethod(m: PayMethod | 'advance') {
-    this.payMethod.set(m);
+  protected setAccount(id: string) {
+    this.payAccount.set(id);
     const due = this.dueMinor();
-    if (m === 'advance') this.payAmount.set(fromMinor(Math.min(this.advanceMinor(), due)));
+    if (id === 'advance') this.payAmount.set(fromMinor(Math.min(this.advanceMinor(), due)));
     else if (!cleanAmount(this.payAmount())) this.payAmount.set(fromMinor(due));
   }
 
   protected payAll() {
-    this.payAmount.set(fromMinor(this.payMethod() === 'advance' ? Math.min(this.advanceMinor(), this.dueMinor()) : this.dueMinor()));
+    this.payAmount.set(fromMinor(this.payAccount() === 'advance' ? Math.min(this.advanceMinor(), this.dueMinor()) : this.dueMinor()));
   }
 
   protected async pay() {
     if (this.payProblem() || this.paying()) return;
     const e = this.expense();
-    const body = { amount: cleanAmount(this.payAmount()), method: this.payMethod(), paidOn: this.payDate() || undefined, note: this.payNote().trim() || null };
+    const adv = this.payAccount() === 'advance';
+    const body = {
+      amount: cleanAmount(this.payAmount()), method: adv ? 'advance' : this.payAccount() ? undefined : 'cash',
+      accountId: adv ? undefined : this.payAccount() || undefined, paidOn: this.payDate() || undefined, note: this.payNote().trim() || null,
+    };
     const sig = JSON.stringify([e.id, body]);
     if (!this.payKey || this.payKey.sig !== sig) this.payKey = { key: newIdempotencyKey(), sig };
     this.paying.set(true);

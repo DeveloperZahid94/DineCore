@@ -157,6 +157,8 @@
             }
           </section>
         }
+
+        <dc-tenant-delete [tenant]="t" (deleted)="deleted.emit()" (changed)="load(); changed.emit()" />
       }
 
       @case ('invoices') {
@@ -223,6 +225,14 @@
         </section>
       }
 
+      @case ('look') {
+        <section class="pa-section">
+          <h3><dc-icon name="palette" [size]="16" />Look</h3>
+          <p class="pa-small">How {{ t.name }}'s guest menu, sign-in page, staff screens and kitchen display look. Its owner and staff can see it but not change it.</p>
+          <dc-theme-picker [(theme)]="lookTheme" [(brandColor)]="lookColor" [disabled]="busy()" />
+          <div class="pa-row pa-row--end"><button class="dc-btn dc-btn--primary" type="button" [disabled]="busy()" (click)="saveLook()"><dc-icon name="save" [size]="16" />Save look</button></div>
+        </section>
+      }
       @case ('modules') {
         <dc-tenant-modules [tenantId]="t.id" [planName]="t.planName" [modules]="t.modules" (changed)="load(); changed.emit()" />
       }

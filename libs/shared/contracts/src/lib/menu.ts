@@ -91,6 +91,8 @@ export const publicMenuSchema = z.object({
     locale: z.string(),
     brandColor: z.string().nullable(),
     logoUrl: z.string().nullable(),
+    /** Restaurant theme id (RESTAURANT_THEMES); missing or null = the default. */
+    theme: z.string().nullish(),
   }),
   table: z.object({ label: z.string(), branchName: z.string() }),
   /** Optional guest features of the restaurant's plan (modules). Missing = on. */

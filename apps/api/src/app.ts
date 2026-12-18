@@ -15,6 +15,7 @@ import type { Mailer } from './infrastructure/mail/mailer';
 import type { MediaStore } from './infrastructure/storage/media-store';
 import type { AiService } from './infrastructure/ai/ai.service';
 import { authenticate } from './common/middleware/authenticate';
+import { SessionGuard } from './common/security/session-guard';
 import { errorHandler, notFoundHandler } from './common/middleware/error-handler';
 import { healthRoutes } from './modules/health/health.routes';
 import { AuthService } from './modules/auth/auth.service';
@@ -25,8 +26,10 @@ import { deriveKey } from './common/security/secrets';
 import { whatsappRoutes } from './modules/whatsapp/whatsapp.routes';
 import { operationsRoutes } from './modules/operations/operations.routes';
 import { expensesRoutes } from './modules/expenses/expenses.routes';
+import { accountsRoutes } from './modules/accounts/accounts.routes';
 import { serviceRoutes } from './modules/service/service.routes';
 import { payrollRoutes } from './modules/payroll/payroll.routes';
+import { onlinePayRoutes } from './modules/online-pay/online-pay.routes';
 import { publicRoutes } from './modules/public/public.routes';
 import { platformRoutes } from './modules/platform/platform.routes';
 import type { ServiceGate } from './modules/platform/service-gate';
@@ -41,9 +44,11 @@ export interface AppDeps {
   media: MediaStore;
   ai?: AiService;
   gate: ServiceGate;
+  /** Refuses tokens whose sign-in has ended; shared with the realtime server. */
+  sessions?: SessionGuard;
 }
 
-export function createApp({ env, db, tokens, logger, mailer, media, ai, gate }: AppDeps) {
+export function createApp({ env, db, tokens, logger, mailer, media, ai, gate, sessions = new SessionGuard(db) }: AppDeps) {
   const app = express();
   const production = env.NODE_ENV === 'production';
 
@@ -90,7 +95,7 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai, gate }: 
     cors({
       origin: env.CORS_ORIGINS,
       credentials: true,
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Dinecore-Client', 'Idempotency-Key', 'X-Guest-Token'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Dinecore-Client', 'Idempotency-Key', 'X-Guest-Token', 'X-Confirm-Password'],
       maxAge: 600,
     }),
   );
@@ -109,6 +114,7 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai, gate }: 
     staffAppUrl: env.STAFF_APP_URL,
     // Strict in production; generous locally, where every test and every tab shares one IP.
     credentialLimit: production ? 20 : 500,
+    sessions,
   }));
   api.use('/public', publicRoutes(db, gate, ai));
   if (env.PLATFORM_MFA_KEY) {
@@ -118,11 +124,12 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai, gate }: 
       secureCookies: production,
       staffAppUrl: env.STAFF_APP_URL,
       loginLimit: production ? 10 : 200,
+      media,
     }));
   }
 
   // Everything below requires a valid staff access token.
-  api.use(authenticate(tokens));
+  api.use(authenticate(tokens, sessions));
   api.get('/service', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(await gate.status(req.auth?.tenantId ?? null, 'staff'));
@@ -137,6 +144,8 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai, gate }: 
   }));
   api.use(operationsRoutes(db));
   api.use(expensesRoutes(db));
+  api.use(accountsRoutes(db));
+  api.use(onlinePayRoutes(db));
   api.use(serviceRoutes(db));
   api.use(payrollRoutes(db));
   api.use(whatsappRoutes({

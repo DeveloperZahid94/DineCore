@@ -6,7 +6,7 @@
  * security rules. Creates its own uniquely-named restaurants each run.
  */
 import { execFileSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { join, resolve } from 'node:path';
@@ -132,6 +132,17 @@ ok(chefJoin.status === 201, 'chef accepts invitation and is signed in');
 const chef = chefJoin.body.accessToken;
 ok((await http('POST', '/menu/categories', { token: chef, body: { name: 'Hack' } })).status === 403, 'chef cannot edit the menu');
 
+// ------------------------------------------------------------------ restaurant theme: the platform's to choose
+{
+  const t0 = (await http('GET', '/tenant', { token: owner })).body;
+  ok(t0.theme === null, 'a new restaurant wears the default theme');
+  const profile = { version: t0.version, name: t0.name, currency: t0.currency, locale: t0.locale, logoUrl: t0.logo_url, tagline: t0.tagline };
+  const tried = await http('PUT', '/tenant', { token: owner, body: { ...profile, theme: 'ocean', brandColor: '#123456' } });
+  const after = (await http('GET', '/tenant', { token: owner })).body;
+  ok(tried.status === 200 && after.theme === null && after.brand_color === t0.brand_color, 'the restaurant\'s owner cannot change its theme or accent colour');
+  ok((await http('PUT', `/platform/tenants/${after.id}/theme`, { token: owner, body: { theme: 'ocean' } })).status === 401, '…not through the platform either');
+}
+
 // ------------------------------------------------------------------ realtime
 const staffSocket = io(`${BASE}/staff`, { path: '/realtime', auth: { token: chef }, transports: ['websocket'] });
 await new Promise((r) => staffSocket.on('connect', r));
@@ -238,7 +249,7 @@ ok((await http('GET', `/reports/reviews?branchId=${branchId}&from=${yesterday}&t
   const range = `from=${yesterday}&to=${tomorrow}`;
   const get = (path, token = owner) => http('GET', `/reports/${path}${path.includes('?') ? '&' : '?'}${range}`, { token });
   const [pnl, book, items, tax, reg, cash, exp] = await Promise.all([
-    get('profit-loss'), get('sales-book'), get('item-sales'), get('tax'), get('bill-register?limit=1'), get('cash-book'), get('expense-book'),
+    get('profit-loss'), get('sales-book'), get('item-sales'), get('tax'), get('bill-register?limit=1'), get('accounts'), get('expense-book'),
   ]);
   ok([pnl, book, items, tax, reg, cash, exp].every((r) => r.status === 200), 'finance reports answer',
      [pnl, book, items, tax, reg, cash, exp].map((r) => r.status));
@@ -250,14 +261,15 @@ ok((await http('GET', `/reports/reviews?branchId=${branchId}&from=${yesterday}&t
      && cents(pnl.body.income.netSales) + cents(pnl.body.income.serviceCharges) + cents(pnl.body.income.taxCollected) === cents(pnl.body.income.grossReceipts),
      'income is net sales plus service charges; tax is not income');
   ok(reg.body.items.length === 1 && reg.body.total >= 1 && reg.body.head.restaurant, 'bill register pages and names the restaurant');
-  ok(items.body.totals.quantity > 0 && cents(cash.body.totals.in) === cents(book.body.payments.reduce((a, p) => a + Number(p.amount), 0)),
-     'item sales and the cash book agree with payments');
+  ok(items.body.totals.quantity > 0 && cents(cash.body.totals.in) === cents(book.body.payments.reduce((a, p) => a + Number(p.amount), 0))
+     && cents(cash.body.totals.in) === cents(book.body.byAccount.reduce((a, p) => a + Number(p.amount), 0)),
+     'item sales, payments by account and the accounts report agree');
   ok(pnl.body.expenses === null || cents(pnl.body.expenses.total) === cents(exp.body.totals.amount), 'profit & loss expenses = expense book');
   ok((await get('bill-register?status=open')).status === 400 && (await get('bill-register?limit=60000')).status === 400
      && (await get('expense-book?salaries=maybe')).status === 400, 'report filters are checked');
   ok((await http('GET', `/reports/payroll-book?${range}`, { token: owner })).status === 400
      && (await http('GET', `/reports/payroll-book?branchId=${branchId}&${range}`, { token: owner })).status === 200, 'payroll report needs a branch');
-  const refused = await Promise.all(['profit-loss', 'sales-book', 'tax', 'bill-register', 'cash-book', 'expense-book'].map((x) => get(x, chef)));
+  const refused = await Promise.all(['profit-loss', 'sales-book', 'tax', 'bill-register', 'accounts', 'expense-book'].map((x) => get(x, chef)));
   ok(refused.every((r) => r.status === 403) && (await http('GET', `/reports/payroll-book?branchId=${branchId}&${range}`, { token: chef })).status === 403,
      'a chef cannot read the finance reports', refused.map((r) => r.status));
 }
@@ -397,6 +409,175 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
   ok((await http('GET', `/expenses?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: chef })).status === 403, 'a chef cannot see expenses');
   ok((await http('GET', `/expenses/${credit.body.id}`, { token: b })).status === 404, 'tenant B cannot read tenant A expense');
   ok((await http('GET', `/suppliers/${sup.body.id}/ledger?branchId=${branchId}`, { token: b })).status === 404, 'tenant B cannot read tenant A supplier');
+}
+
+// ------------------------------------------------------------------ money accounts
+{
+  // Every payment and expense names its account (R__65); balances and the statement agree.
+  const A = (method, path, body, key, token = owner) => http(method, path, { token, body, headers: key ? { 'Idempotency-Key': key } : {} });
+  const bank = await A('POST', '/money-accounts', { name: `Bank ${run}`, kind: 'bank', openingBalance: '1000', openingDate: yesterday });
+  ok(bank.status === 201 && bank.body.balance === '1000.00', 'an owner adds a bank account with an opening balance', bank.body);
+  ok((await A('POST', '/money-accounts', { name: `bank ${run}`, kind: 'bank' })).status === 409, 'account names are unique');
+  const list = (await A('GET', `/branches/${branchId}/money-accounts`)).body;
+  const drawer = list.find((a) => a.kind === 'cash');
+  ok(list.some((a) => a.id === bank.body.id) && !!drawer, 'the branch lists its cash drawer and the bank', list.map((a) => a.name));
+  const rent = await A('POST', `/branches/${branchId}/expenses`, { category: 'Rent', amount: '400', paidNow: '400', accountId: bank.body.id }, randomUUID());
+  ok(rent.status === 201 && rent.body.payments?.[0]?.account === `Bank ${run}`, 'an expense says it was paid from the bank', rent.body.payments);
+  const moveKey = randomUUID();
+  const mv = await A('POST', '/account-transfers', { fromAccountId: drawer.id, toAccountId: bank.body.id, amount: '100', note: 'Deposit' }, moveKey);
+  const again = await A('POST', '/account-transfers', { fromAccountId: drawer.id, toAccountId: bank.body.id, amount: '100', note: 'Deposit' }, moveKey);
+  ok(mv.status === 201 && again.status === 200 && again.body.id === mv.body.id, 'money moved once, even when sent twice');
+  const balance = (await A('GET', '/money-accounts')).body.find((a) => a.id === bank.body.id)?.balance;
+  ok(balance === '700.00', 'bank balance = opening − rent + deposit', balance);
+  const st = await A('GET', `/reports/accounts?from=${yesterday}&to=${tomorrow}&accountId=${bank.body.id}`);
+  ok(st.status === 200 && st.body.accounts[0]?.closing === '700.00' && st.body.entries.at(-1)?.balance === '700.00',
+     'the bank statement ends on its balance', st.body.accounts);
+  ok((await A('POST', `/money-accounts/${bank.body.id}/archive`)).status === 422, 'an account with money in it cannot be closed');
+  const chefMove = await A('POST', '/account-transfers', { fromAccountId: drawer.id, toAccountId: bank.body.id, amount: '1' }, randomUUID(), chef);
+  ok((await A('GET', `/branches/${branchId}/money-accounts`, undefined, undefined, chef)).status === 403
+     && (await A('POST', '/money-accounts', { name: 'Mine', kind: 'cash' }, undefined, chef)).status === 403 && chefMove.status === 403,
+     'a chef cannot see, add or move money', chefMove.status);
+  ok((await A('GET', `/branches/${branchId}/money-accounts`, undefined, undefined, b)).status === 404
+     && (await A('POST', '/account-transfers', { fromAccountId: drawer.id, toAccountId: bank.body.id, amount: '1' }, randomUUID(), b)).status === 404,
+     'another restaurant cannot see or move our money');
+}
+
+// ------------------------------------------------------------------ sign-in: one device at a time, idle limit
+{
+  const email = `kim-${run}@e2e.test`;
+  const iv = await http('POST', '/staff', { token: owner, body: { email, fullName: 'Kim Lee', role: 'cashier', branchIds: [branchId] } });
+  const accepted = await http('POST', '/auth/invites/accept', { body: { token: new URL(iv.body.inviteUrl).searchParams.get('token'), password: 'cashier-password-123' } });
+  const first = accepted.body.accessToken;
+  const firstCookie = /dc_rt=([^;]+)/.exec(accepted.headers.get('set-cookie') ?? '')?.[1];
+  ok(accepted.status === 201 && typeof accepted.body.user.sessionId === 'string' && accepted.body.user.idleMinutes === null, 'a sign-in names its session; no idle limit yet');
+  const phone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
+  ok((await http('POST', '/auth/login', { body: { email, password: 'wrong-password-1' }, headers: { 'User-Agent': phone } })).status === 401,
+    'a wrong password says nothing about other devices');
+  const asked = await http('POST', '/auth/login', { body: { email, password: 'cashier-password-123' }, headers: { 'User-Agent': phone } });
+  ok(asked.status === 409 && asked.body.error.code === 'session_active' && asked.body.error.details.find((d) => d.path === 'device')?.message === 'another device',
+    'signing in on a second device asks first', asked.body);
+  ok((await http('GET', '/me', { token: first })).status === 200, 'asking does not sign the first device out');
+
+  const kimSocket = io(`${BASE}/staff`, { path: '/realtime', auth: { token: first }, transports: ['websocket'] });
+  await new Promise((r) => kimSocket.on('connect', r));
+  const told = waitFor(kimSocket, 'session.ended');
+  const second = await http('POST', '/auth/login', { body: { email, password: 'cashier-password-123', replace: true }, headers: { 'User-Agent': phone } });
+  ok(second.status === 200 && second.body.user.sessionId !== accepted.body.user.sessionId, 'confirmed: signed in on the second device');
+  const notice = await told;
+  ok(notice.payload.sessionId === accepted.body.user.sessionId && notice.payload.reason === 'replaced', `the first device is told at once (${notice.latency} ms)`);
+  kimSocket.close();
+  const gone = await http('GET', '/me', { token: first });
+  ok(gone.status === 401 && gone.body.error.code === 'session_replaced', 'the first device\'s token stops working at once', gone.body);
+  const refreshGone = await http('POST', '/auth/refresh', { headers: { Origin: ORIGIN, 'X-Dinecore-Client': '1', Cookie: `dc_rt=${firstCookie}` } });
+  ok(refreshGone.status === 401 && refreshGone.body.error.code === 'session_replaced', 'and it cannot refresh, and is told why');
+  const kim = second.body.accessToken;
+  ok((await http('GET', '/me', { token: kim })).status === 200, 'the second device works');
+
+  // The rules, set by the owner.
+  ok((await http('GET', '/tenant/security', { token: kim })).status === 403, 'a cashier cannot see the sign-in rules');
+  const rules = await http('GET', '/tenant/security', { token: owner });
+  ok(rules.status === 200 && rules.body.idleMinutes === null && rules.body.oneDevice === true, 'defaults: no idle limit, one device at a time');
+  ok((await http('PUT', '/tenant/security', { token: owner, body: { version: rules.body.version, idleMinutes: 1, oneDevice: true } })).status === 400, 'an idle limit under 2 minutes is refused');
+  ok((await http('PUT', '/tenant/security', { token: kim, body: { version: rules.body.version, idleMinutes: 15, oneDevice: true } })).status === 403, 'a cashier cannot change them');
+  const saved = await http('PUT', '/tenant/security', { token: owner, body: { version: rules.body.version, idleMinutes: 15, oneDevice: false } });
+  ok(saved.status === 200 && saved.body.version > rules.body.version, 'owner sets 15 minutes and allows several devices');
+  const third = await http('POST', '/auth/login', { body: { email, password: 'cashier-password-123' } });
+  ok(third.status === 200 && third.body.user.idleMinutes === 15, 'several devices allowed: no question, and the idle limit travels with the sign-in');
+  ok((await http('GET', '/me', { token: kim })).status === 200 && (await http('GET', '/me', { token: third.body.accessToken })).status === 200, 'both devices work');
+  ok((await http('GET', '/tenant/security', { token: b })).body.idleMinutes === null, 'another restaurant keeps its own rules');
+
+  // Signing out ends that device only; the owner signs in again later in this run, so leave several devices allowed.
+  await http('POST', '/auth/logout', { headers: { Origin: ORIGIN, 'X-Dinecore-Client': '1', Cookie: /dc_rt=[^;]+/.exec(third.headers.get('set-cookie'))[0] } });
+  const loggedOut = await http('GET', '/me', { token: third.body.accessToken });
+  ok(loggedOut.status === 401 && loggedOut.body.error.code === 'session_ended', 'a signed-out token stops at once');
+  const lateChange = await http('POST', '/auth/change-password', { token: third.body.accessToken, body: { currentPassword: 'cashier-password-123', newPassword: 'cashier-password-456' } });
+  ok(lateChange.status === 401 && lateChange.body.error.code === 'session_ended', 'a signed-out token cannot change the password (or open a new sign-in)');
+  ok((await http('GET', '/me', { token: kim })).status === 200, 'the other device stays signed in');
+  ok((await http('PUT', '/tenant/security', { token: owner, body: { version: saved.body.version, idleMinutes: null, oneDevice: false } })).status === 200, 'idle limit off again');
+}
+
+// ------------------------------------------------------------------ staff added with a temporary password; resets by a manager
+{
+  const email = `temp-chef-${run}@e2e.test`;
+  const made = await http('POST', '/staff', { token: owner, body: { email, fullName: 'Tariq Chef', role: 'chef', branchIds: [branchId], access: 'password' } });
+  ok(made.status === 201 && /^[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){3}$/.test(made.body.credentials?.tempPassword) && made.body.emailed === false
+    && made.headers.get('cache-control') === 'no-store', 'owner adds a chef with a temporary password (shown once, not emailed)', made.body);
+  const temp = made.body.credentials.tempPassword;
+  const listed = (await http('GET', '/staff', { token: owner })).body.items.find((x) => x.id === made.body.id);
+  ok(listed?.status === 'active' && listed.temporaryPassword === true, 'they are active at once, on a temporary password');
+  const first = await http('POST', '/auth/login', { body: { email, password: temp } });
+  ok(first.status === 200 && first.body.user.mustChangePassword === true, 'they sign in and must choose their own password');
+  const cp = await http('POST', '/auth/change-password', { token: first.body.accessToken, headers: { Origin: ORIGIN, 'X-Dinecore-Client': '1' },
+    body: { currentPassword: temp, newPassword: 'tariq-own-password-1' } });
+  ok(cp.status === 200 && cp.body.user.mustChangePassword === false, 'and then work normally');
+
+  const reset = await http('POST', `/staff/${made.body.id}/reset-password`, { token: owner, body: { sendEmail: true } });
+  ok(reset.status === 200 && reset.body.credentials.tempPassword !== temp && typeof reset.body.emailed === 'boolean', 'owner resets the chef\'s password (and can email it)');
+  const gone = await http('GET', '/me', { token: cp.body.accessToken });
+  ok(gone.status === 401, 'the chef is signed out at once', gone.body);
+  ok((await http('POST', '/auth/login', { body: { email, password: 'tariq-own-password-1' } })).status === 401, 'the old password no longer works');
+  const again = await http('POST', '/auth/login', { body: { email, password: reset.body.credentials.tempPassword } });
+  ok(again.status === 200 && again.body.user.mustChangePassword === true, 'the new temporary password works and must be changed');
+
+  const invited = await http('POST', '/staff', { token: owner, body: { email: `late-${run}@e2e.test`, fullName: 'Late Joiner', role: 'waiter', branchIds: [branchId] } });
+  const act = await http('POST', `/staff/${invited.body.id}/reset-password`, { token: owner, body: { sendEmail: false } });
+  ok(act.status === 200 && (await http('GET', '/staff', { token: owner })).body.items.find((x) => x.id === invited.body.id)?.status === 'active',
+    'an invitation never accepted is activated with a temporary password');
+  ok((await http('POST', '/auth/invites/accept', { body: { token: new URL(invited.body.inviteUrl).searchParams.get('token'), password: 'late-password-123' } })).status >= 400,
+    'and the old invitation link stops working');
+
+  ok((await http('POST', `/staff/${made.body.id}/reset-password`, { token: chef, body: { sendEmail: false } })).status === 403, 'a chef cannot reset passwords');
+  const self = await http('POST', `/staff/${reg.body.user.id}/reset-password`, { token: owner, body: { sendEmail: false } });
+  ok(self.status === 422 && self.body.error.code === 'self', 'nobody resets their own password here (they use Change password)');
+  ok((await http('POST', `/staff/${made.body.id}/reset-password`, { token: b, body: { sendEmail: false } })).status === 404, 'another restaurant cannot reset our staff');
+  ok((await http('POST', '/staff', { token: owner, body: { email: `x-${run}@e2e.test`, fullName: 'X', role: 'chef', branchIds: [branchId], access: 'magic' } })).status === 400,
+    'only invite or password');
+}
+
+// ------------------------------------------------------------------ QR orders only at the restaurant
+{
+  const here = { lat: 31.5204, lng: 74.3587 };
+  const near = { lat: 31.5208, lng: 74.3590, accuracy: 25 };
+  const far = { lat: 31.5474, lng: 74.3587, accuracy: 15 };
+  ok((await http('POST', `/branches/${branchId}/tables`, { token: owner, body: { areaId: area.body.id, label: 'L1', seats: 2 } })).status === 201, 'a table for the location checks');
+  const lqr = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body.tables.find((t) => t.label === 'L1').qrToken;
+  const loc0 = await http('GET', `/branches/${branchId}/location`, { token: owner });
+  ok(loc0.status === 200 && loc0.body.mode === 'off' && loc0.body.radiusM === 150, 'off by default');
+  ok((await http('PUT', `/branches/${branchId}/location`, { token: owner, body: { version: loc0.body.version, mode: 'confirm', lat: null, lng: null, radiusM: 150 } })).body.error?.code === 'location_missing',
+    'cannot switch it on without the restaurant\'s location');
+  ok((await http('PUT', `/branches/${branchId}/location`, { token: chef, body: { version: loc0.body.version, mode: 'off', lat: null, lng: null, radiusM: 150 } })).status === 403, 'a chef cannot change it');
+  ok((await http('GET', `/branches/${branchId}/location`, { token: b })).status === 404, 'another restaurant cannot see it');
+  const on = await http('PUT', `/branches/${branchId}/location`, { token: owner, body: { version: loc0.body.version, mode: 'confirm', ...here, radiusM: 150 } });
+  ok(on.status === 200, 'owner sets the restaurant\'s location and switches the check on');
+  ok((await http('GET', `/public/qr/${lqr}`)).body.locationCheck === 'confirm', 'the QR page knows to ask for the location');
+
+  const away = await http('POST', '/public/sessions', { body: { qrToken: lqr, position: far } });
+  ok(away.status === 403 && away.body.error.code === 'not_at_restaurant' && /3(\.\d)? km/.test(away.body.error.message), 'a phone 3 km away is refused', away.body);
+  ok(!(await http('GET', `/branches/${branchId}/floor`, { token: owner })).body.tables.find((t) => t.label === 'L1').session, 'and the table does not open');
+
+  const blind = await http('POST', '/public/sessions', { body: { qrToken: lqr, position: null } });
+  ok(blind.status === 201 && blind.body.location === 'unknown', 'a phone without a location may join');
+  const bg = blind.body.guestToken;
+  const lineL = [{ menuItemId: item.body.id, variantId: full.id, quantity: 1 }];
+  const held = await http('POST', '/public/orders', { guest: bg, headers: { 'Idempotency-Key': randomUUID() }, body: { items: lineL } });
+  ok(held.status === 201 && held.body.status === 'awaiting_confirmation', 'its order waits for a waiter');
+  ok((await http('GET', '/public/session', { guest: bg })).body.location?.waits === true, 'and the app is told why');
+  ok((await http('POST', '/public/location', { guest: bg, body: far })).body.error?.code === 'not_at_restaurant', 'sharing a far location later is refused');
+  const shared = await http('POST', '/public/location', { guest: bg, body: near });
+  ok(shared.status === 200 && shared.body.location === 'inside', 'sharing a location at the restaurant is accepted');
+  const direct = await http('POST', '/public/orders', { guest: bg, headers: { 'Idempotency-Key': randomUUID() }, body: { items: lineL } });
+  ok(direct.body.status === 'pending', 'then its orders go straight to the kitchen');
+
+  const v1 = (await http('GET', `/branches/${branchId}/location`, { token: owner })).body.version;
+  await http('PUT', `/branches/${branchId}/location`, { token: owner, body: { version: v1, mode: 'strict', ...here, radiusM: 150 } });
+  const refused = await http('POST', '/public/sessions', { body: { qrToken: lqr } });
+  ok(refused.status === 403 && refused.body.error.code === 'location_needed', 'strict: no location, no table');
+  const inside = await http('POST', '/public/sessions', { body: { qrToken: lqr, position: near } });
+  ok(inside.status === 201 && inside.body.location === 'inside', 'strict: a phone at the restaurant joins');
+  ok((await http('POST', '/public/sessions', { body: { qrToken: lqr, position: { lat: 1, lng: 2, accuracy: -5 } } })).status === 400, 'a malformed position is rejected');
+
+  const v2 = (await http('GET', `/branches/${branchId}/location`, { token: owner })).body.version;
+  ok((await http('PUT', `/branches/${branchId}/location`, { token: owner, body: { version: v2, mode: 'off', ...here, radiusM: 150 } })).status === 200, 'switched off again for the rest of this run');
 }
 
 // ------------------------------------------------------------------ kitchen voice
@@ -660,6 +841,57 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
   ok((await http('POST', `/bills/${sb.body.id}/split`, { token: b, body: { mode: 'none' } })).status === 404, 'tenant B cannot touch tenant A split bills');
 }
 
+// ------------------------------------------------------------------ online payment (scan to pay)
+{
+  const wallet = await http('POST', '/money-accounts', { token: owner, body: { name: `JazzCash ${run}`, kind: 'wallet', number: '0300-1234567', openingDate: yesterday } });
+  const qfd = new FormData();
+  qfd.append('file', new Blob([png], { type: 'image/png' }), 'qr.png');
+  const qrUp = await http('POST', '/media?purpose=qr', { token: owner, raw: qfd });
+  ok(qrUp.status === 201 && /\.webp$/.test(qrUp.body.url), 'a payment QR picture uploads');
+  const optBody = { label: 'JazzCash', accountId: wallet.body.id, accountTitle: 'E2E Bistro', accountNumber: '0300-1234567', qrUrl: qrUp.body.url };
+  ok((await http('POST', '/pay-options', { token: chef, body: optBody })).status === 403, 'only owners set up ways to pay');
+  ok((await http('POST', '/pay-options', { token: owner, body: { ...optBody, qrUrl: 'https://evil.example/qr.png' } })).status === 400, 'the QR must be the restaurant\'s own upload');
+  const opt = await http('POST', '/pay-options', { token: owner, body: optBody });
+  ok(opt.status === 201 && opt.body.accountKind === 'wallet' && opt.body.accountName === `JazzCash ${run}`, 'owner adds JazzCash as a way to pay');
+  ok((await http('GET', '/pay-options', { token: b })).body.length === 0, 'another restaurant does not see it');
+
+  const ot = await http('POST', `/branches/${branchId}/tables`, { token: owner, body: { areaId: area.body.id, label: 'Q1', seats: 2, onlinePay: true } });
+  const q1 = (await http('GET', `/branches/${branchId}/floor`, { token: owner })).body.tables.find((t) => t.label === 'Q1');
+  ok(ot.status === 201 && q1.onlinePayAllowed === true, 'a table can offer paying online');
+  const g = (await http('POST', '/public/sessions', { body: { qrToken: q1.qrToken } })).body.guestToken;
+  const qo = await http('POST', '/public/orders', { guest: g, headers: { 'Idempotency-Key': randomUUID() }, body: { items: [{ menuItemId: item.body.id, variantId: full.id, quantity: 1 }] } });
+  let gs = (await http('GET', '/public/session', { guest: g })).body;
+  ok(gs.onlinePay?.allowed && gs.onlinePay.options[0].qrUrl === qrUp.body.url && gs.onlinePay.options[0].accountNumber === '0300-1234567',
+    'the guest sees the QR and the number');
+  ok((await http('POST', '/public/pay-claims', { guest: g, body: { optionId: opt.body.id } })).body.error?.code === 'no_bill', 'nothing to pay online before the bill');
+  for (const it of (await http('GET', `/orders/${qo.body.orderId}`, { token: owner })).body.items) {
+    await http('POST', `/order-items/${it.id}/status`, { token: owner, body: { status: 'ready' } });
+  }
+  const qs = (await http('GET', `/branches/${branchId}/cashier`, { token: owner })).body.items.find((x) => x.tableLabel === 'Q1');
+  const qb = await http('POST', `/sessions/${qs.sessionId}/bill`, { token: owner });
+  const claim = await http('POST', '/public/pay-claims', { guest: g, body: { optionId: opt.body.id, reference: 'TX-E2E-1', amount: '1' } });
+  ok(claim.status === 201 && claim.body.status === 'pending' && claim.body.amount === qb.body.total, 'the guest says "I\'ve paid": for exactly what is due, not a typed amount');
+  ok((await http('POST', '/public/pay-claims', { guest: g, body: { optionId: opt.body.id } })).status === 409, 'one payment is checked at a time');
+  ok((await http('GET', `/branches/${branchId}/payment-claims`, { token: chef })).status === 403, 'the kitchen cannot see payments to check');
+  const claims = (await http('GET', `/branches/${branchId}/payment-claims`, { token: owner })).body;
+  ok(claims.length === 1 && claims[0].tableLabel === 'Q1' && claims[0].reference === 'TX-E2E-1' && claims[0].accountName === `JazzCash ${run}`, 'the cashier sees it, with the transaction ID');
+  ok((await http('POST', `/payment-claims/${claim.body.id}/reject`, { token: owner, body: { reason: 'no' } })).status === 400, 'turning it down needs a reason');
+  ok((await http('POST', `/payment-claims/${claim.body.id}/reject`, { token: owner, body: { reason: 'Nothing has arrived yet' } })).status === 204, 'cashier: not received');
+  gs = (await http('GET', '/public/session', { guest: g })).body;
+  ok(gs.onlinePay.claims[0].status === 'rejected' && gs.onlinePay.claims[0].rejectReason === 'Nothing has arrived yet' && gs.bill.status === 'open',
+    'the guest sees why, and the bill is still open');
+  const c2 = await http('POST', '/public/pay-claims', { guest: g, body: { optionId: opt.body.id, reference: 'TX-E2E-2' } });
+  ok((await http('POST', `/payment-claims/${c2.body.id}/confirm`, { token: b })).status === 404, 'another restaurant cannot confirm it');
+  const conf = await http('POST', `/payment-claims/${c2.body.id}/confirm`, { token: owner });
+  ok(conf.status === 200 && conf.body.bill.status === 'paid' && conf.body.bill.payments.at(-1).method === 'wallet' && conf.body.bill.payments.at(-1).account === `JazzCash ${run}`,
+    'cashier: received — an ordinary wallet payment into JazzCash, bill paid');
+  ok((await http('POST', `/payment-claims/${c2.body.id}/confirm`, { token: owner })).status === 409, 'it cannot be confirmed twice');
+  gs = (await http('GET', '/public/session', { guest: g })).body;
+  ok(gs.bill.status === 'paid' && gs.onlinePay.claims[0].status === 'confirmed', 'the guest sees it paid');
+  const bal = (await http('GET', '/money-accounts', { token: owner })).body.find((x) => x.id === wallet.body.id)?.balance;
+  ok(bal === qb.body.total, `the money shows in the JazzCash balance (${bal})`);
+}
+
 // ------------------------------------------------------------------ platform & suspension
 if (process.env.PLATFORM_MFA_KEY) {
   const out = execFileSync(process.execPath, [join(root, 'tools/platform/create-admin.mjs'), '--email', `ops-${run}@e2e.test`, '--name', 'Ops'], { encoding: 'utf8' });
@@ -667,7 +899,7 @@ if (process.env.PLATFORM_MFA_KEY) {
   ok((await http('POST', '/platform/auth/login', { body: { email: `ops-${run}@e2e.test`, password: `${password}x` } })).status === 401, 'platform login rejects a wrong password');
   const pl = await http('POST', '/platform/auth/login', { body: { email: `ops-${run}@e2e.test`, password } });
   ok(pl.status === 200, 'platform admin signs in with email + password');
-  const pt = pl.body.accessToken;
+  let pt = pl.body.accessToken;
   ok((await http('GET', '/me', { token: pt })).status === 401, 'platform token is not a staff token');
   ok((await http('GET', '/platform/overview', { token: owner })).status === 401, 'staff token is not a platform token');
   // ---- change own password: needs the current one, ends other sessions
@@ -679,10 +911,56 @@ if (process.env.PLATFORM_MFA_KEY) {
   ok((await change(pt, { currentPassword: password, newPassword: 'short' })).status === 400, 'platform password must be long enough');
   const changed = await change(pt, { currentPassword: password, newPassword });
   ok(changed.status === 200 && !!changed.body.accessToken, 'platform admin changes their own password');
+  const beforeChange = pt;
+  pt = changed.body.accessToken;
+  ok((await http('GET', '/platform/overview', { token: beforeChange })).body.error?.code === 'session_ended', 'a password change ends the old platform sign-in at once');
+  ok((await http('GET', '/platform/overview', { token: pt })).status === 200, '…and the new one works');
   ok((await http('POST', '/platform/auth/login', { body: { email: opsEmail, password } })).status === 401, 'old platform password no longer works');
   ok((await http('POST', '/platform/auth/login', { body: { email: opsEmail, password: newPassword } })).status === 200, 'new platform password works');
+
+  // ---- platform sign-out ends that sign-in at once (also tokens issued before a refresh); other computers stay in
+  {
+    const cookieOf = (r) => /dc_prt=[^;]+/.exec(r.headers.get('set-cookie') ?? '')?.[0] ?? '';
+    const auth = (cookie) => ({ headers: { Origin: ORIGIN, 'X-Dinecore-Client': '1', Cookie: cookie } });
+    const here = await http('POST', '/platform/auth/login', { body: { email: opsEmail, password: newPassword } });
+    const there = await http('POST', '/platform/auth/login', { body: { email: opsEmail, password: newPassword } });
+    const renewed = await http('POST', '/platform/auth/refresh', auth(cookieOf(here)));
+    ok(renewed.status === 200 && (await http('GET', '/platform/overview', { token: here.body.accessToken })).status === 200,
+      'a platform refresh gives a new token; the earlier one keeps working until it expires');
+    ok((await http('POST', '/platform/auth/refresh', { headers: { Origin: 'https://evil.example', 'X-Dinecore-Client': '1', Cookie: cookieOf(renewed) } })).status === 403,
+      'platform refresh refuses other sites');
+    await http('POST', '/platform/auth/logout', auth(cookieOf(renewed)));
+    const after = await http('GET', '/platform/overview', { token: here.body.accessToken });
+    ok(after.status === 401 && after.body.error.code === 'session_ended', 'a signed-out platform token stops at once');
+    ok((await http('GET', '/platform/overview', { token: renewed.body.accessToken })).status === 401, '…the refreshed one too');
+    ok((await http('POST', '/platform/auth/refresh', auth(cookieOf(renewed)))).status === 401, '…and its cookie cannot sign back in');
+    ok((await http('GET', '/platform/overview', { token: there.body.accessToken })).status === 200, 'signing out here leaves the admin\'s other computer signed in');
+    // A stolen copy of a cookie that was already rotated, while its sign-in is still open: every session ends.
+    const live = await http('POST', '/platform/auth/refresh', auth(cookieOf(there)));
+    ok(live.status === 200, 'the other computer refreshes normally');
+    ok((await http('POST', '/platform/auth/refresh', auth(cookieOf(there)))).status === 401, 'replaying its old cookie is refused…');
+    ok((await http('GET', '/platform/overview', { token: live.body.accessToken })).status === 401, '…and ends that sign-in too (someone else had a copy)');
+    ok((await http('GET', '/platform/overview', { token: pt })).status === 401, '…and every other sign-in of that admin');
+    pt = (await http('POST', '/platform/auth/login', { body: { email: opsEmail, password: newPassword } })).body.accessToken;
+  }
   const list = await http('GET', `/platform/tenants?search=${encodeURIComponent(`E2E Bistro ${run}`)}`, { token: pt });
   const tenantId = list.body.items[0].id;
+
+  // ---- the restaurant's look: chosen here, worn everywhere
+  {
+    const look = (body, token = pt) => http('PUT', `/platform/tenants/${tenantId}/theme`, { token, body });
+    ok((await look({ theme: 'neon' })).status === 400, 'a theme that does not exist is refused');
+    ok((await look({ theme: 'ocean', brandColor: 'blue' })).status === 400, 'an accent colour must be a colour');
+    ok((await look({ theme: 'ocean', brandColor: '#3366ff' })).status === 204, 'the platform admin sets Ocean with an accent colour');
+    ok((await http('GET', `/platform/tenants/${tenantId}`, { token: pt })).body.theme === 'ocean', 'the restaurant\'s page shows it');
+    const mine = (await http('GET', '/tenant', { token: owner })).body;
+    ok(mine.theme === 'ocean' && mine.brand_color === '#3366ff', 'the staff app wears it');
+    const q2 = (await http('GET', `/public/qr/${qrToken}`)).body;
+    ok(q2.theme === 'ocean' && q2.brandColor === '#3366ff', 'the QR page wears it');
+    const g2 = (await http('POST', '/public/sessions', { body: { qrToken } })).body.guestToken;
+    ok((await http('GET', '/public/menu', { guest: g2 })).body.restaurant.theme === 'ocean', 'the guest menu wears it');
+    ok((await http('GET', '/platform/audit?limit=5&offset=0', { token: pt })).body.items.some((x) => x.action === 'platform.tenant_theme'), 'the change is in the platform log');
+  }
 
   // ---- SQL editor: reads, guarded writes, nothing else
   const sql = (path, text, extra = {}, token = pt) => http('POST', `/platform/sql/${path}`, { token, body: { sql: text, tenantId, ...extra } });
@@ -728,6 +1006,7 @@ if (process.env.PLATFORM_MFA_KEY) {
   const backup = JSON.parse(gunzipSync(Buffer.from(await fileRes.arrayBuffer())).toString());
   ok(/filename="dinecore-.+\.json\.gz"/.test(fileRes.headers.get('content-disposition')) && backup.tenantId === tenantId && backup.tables.orders.length > 0, 'backup downloads as a file');
   ok(Object.values(backup.tables).flat().every((row) => !row.tenant_id || row.tenant_id === tenantId), 'a backup holds one restaurant only');
+  ok(backup.version === 2 && Object.keys(backup.media ?? {}).includes(up.body.url.split('/').pop()), 'a fresh backup carries the restaurant\'s photos');
   const plan0 = (await http('GET', '/platform/backups', { token: pt })).body;
   ok(plan0.settings.enabled === false, 'automatic backups start switched off');
   for (let i = 0; i < 4; i++) await http('POST', `/platform/tenants/${tenantId}/backups`, { token: pt, body: {} });
@@ -780,10 +1059,11 @@ if (process.env.PLATFORM_MFA_KEY) {
   const ownerEmail = `new-owner-${run}@e2e.test`;
   const created = await http('POST', '/platform/tenants', { token: pt, body: {
     restaurantName: `Onboarded ${run}`, slug: `onboarded-${run}`, currency: 'PKR', timezone: 'Asia/Karachi', branchName: 'Gulberg',
-    ownerName: 'Nadia', ownerEmail, planCode: 'starter', billingCycle: 'monthly', sendEmail: true } });
+    ownerName: 'Nadia', ownerEmail, planCode: 'starter', billingCycle: 'monthly', sendEmail: true, theme: 'royal' } });
   ok(created.status === 201 && /^[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){3}$/.test(created.body.credentials.tempPassword), 'platform onboards a restaurant with a temporary password', created.body);
   const temp = created.body.credentials.tempPassword;
   const newTenant = created.body.tenantId;
+  ok((await http('GET', `/platform/tenants/${newTenant}`, { token: pt })).body.theme === 'royal', 'a new restaurant gets the theme chosen when onboarding it');
   const tl = await http('POST', '/auth/login', { body: { email: ownerEmail, password: temp } });
   ok(tl.status === 200 && tl.body.user.mustChangePassword === true, 'owner signs in with the temporary password and must change it');
   const me403 = await http('GET', '/me', { token: tl.body.accessToken });
@@ -802,7 +1082,7 @@ if (process.env.PLATFORM_MFA_KEY) {
   ok((await http('PUT', '/platform/plans/extra', { token: pt, body: { ...planList[1], name: 'Extra' } })).status === 404, 'no other plan can be added');
   ok((await http('PUT', '/platform/plans/trial', { token: pt, body: { ...planList[0], isActive: false } })).body.error?.code === 'trial_needed', 'the free trial stays available');
   ok((await http('PUT', '/platform/plans/growth', { token: pt, body: planList[2] })).body.priceMonthly === planList[2].priceMonthly, 'a plan can be edited');
-  const signIn = async () => (await http('POST', '/auth/login', { body: { email: ownerEmail, password: 'nadia-new-password-1' } })).body.accessToken;
+  const signIn = async () => (await http('POST', '/auth/login', { body: { email: ownerEmail, password: 'nadia-new-password-1', replace: true } })).body.accessToken;
   let nadia = await signIn();
   const day = new Date().toISOString().slice(0, 10);
   const nadiaBranch = created.body.branchId;
@@ -944,7 +1224,68 @@ if (process.env.PLATFORM_MFA_KEY) {
   const closed = await http('POST', '/auth/login', { body: { email: ownerEmail, password: reset.body.credentials.tempPassword } });
   ok(closed.status === 403 && closed.body.error.code === 'membership_ended', 'cancelled restaurant cannot sign in');
   ok((await http('POST', `/platform/tenants/${newTenant}/resume`, { token: pt, body: { reason: 'E2E reopen' } })).status === 204, 'membership resumed');
-  ok((await http('POST', '/auth/login', { body: { email: ownerEmail, password: reset.body.credentials.tempPassword } })).status === 200, 'resumed restaurant can sign in again');
+  ok((await http('POST', '/auth/login', { body: { email: ownerEmail, password: reset.body.credentials.tempPassword, replace: true } })).status === 200, 'resumed restaurant can sign in again');
+
+  // ---- deleting a restaurant for good, then putting it back from its backup file
+  {
+    const name = `E2E Bistro ${run}`;
+    const photo = `${BASE}${up.body.url}`;
+    const start = (body, token = pt) => dl(`tenants/${tenantId}/delete/start`, body, token);
+    const finish = (sha256) => http('POST', `/platform/tenants/${tenantId}/delete/finish`, { token: pt, body: { sha256 } });
+    const ownerLogin = () => http('POST', '/auth/login', { body: { email: `owner-${run}@e2e.test`, password: 'correct-horse-battery', replace: true } });
+    const restore = (file, password) => fetch(`${API}/platform/restore`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Confirm-Password': password, Authorization: `Bearer ${pt}` }, body: file });
+
+    ok((await start({ confirmName: name, password: 'x' }, owner)).status === 401, 'a restaurant owner cannot delete restaurants');
+    ok((await start({ confirmName: 'Some other place', password: newPassword })).status === 400, 'delete needs the restaurant\'s name typed exactly');
+    ok((await start({ confirmName: name, password: 'not-it' })).status === 400, 'delete needs the admin\'s password');
+    ok((await ownerLogin()).status === 200, '…and a refused delete changes nothing');
+
+    // Started, then changed mind: closed meanwhile, open again afterwards.
+    const first = await start({ confirmName: name.toUpperCase(), password: newPassword });
+    const firstFile = Buffer.from(await first.arrayBuffer());
+    ok(first.status === 200 && createHash('sha256').update(firstFile).digest('hex') === first.headers.get('x-backup-sha256'), 'delete starts by sending the backup file and its fingerprint');
+    ok((await ownerLogin()).status === 403, 'while a delete is under way the restaurant is closed');
+    ok((await http('GET', `/public/qr/${qrToken}`)).body.unavailableReason, '…and guests cannot order');
+    ok((await finish('0'.repeat(64))).body.error?.code === 'backup_mismatch', 'a file that did not arrive whole deletes nothing');
+    ok((await http('POST', `/platform/tenants/${tenantId}/delete/cancel`, { token: pt, body: {} })).status === 204, 'a started delete can be called off');
+    ok((await ownerLogin()).status === 200 && !(await http('GET', `/public/qr/${qrToken}`)).body.unavailableReason, '…and the restaurant works again as before');
+
+    // For real.
+    const res = await start({ confirmName: name, password: newPassword });
+    const file = Buffer.from(await res.arrayBuffer());
+    const sha = createHash('sha256').update(file).digest('hex');
+    const saved = JSON.parse(gunzipSync(file).toString());
+    ok(/before-delete\.json\.gz/.test(res.headers.get('content-disposition')) && saved.tables.payments?.length > 0 && Object.keys(saved.media).length > 0,
+      'the backup holds everything: payments, orders and photos');
+    const gone = await finish(sha);
+    ok(gone.status === 200 && gone.body.rows >= Number(res.headers.get('x-backup-rows')), `restaurant deleted (${gone.body.rows} rows)`);
+    ok((await http('GET', `/platform/tenants/${tenantId}`, { token: pt })).status === 404, 'it is gone from the platform');
+    ok((await ownerLogin()).status === 401, 'its staff cannot sign in');
+    ok((await http('GET', `/public/qr/${qrToken}`)).status === 404, 'its QR codes no longer work');
+    ok((await fetch(photo)).status === 404, 'its photos are gone from the server');
+    ok((await http('GET', `/platform/tenants/${newTenant}`, { token: pt })).status === 200, 'other restaurants are untouched');
+    ok((await http('GET', '/platform/audit?limit=5&offset=0', { token: pt })).body.items.some((x) => x.action === 'platform.tenant_deleted'), 'the delete stays in the platform log');
+
+    // Back from the file.
+    ok((await restore(file, 'not-it')).status === 400, 'restoring needs the admin\'s password');
+    ok((await restore(Buffer.from('{"hello":1}'), newPassword)).status === 400, 'only a DineCore backup can be restored');
+    const forged = JSON.parse(JSON.stringify(saved));
+    forged.tables.reviews = [...(forged.tables.reviews ?? []), { ...(forged.tables.orders[0]), tenant_id: newTenant }];
+    ok((await restore(Buffer.from(JSON.stringify(forged)), newPassword)).status === 400, 'a file cannot write rows into another restaurant');
+    const back = await restore(file, newPassword);
+    const backBody = await back.json();
+    ok(back.status === 201 && backBody.tenantId === tenantId && backBody.files === Object.keys(saved.media).length, `restored from the file (${backBody.rows} rows, ${backBody.files} photos)`);
+    ok((await restore(file, newPassword)).status === 409, 'a restaurant that is here cannot be restored twice');
+    // Before anyone signs in (a sign-in notes the time on the user): every row as it was.
+    const again = JSON.parse(gunzipSync(Buffer.from(await (await dl(`tenants/${tenantId}/backup-file`, { password: newPassword })).arrayBuffer())).toString());
+    const sorted = (rows = []) => JSON.stringify([...rows].sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y))));
+    const differ = Object.keys(saved.tables).filter((t) => t !== 'audit_logs' && sorted(saved.tables[t]) !== sorted(again.tables[t]));
+    ok(differ.length === 0, `every row is back exactly as it was, amounts, times and ids included${differ.length ? ` (differs: ${differ.join(', ')})` : ''}`);
+    ok(saved.tables.audit_logs.every((a) => again.tables.audit_logs.some((b) => b.id === a.id)), '…and its audit log too');
+    ok(again.media && Object.keys(again.media).join() === Object.keys(saved.media).join(), '…and its photos');
+    ok((await ownerLogin()).status === 200, 'its staff sign in again with their own passwords');
+    ok(!(await http('GET', `/public/qr/${qrToken}`)).body.unavailableReason && (await fetch(photo)).status === 200, 'its QR codes and photos work again');
+  }
 }
 
 // ------------------------------------------------------------------ AI (disabled unless configured)

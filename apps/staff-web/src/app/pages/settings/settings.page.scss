@@ -4,30 +4,45 @@
 .narrow { max-width: 760px; }
 .split { display: grid; gap: var(--dc-space-4); grid-template-columns: 1fr; align-items: start; }
 .actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
-.color-row { display: grid; grid-template-columns: 56px 1fr; gap: 8px; .color { padding: 4px; height: 44px; } }
 .logo-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; label { cursor: pointer; } }
 .logo { width: 44px; height: 44px; border-radius: 12px; object-fit: cover; border: 1px solid var(--dc-border); }
 .plan { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--dc-text-xs); }
 .cap { display: flex; align-items: center; gap: 6px; font-size: var(--dc-text-xs); font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 10px; }
 
-// Live preview of the guest app using the chosen brand colour (the colour is user data, not a token).
-.preview { --p: #ff8a3d; }
+// The look is set by DineCore (platform console): shown here, not edited.
+.look { display: flex; align-items: center; gap: 12px; margin: 0; padding: 12px 14px; border-radius: var(--dc-radius-md);
+  border: 1px solid var(--dc-border); background: var(--dc-surface-2); font-size: var(--dc-text-sm); color: var(--dc-text-muted);
+  strong { color: var(--dc-text); }
+  .dots { display: inline-flex; flex: none; gap: 4px; padding: 6px 8px; border-radius: var(--dc-radius-pill); background: var(--dc-bg);
+    i { width: 12px; height: 12px; border-radius: 50%; background: var(--dc-brand); }
+    i:nth-child(2) { background: var(--dc-violet); } i:nth-child(3) { background: var(--dc-cyan); } } }
+
+// Live preview of the guest menu in the chosen theme (and accent), dark or light.
+.preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;
+  .cap { margin: 0; } }
+.mode button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
 .phone {
   display: flex; flex-direction: column; gap: 14px; max-width: 300px; padding: 18px; border-radius: 28px;
-  background: radial-gradient(120% 70% at 0% 0%, color-mix(in oklab, var(--p) 35%, transparent), transparent 60%), var(--dc-bg);
-  border: 1px solid var(--dc-border-strong); box-shadow: var(--dc-highlight), var(--dc-shadow-lg), 0 0 60px -30px var(--p);
+  background: radial-gradient(120% 70% at 0% 0%, color-mix(in oklab, var(--dc-brand) 30%, transparent), transparent 60%),
+              radial-gradient(90% 60% at 100% 100%, color-mix(in oklab, var(--dc-violet) 18%, transparent), transparent 60%), var(--dc-bg);
+  color: var(--dc-text);
+  border: 1px solid var(--dc-border-strong); box-shadow: var(--dc-highlight), var(--dc-shadow-lg), 0 0 60px -30px var(--dc-brand);
   transition: background var(--dc-dur-slow), box-shadow var(--dc-dur-slow);
 }
 .p-top { display: flex; align-items: center; gap: 10px;
   img, .mark { width: 34px; height: 34px; border-radius: 10px; object-fit: cover; }
-  .mark { display: grid; place-items: center; background: var(--p); color: #1a0f06; font: 700 1rem var(--dc-font-display); } }
-.p-hero { font: 500 1.5rem/1.1 var(--dc-font-display); em { font-style: italic; color: var(--p); } }
-.p-chips { display: flex; gap: 6px; span { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--dc-border); font-size: 0.75rem; font-weight: 700; }
-  .on { background: var(--p); color: #1a0f06; border-color: transparent; } }
-.p-cta { padding: 12px; border-radius: 999px; background: var(--p); color: #1a0f06; font-weight: 800; text-align: center; font-size: 0.85rem; }
+  .mark { display: grid; place-items: center; background: var(--dc-gradient); color: var(--dc-brand-ink); font: 700 1rem var(--dc-font-display); } }
+.p-hero { font: 500 1.5rem/1.1 var(--dc-font-display); em { font-style: italic; color: var(--dc-brand-2); } }
+.p-chips { display: flex; gap: 6px; span { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--dc-border-strong); font-size: 0.75rem; font-weight: 700; color: var(--dc-text-muted); }
+  .on { background: var(--dc-brand); color: var(--dc-brand-ink); border-color: transparent; } }
+.p-dish { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 16px; background: var(--dc-glass); border: 1px solid var(--dc-border); box-shadow: var(--dc-highlight);
+  .pic { width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, var(--dc-brand-soft), var(--dc-violet)); }
+  strong { display: block; font-size: 0.8rem; } span { font-size: 0.75rem; color: var(--dc-text-faint); }
+  b { margin-left: auto; font-size: 0.8rem; color: var(--dc-brand-2); } }
+.p-cta { padding: 12px; border-radius: 999px; background: var(--dc-gradient); color: var(--dc-brand-ink); font-weight: 800; text-align: center; font-size: 0.85rem; box-shadow: var(--dc-glow); }
 
 .switch-box { padding: 16px; border-radius: var(--dc-radius-md); border: 1px solid var(--dc-border); background: var(--dc-glass); box-shadow: var(--dc-highlight); display: flex; flex-direction: column; gap: 8px; p { font-size: var(--dc-text-xs); } }
-.receipt { background: linear-gradient(180deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.03)), #141117; }
+.receipt { background: linear-gradient(180deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.03)), var(--dc-bg-raised); }
 .receipt dl { margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px;
   div { display: flex; justify-content: space-between; gap: 12px; font-size: var(--dc-text-sm); }
   dt { color: var(--dc-text-muted); } dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; }

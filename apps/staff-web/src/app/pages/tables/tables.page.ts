@@ -14,7 +14,7 @@ interface Area { id: string; name: string; sortOrder: number; version: number }
 interface TableRow {
   id: string; areaId: string; label: string; seats: number; isActive: boolean; version: number;
   qrToken: string | null; qrUrl: string | null;
-  posX: number | null; posY: number | null; shape: PlanShape; splitBillAllowed: boolean; gamesAllowed: boolean;
+  posX: number | null; posY: number | null; shape: PlanShape; splitBillAllowed: boolean; gamesAllowed: boolean; onlinePayAllowed: boolean;
   session: { id: string; status: string; guests: number } | null;
 }
 interface Placement { x: number; y: number; shape: PlanShape }
@@ -49,7 +49,7 @@ export class TablesPage {
   protected readonly areaEdit = signal<Area | 'new' | null>(null);
   protected areaName = '';
   protected readonly tableEdit = signal<TableRow | { new: true; areaId: string } | null>(null);
-  protected tableDraft = { areaId: '', label: '', seats: 4, isActive: true, splitBill: false, games: false };
+  protected tableDraft = { areaId: '', label: '', seats: 4, isActive: true, splitBill: false, games: false, onlinePay: false };
   protected readonly confirm = signal<Confirm | null>(null);
 
   // Floor layout editor: draft positions until saved.
@@ -94,6 +94,9 @@ export class TablesPage {
   }
   /** Tables where guests may play games while they wait. */
   protected readonly gamesOn = computed(() => (this.floor()?.tables ?? []).filter((t) => t.gamesAllowed).length);
+  /** Tables where guests may pay online (scan to pay). */
+  protected readonly onlineOn = computed(() => (this.floor()?.tables ?? []).filter((t) => t.onlinePayAllowed).length);
+  protected readonly onlineBusy = signal(false);
   protected readonly gamesBusy = signal(false);
   protected readonly totalSeats = computed(() => (this.floor()?.tables ?? []).reduce((s, t) => s + t.seats, 0));
 
@@ -154,10 +157,10 @@ export class TablesPage {
     if (t === 'new') {
       const existing = this.floor()?.tables ?? [];
       const nums = existing.map((x) => Number(x.label)).filter((n) => Number.isFinite(n));
-      this.tableDraft = { areaId: areaId ?? this.areas()[0]?.id ?? '', label: String((nums.length ? Math.max(...nums) : 0) + 1), seats: 4, isActive: true, splitBill: false, games: false };
+      this.tableDraft = { areaId: areaId ?? this.areas()[0]?.id ?? '', label: String((nums.length ? Math.max(...nums) : 0) + 1), seats: 4, isActive: true, splitBill: false, games: false, onlinePay: false };
       this.tableEdit.set({ new: true, areaId: this.tableDraft.areaId });
     } else {
-      this.tableDraft = { areaId: t.areaId, label: t.label, seats: t.seats, isActive: t.isActive, splitBill: t.splitBillAllowed, games: t.gamesAllowed };
+      this.tableDraft = { areaId: t.areaId, label: t.label, seats: t.seats, isActive: t.isActive, splitBill: t.splitBillAllowed, games: t.gamesAllowed, onlinePay: t.onlinePayAllowed };
       this.tableEdit.set(t);
     }
   }
@@ -169,7 +172,7 @@ export class TablesPage {
     const t = this.tableEdit();
     if (!t || !this.tableDraft.label.trim()) return;
     this.saving.set(true);
-    const body = { areaId: this.tableDraft.areaId, label: this.tableDraft.label.trim(), seats: Number(this.tableDraft.seats) || 1, splitBill: this.tableDraft.splitBill, games: this.tableDraft.games };
+    const body = { areaId: this.tableDraft.areaId, label: this.tableDraft.label.trim(), seats: Number(this.tableDraft.seats) || 1, splitBill: this.tableDraft.splitBill, games: this.tableDraft.games, onlinePay: this.tableDraft.onlinePay };
     try {
       if ('new' in t) {
         await firstValueFrom(this.http.post(`${this.api}/api/v1/branches/${this.branches.currentId()}/tables`, body));
@@ -198,6 +201,20 @@ export class TablesPage {
       this.fail(err);
     } finally {
       this.gamesBusy.set(false);
+    }
+  }
+
+  /** Paying online on or off for every table in this branch. */
+  protected async setAllOnline(allowed: boolean) {
+    this.onlineBusy.set(true);
+    try {
+      await firstValueFrom(this.http.post(`${this.api}/api/v1/branches/${this.branches.currentId()}/tables/online-pay`, { allowed }));
+      this.toast.success(allowed ? 'Guests can pay online at every table' : 'Paying online is off at every table');
+      await this.load();
+    } catch (err) {
+      this.fail(err);
+    } finally {
+      this.onlineBusy.set(false);
     }
   }
 

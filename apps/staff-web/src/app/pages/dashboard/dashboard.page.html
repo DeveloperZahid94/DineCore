@@ -37,13 +37,13 @@
       <article class="dc-card pulse" dcSpotlight>
         <header class="card-head"><span class="dc-icon-tile dc-icon-tile--violet"><dc-icon name="chef" /></span><h2>Kitchen pulse</h2></header>
         <div class="rings">
-          <dc-ring [value]="pct(d.pendingKitchen)" label="Waiting" from="#7cb8ff" to="#7c5cff" style="--ring-glow: rgb(124 92 255 / 0.5)">
+          <dc-ring [value]="pct(d.pendingKitchen)" label="Waiting" from="var(--dc-info)" to="var(--dc-violet)" style="--ring-glow: color-mix(in srgb, var(--dc-violet) 50%, transparent)">
             <strong [dcCountUp]="d.pendingKitchen"></strong><small>waiting</small>
           </dc-ring>
           <dc-ring [value]="pct(d.preparing)" label="Cooking">
             <strong [dcCountUp]="d.preparing"></strong><small>cooking</small>
           </dc-ring>
-          <dc-ring [value]="pct(d.readyOrders)" label="Ready" from="#5ad58d" to="#22d3ee" style="--ring-glow: rgb(61 220 151 / 0.5)">
+          <dc-ring [value]="pct(d.readyOrders)" label="Ready" from="var(--dc-veg)" to="var(--dc-cyan)" style="--ring-glow: rgb(61 220 151 / 0.5)">
             <strong [dcCountUp]="d.readyOrders"></strong><small>ready</small>
           </dc-ring>
         </div>
@@ -65,7 +65,7 @@
         <header class="card-head"><span class="dc-icon-tile dc-icon-tile--info"><dc-icon name="grid" /></span><h2>Floor</h2>
           <a class="dc-btn dc-btn--sm" routerLink="/waiter">View<dc-icon name="arrowRight" [size]="14" /></a></header>
         <div class="occ-body">
-          <dc-ring [value]="occupancy()" label="Tables occupied" from="#22d3ee" to="#7c5cff" style="--ring-size: 118px; --ring-glow: rgb(34 211 238 / 0.45)">
+          <dc-ring [value]="occupancy()" label="Tables occupied" from="var(--dc-cyan)" to="var(--dc-violet)" style="--ring-size: 118px; --ring-glow: color-mix(in srgb, var(--dc-cyan) 45%, transparent)">
             <strong class="big"><span [dcCountUp]="occupancy()"></span>%</strong>
           </dc-ring>
           <div class="occ-text"><strong>{{ d.occupiedTables }} <small>of {{ d.totalTables }}</small></strong><span>tables occupied right now</span></div>

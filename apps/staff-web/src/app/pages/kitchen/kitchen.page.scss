@@ -15,8 +15,8 @@
   min-height: calc(100dvh - 66px);
   color: var(--dc-text);
   background:
-    radial-gradient(1000px 500px at 0% -10%, rgb(255 122 47 / 0.09), transparent 60%),
-    radial-gradient(900px 500px at 100% 110%, rgb(124 92 255 / 0.08), transparent 60%),
+    radial-gradient(1000px 500px at 0% -10%, color-mix(in srgb, var(--dc-brand) 9%, transparent), transparent 60%),
+    radial-gradient(900px 500px at 100% 110%, color-mix(in srgb, var(--dc-violet) 8%, transparent), transparent 60%),
     #070609;
 }
 :host(.fs) { min-height: 100dvh; }
@@ -65,7 +65,11 @@
 .tool.sound {
   width: auto; display: inline-flex; gap: 8px; padding: 0 14px; font-weight: 800; font-size: var(--dc-text-xs);
   &.on { color: var(--dc-brand-ink); background: var(--dc-gradient-hot); border-color: transparent; box-shadow: var(--dc-glow); }
+  // Saved as on, waiting for the first touch after the page opened.
+  &.blocked { color: var(--kds-warn); border-color: color-mix(in oklab, var(--kds-warn) 60%, transparent); animation: nudge 1.6s ease-in-out infinite; }
 }
+@keyframes nudge { 50% { box-shadow: 0 0 0 6px color-mix(in oklab, var(--kds-warn) 22%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .tool.sound.blocked { animation: none; } }
 @media (max-width: 560px) { .tool-label { display: none; } .tool.sound { padding: 0; width: 44px; justify-content: center; } }
 .banner { margin: 10px var(--dc-gutter) 0; }
 

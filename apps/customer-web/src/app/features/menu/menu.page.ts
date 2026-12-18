@@ -15,14 +15,16 @@ import {
 import { DOCUMENT } from '@angular/common';
 import { Router } from '@angular/router';
 import { errorMessage } from '@dinecore/web-core';
+import { locate, locateFailureText } from '../../state/locate';
 import { ALLERGENS, ALLERGEN_LABELS, type PublicMenuItem } from '@dinecore/contracts';
-import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
+import { IconComponent, MoneyPipe, SheetComponent, applyRestaurantLook } from '@dinecore/ui';
 import { MenuFilters, matchesFilters } from './menu-filters';
 import { DietMarkComponent } from './diet-mark.component';
 import { DEMO_MENU } from '../../data/demo-menu';
 import { GuestStore } from '../../state/guest.store';
 import { GamesComponent } from '../games/games.component';
 import { OrdersSheetComponent } from './orders-sheet.component';
+import { PayOnlineSheetComponent } from './pay-online-sheet.component';
 import { ReviewSheetComponent } from './review-sheet.component';
 import { CartStore } from '../../state/cart.store';
 import { CartSheetComponent } from './cart-sheet.component';
@@ -43,6 +45,7 @@ const THEME_KEY = 'dc.guest.theme';
     ConciergeSheetComponent,
     CartSheetComponent,
     OrdersSheetComponent,
+    PayOnlineSheetComponent,
     ReviewSheetComponent,
     MoneyPipe,
     IconComponent,
@@ -59,6 +62,15 @@ export class MenuPage {
   readonly mode = input<'live' | 'demo'>('live');
 
   protected readonly store = inject(GuestStore);
+  /** This phone has not shown it is at the restaurant: 'confirm' (orders wait) or 'strict' (cannot order). */
+  protected readonly locationAsk = computed(() => {
+    const s = this.store.session();
+    const l = s?.location;
+    if (!l || l.check === 'off' || l.here === 'inside' || s.status === 'closed') return null;
+    return l.check === 'strict' ? 'strict' : l.waits ? 'confirm' : null;
+  });
+  protected readonly locating = signal(false);
+  protected readonly locateError = signal('');
   protected readonly cart = inject(CartStore);
   private readonly doc = inject(DOCUMENT);
   private readonly router = inject(Router);
@@ -114,6 +126,8 @@ export class MenuPage {
   protected readonly ordersOpen = signal(false);
   protected readonly reviewOpen = signal(false);
   protected readonly gamesOpen = signal(false);
+  /** Scan to pay (tables that allow it). */
+  protected readonly payOpen = signal(false);
   protected readonly cartBump = signal(false);
 
   private readonly sectionEls = viewChildren<ElementRef<HTMLElement>>('section');
@@ -124,8 +138,8 @@ export class MenuPage {
 
   constructor() {
     effect(() => {
-      const brand = this.menu().restaurant.brandColor;
-      if (brand) this.doc.documentElement.style.setProperty('--dc-brand', brand);
+      const { theme, brandColor } = this.menu().restaurant;
+      applyRestaurantLook({ theme, brandColor }, {}, this.doc);
     });
 
     // Once the guest asks for the bill (or it is paid / the table closes), ask once for a rating —
@@ -134,7 +148,7 @@ export class MenuPage {
     let reviewTimer: ReturnType<typeof setTimeout> | undefined;
     effect(() => {
       const s = this.store.session();
-      const busy = this.ordersOpen() || this.cartOpen() || !!this.selectedItem() || this.reviewOpen() || this.gamesOpen();
+      const busy = this.ordersOpen() || this.cartOpen() || !!this.selectedItem() || this.reviewOpen() || this.gamesOpen() || this.payOpen();
       clearTimeout(reviewTimer);
       if (!s || s.review || this.store.mode() === 'demo' || busy) return;
       const ordered = s.orders.some((o) => o.status !== 'cancelled');
@@ -228,6 +242,23 @@ export class MenuPage {
 
   private motion(): ScrollBehavior {
     return this.doc.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  }
+
+  protected async shareLocation() {
+    this.locating.set(true);
+    this.locateError.set('');
+    try {
+      const found = await locate();
+      if (!found.ok) {
+        this.locateError.set(locateFailureText(found.reason));
+        return;
+      }
+      await this.store.shareLocation(found.position);
+    } catch (err) {
+      this.locateError.set(errorMessage(err));
+    } finally {
+      this.locating.set(false);
+    }
   }
 
   protected toggleTheme() {

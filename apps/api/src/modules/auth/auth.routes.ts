@@ -9,6 +9,7 @@ import {
   resetPasswordRequestSchema,
 } from '@dinecore/contracts';
 import { validateBody } from '../../common/middleware/validate';
+import { verifyStaffToken } from '../../common/middleware/authenticate';
 import { requireTrustedOrigin } from '../../common/middleware/trusted-origin';
 import { hashPassword } from '../../common/security/passwords';
 import { hashToken, newOpaqueToken, type TokenService } from '../../common/security/tokens';
@@ -17,6 +18,7 @@ import { AppError } from '../../common/errors';
 import type { Database } from '../../infrastructure/database/db';
 import type { Mailer } from '../../infrastructure/mail/mailer';
 import type { AuthService, ClientMeta, IssuedSession } from './auth.service';
+import type { SessionGuard } from '../../common/security/session-guard';
 
 const COOKIE = 'dc_rt';
 const COOKIE_PATH = '/api/v1/auth';
@@ -27,6 +29,8 @@ export interface AuthRouteOptions {
   staffAppUrl: string;
   /** Sign-in attempts per IP per 15 minutes. */
   credentialLimit: number;
+  /** Told at once when a sign-in ends here (other servers hear it through the outbox). */
+  sessions?: SessionGuard;
 }
 
 export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, tokens: TokenService, opts: AuthRouteOptions) {
@@ -64,7 +68,10 @@ export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, toke
   });
 
   router.post('/login', credentialLimiter, validateBody(loginRequestSchema), async (req, res) => {
-    send(res, await auth.login(req.body, meta(req)));
+    const session = await auth.login(req.body, meta(req));
+    // "Sign in here instead" ended another sign-in: do not trust remembered answers for it.
+    if (req.body.replace) opts.sessions?.forgetActive();
+    send(res, session);
   });
 
   router.post('/refresh', cookieGuard, async (req, res) => {
@@ -77,7 +84,8 @@ export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, toke
   });
 
   router.post('/logout', cookieGuard, async (req, res) => {
-    await auth.logout(req.cookies?.[COOKIE], meta(req));
+    const sid = await auth.logout(req.cookies?.[COOKIE], meta(req));
+    if (sid) opts.sessions?.ended(sid, 'logout');
     res.clearCookie(COOKIE, cookieOptions());
     res.status(204).end();
   });
@@ -109,15 +117,10 @@ export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, toke
 
   // ---- Change password (signed in). Works with a temporary password too, which
   // is why it lives here, outside the authenticate() middleware that blocks those.
+  // Outside `authenticate` (a temporary password must be replaceable), but the same check:
+  // a token whose sign-in has ended cannot change the password or open a new session.
   router.post('/change-password', credentialLimiter, validateBody(changePasswordSchema), async (req, res) => {
-    const header = req.headers.authorization;
-    if (!header?.startsWith('Bearer ')) throw AppError.unauthorized();
-    let userId: string;
-    try {
-      userId = (await tokens.verifyAccessToken(header.slice(7))).userId;
-    } catch {
-      throw AppError.unauthorized('Your session has expired. Please sign in again.');
-    }
+    const { userId } = await verifyStaffToken(tokens, opts.sessions, req.headers.authorization);
     send(res, await auth.changePassword(userId, req.body.currentPassword, req.body.newPassword, meta(req)));
   });
 

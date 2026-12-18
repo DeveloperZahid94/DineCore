@@ -198,7 +198,7 @@ export function operationsRoutes(db: Database) {
   r.post('/bills/:id/payments', requirePermission('payment.record'), validateBody(paymentSchema), async (req, res) => {
     const key = idempotencyKey(req);
     const result = await db.tenant(T(req), (q) =>
-      call<{ duplicate: boolean }>(q, 'app.payment_record', [idParam(req), req.body.amount, req.body.tendered, key]),
+      call<{ duplicate: boolean }>(q, 'app.payment_record', [idParam(req), req.body.amount, req.body.tendered ?? null, key, req.body.accountId ?? null]),
     );
     res.status(result.duplicate ? 200 : 201).json(result);
   });
@@ -212,7 +212,7 @@ export function operationsRoutes(db: Database) {
   r.post('/bill-parts/:id/payments', requirePermission('payment.record'), validateBody(partPaymentSchema), async (req, res) => {
     const key = idempotencyKey(req);
     const result = await db.tenant(T(req), (q) =>
-      call<{ duplicate: boolean }>(q, 'app.payment_record_part', [idParam(req), req.body.amount ?? null, req.body.tendered, key]),
+      call<{ duplicate: boolean }>(q, 'app.payment_record_part', [idParam(req), req.body.amount ?? null, req.body.tendered ?? null, key, req.body.accountId ?? null]),
     );
     res.status(result.duplicate ? 200 : 201).json(result);
   });
@@ -246,7 +246,6 @@ export function operationsRoutes(db: Database) {
   r.get('/reports/sales-book', requirePermission('report.read'), report('app.report_sales_book'));
   r.get('/reports/item-sales', requirePermission('report.read'), report('app.report_item_sales'));
   r.get('/reports/tax', requirePermission('report.read'), report('app.report_tax'));
-  r.get('/reports/cash-book', requirePermission('report.read'), report('app.report_cash_book'));
   r.get('/reports/bill-register', requirePermission('report.read'), async (req, res) => {
     const p = billRegisterQuery.parse(req.query);
     res.json(await db.tenant(T(req), (q) =>

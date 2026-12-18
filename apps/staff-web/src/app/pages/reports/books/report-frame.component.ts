@@ -18,7 +18,7 @@ import { periodLabel, printElement } from './report-util';
   template: `
     <section class="dc-page rpt">
       <header class="rpt-top">
-        <div><h1>{{ title() }}</h1><p class="dc-muted">{{ description() }}</p></div>
+        <div><h1>{{ title() }}</h1>@if (description()) { <p class="dc-muted">{{ description() }}</p> }</div>
         <div class="rpt-actions">
           <button type="button" class="dc-btn" (click)="csv.emit()" [disabled]="!head() || busy()"><dc-icon name="download" [size]="16" />CSV</button>
           <button type="button" class="dc-btn" (click)="print()" [disabled]="!head() || busy()"><dc-icon name="print" [size]="16" />{{ busy() ? 'Preparing…' : 'Print / PDF' }}</button>
@@ -57,7 +57,6 @@ import { periodLabel, printElement } from './report-util';
             <p>{{ h.allBranches ? 'All branches' : h.branches.join(', ') }} · {{ period(h) }} · amounts in {{ h.currency }}</p>
             <p>Printed {{ printedAt() }}</p>
           </div>
-          <p class="rpt-meta dc-faint no-print">{{ h.allBranches ? 'All branches' : h.branches.join(', ') }} · {{ period(h) }} · amounts in {{ h.currency }}</p>
         }
         <ng-content />
       </div>

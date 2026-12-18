@@ -20,6 +20,7 @@ const DEMO_ADMIN =
   selector: 'dc-login',
   imports: [FormsModule, AuroraComponent, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'dc-theme-dark' }, // stays dark in the light theme, like the restaurant sign-in
   template: `
     <main class="wrap">
       <dc-aurora class="bg" [colors]="['#7c5cff', '#22d3ee', '#ff7a2f']" [intensity]="0.85" />

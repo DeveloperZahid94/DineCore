@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { staffInviteSchema } from '@dinecore/contracts';
+import { staffInviteSchema, type TemporaryCredentials } from '@dinecore/contracts';
 import { IconComponent, PagerComponent, RevealDirective, SheetComponent, PAGE_SIZE } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage, fieldErrors } from '@dinecore/web-core';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
@@ -10,20 +10,28 @@ import { relativeTime } from '../dashboard/shared/format';
 import { StaffShiftsComponent } from './staff-shifts.component';
 import { StaffPerformanceComponent } from './staff-performance.component';
 import { StaffMessagesComponent } from './staff-messages.component';
+import { StaffCredentialsComponent } from './staff-credentials.component';
 
 interface StaffMember {
   id: string; email: string; fullName: string; phone: string | null; role: string; roleName: string; rank: number;
   status: 'invited' | 'active' | 'disabled'; branchIds: string[]; lastLoginAt: string | null; createdAt: string; version: number; isSelf: boolean;
   /** Tables at once: null = role default; capacity = what applies. */
   maxTables: number | null; capacity: number; onShift: boolean;
+  /** Signs in with a temporary password and must choose their own. */
+  temporaryPassword?: boolean;
 }
+interface Issued { name: string; credentials: TemporaryCredentials; emailed: boolean }
+interface IssuedResponse { id: string; credentials: TemporaryCredentials; emailed: boolean }
 interface Role { code: string; name: string; description: string; rank: number; assignable: boolean; permissions: string[] }
 
-interface Draft { email: string; fullName: string; phone: string; role: string; branchIds: string[]; status: 'active' | 'disabled'; maxTables: string }
+interface Draft {
+  email: string; fullName: string; phone: string; role: string; branchIds: string[]; status: 'active' | 'disabled'; maxTables: string;
+  access: 'invite' | 'password'; sendEmail: boolean;
+}
 
 @Component({
   selector: 'dc-staff-page',
-  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, PagerComponent, StaffShiftsComponent, StaffPerformanceComponent, StaffMessagesComponent],
+  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, PagerComponent, StaffShiftsComponent, StaffPerformanceComponent, StaffMessagesComponent, StaffCredentialsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './staff.page.html',
   styleUrl: './staff.page.scss',
@@ -45,6 +53,12 @@ export class StaffPage {
   protected readonly errors = signal<Record<string, string>>({});
   protected readonly inviteLink = signal<string | null>(null);
   protected readonly removing = signal<StaffMember | null>(null);
+  /** A temporary password just issued: shown once. */
+  protected readonly issued = signal<Issued | null>(null);
+  protected readonly resetting = signal<StaffMember | null>(null);
+  protected readonly resetEmail = signal(false);
+  protected readonly resetDone = signal<Issued | null>(null);
+  protected readonly restaurantName = computed(() => this.auth.user()?.tenantName ?? '');
   protected draft: Draft = this.blank();
 
   protected readonly canManage = computed(() => this.auth.can('staff.manage'));
@@ -89,7 +103,7 @@ export class StaffPage {
 
   private blank(): Draft {
     const current = this.branches.currentId();
-    return { email: '', fullName: '', phone: '', role: 'waiter', branchIds: current ? [current] : [], status: 'active', maxTables: '' };
+    return { email: '', fullName: '', phone: '', role: 'waiter', branchIds: current ? [current] : [], status: 'active', maxTables: '', access: 'invite', sendEmail: false };
   }
 
   async load() {
@@ -120,9 +134,11 @@ export class StaffPage {
   protected open(s: StaffMember | 'new') {
     this.errors.set({});
     this.inviteLink.set(null);
+    this.issued.set(null);
     this.draft = s === 'new'
       ? this.blank()
-      : { email: s.email, fullName: s.fullName, phone: s.phone ?? '', role: s.role, branchIds: [...s.branchIds], status: s.status === 'disabled' ? 'disabled' : 'active', maxTables: s.maxTables == null ? '' : String(s.maxTables) };
+      : { email: s.email, fullName: s.fullName, phone: s.phone ?? '', role: s.role, branchIds: [...s.branchIds], status: s.status === 'disabled' ? 'disabled' : 'active',
+          maxTables: s.maxTables == null ? '' : String(s.maxTables), access: 'invite', sendEmail: false };
     if (s === 'new' && !this.assignable().some((r) => r.code === this.draft.role)) this.draft.role = this.assignable().at(-1)?.code ?? '';
     this.editing.set(s);
   }
@@ -151,9 +167,17 @@ export class StaffPage {
     this.errors.set({});
     try {
       if (target === 'new') {
-        const parsed = staffInviteSchema.safeParse({ email: this.draft.email, fullName: this.draft.fullName, role: this.draft.role, branchIds: this.draft.branchIds, maxTables: this.maxTables() });
+        const parsed = staffInviteSchema.safeParse({ email: this.draft.email, fullName: this.draft.fullName, role: this.draft.role, branchIds: this.draft.branchIds,
+          maxTables: this.maxTables(), access: this.draft.access, sendEmail: this.draft.access === 'password' && this.draft.sendEmail });
         if (!parsed.success) {
           this.errors.set(Object.fromEntries(parsed.error.issues.map((i) => [i.path.join('.'), i.message])));
+          return;
+        }
+        if (parsed.data.access === 'password') {
+          const made = await firstValueFrom(this.http.post<IssuedResponse>(`${this.api}/api/v1/staff`, parsed.data));
+          this.toast.success(`${parsed.data.fullName} can sign in now`);
+          this.issued.set({ name: parsed.data.fullName, credentials: made.credentials, emailed: made.emailed });
+          await this.load();
           return;
         }
         const res = await firstValueFrom(this.http.post<{ id: string; inviteUrl?: string }>(`${this.api}/api/v1/staff`, parsed.data));
@@ -197,6 +221,28 @@ export class StaffPage {
       }
     } catch (err) {
       this.toast.error(errorMessage(err));
+    }
+  }
+
+  protected askReset(s: StaffMember) {
+    this.resetEmail.set(false);
+    this.resetting.set(s);
+  }
+
+  /** New temporary password (or activation of an unaccepted invitation), shown once. */
+  protected async reset() {
+    const s = this.resetting();
+    if (!s) return;
+    this.saving.set(true);
+    try {
+      const r = await firstValueFrom(this.http.post<IssuedResponse>(`${this.api}/api/v1/staff/${s.id}/reset-password`, { sendEmail: this.resetEmail() }));
+      this.resetting.set(null);
+      this.resetDone.set({ name: s.fullName, credentials: r.credentials, emailed: r.emailed });
+      await this.load();
+    } catch (err) {
+      this.toast.error(errorMessage(err));
+    } finally {
+      this.saving.set(false);
     }
   }
 

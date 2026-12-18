@@ -14,7 +14,7 @@ export const REPORT_LINKS: ReportLink[] = [
   { path: '/reports/items', label: 'Item sales', icon: 'utensils', perm: 'report.read', group: 'Accounts' },
   { path: '/reports/tax', label: 'Tax', icon: 'percent', perm: 'report.read', group: 'Accounts' },
   { path: '/reports/bills', label: 'Bill register', icon: 'book', perm: 'report.read', group: 'Accounts' },
-  { path: '/reports/cash', label: 'Cash book', icon: 'wallet', perm: 'report.read', group: 'Accounts' },
+  { path: '/reports/accounts', label: 'Accounts', icon: 'wallet', perm: 'report.read', group: 'Accounts' },
   { path: '/reports/expenses', label: 'Expenses', icon: 'coins', perm: 'expense.read', module: 'expenses', group: 'Accounts' },
   { path: '/reports/payroll', label: 'Payroll', icon: 'cash', perm: 'payroll.manage', module: 'payroll', group: 'People' },
   { path: '/reports/staff', label: 'Staff performance', icon: 'users', perm: 'report.read', group: 'People' },

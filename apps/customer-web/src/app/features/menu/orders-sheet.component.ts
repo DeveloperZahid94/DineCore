@@ -227,6 +227,10 @@ const LABEL: Record<string, string> = {
               @if (b.taxRegistration) { <p class="reg">{{ b.taxRegistration }}</p> }
             }
             <p>{{ billNote() }}</p>
+            @if (claimNote(); as n) { <p class="claim-note" [attr.data-tone]="n.tone" role="status">{{ n.text }}</p> }
+            @if (canPayOnline()) {
+              <button type="button" class="pay-online" (click)="payOnline.emit()"><dc-icon name="qr" [size]="18" />{{ pendingClaim() ? 'Payment being checked' : 'Pay online' }}</button>
+            }
             <div class="bill-actions">
               <button type="button" class="dl" [disabled]="making()" (click)="download()">
                 <dc-icon name="download" [size]="18" />{{ making() ? 'Preparing…' : session()!.bill!.status === 'paid' ? 'Download receipt' : 'Download PDF' }}
@@ -250,6 +254,8 @@ export class OrdersSheetComponent {
   /** The guest wants to rate the visit. */
   readonly rateVisit = output<void>();
   readonly playGames = output<void>();
+  /** Open the scan-to-pay sheet. */
+  readonly payOnline = output<void>();
   /** Rating is offered once something was ordered. */
   protected readonly canRate = computed(() => this.guest.mode() !== 'demo' && (this.session()?.orders ?? []).some((o) => o.status !== 'cancelled'));
 
@@ -319,9 +325,23 @@ export class OrdersSheetComponent {
   protected readonly canShare = typeof navigator !== 'undefined' && !!navigator.canShare
     && navigator.canShare({ files: [new File([''], 'bill.pdf', { type: 'application/pdf' })] });
   protected readonly billFirst = computed(() => !!this.session()?.bill || this.has('bill'));
+  /** Scan to pay: this table allows it, there is a bill and something is left to pay. */
+  protected readonly canPayOnline = computed(() => {
+    const s = this.session();
+    return !!s?.onlinePay?.allowed && !!s.bill && s.bill.status === 'open';
+  });
+  protected readonly pendingClaim = computed(() => this.session()?.onlinePay?.claims.find((c) => c.status === 'pending') ?? null);
+  protected readonly claimNote = computed(() => {
+    const c = this.session()?.onlinePay?.claims[0];
+    if (!c || this.session()?.bill?.status === 'paid') return null;
+    if (c.status === 'pending') return { tone: 'wait', text: `Your ${c.optionLabel} payment is being checked by the restaurant.` };
+    if (c.status === 'rejected') return { tone: 'bad', text: `Your ${c.optionLabel} payment was not confirmed: ${c.rejectReason}` };
+    return null;
+  });
   protected readonly billNote = computed(() => {
     const b = this.session()?.bill;
     if (b?.status === 'paid') return 'Paid — thank you!';
+    if (b && this.canPayOnline()) return 'Pay online here, or at the counter, or ask your waiter.';
     if (b) return 'Please pay at the counter or ask your waiter.';
     return '';
   });

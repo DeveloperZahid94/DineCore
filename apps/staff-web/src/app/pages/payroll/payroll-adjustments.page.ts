@@ -1,3 +1,4 @@
+import { AccountSelectComponent } from '../../core/account-select.component';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -18,7 +19,7 @@ interface Line extends Adjustment { userId: string; name: string; roleName: stri
 /** Bonuses, deductions and salary advances for a month, across everyone. */
 @Component({
   selector: 'dc-payroll-adjustments',
-  imports: [FormsModule, RouterLink, IconComponent, MoneyPipe, SheetComponent, PagesComponent],
+  imports: [AccountSelectComponent, FormsModule, RouterLink, IconComponent, MoneyPipe, SheetComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './payroll-adjustments.page.html',
   styleUrls: ['./payroll-adjustments.page.scss', './payroll-forms.scss'],
@@ -68,6 +69,7 @@ export class PayrollAdjustmentsPage {
   protected readonly amount = signal('');
   protected readonly note = signal('');
   protected readonly method = signal<PayMethod>('cash');
+  protected readonly account = signal('');
   private key = newIdempotencyKey();
   // Remove
   protected readonly voiding = signal<string | null>(null);
@@ -123,7 +125,8 @@ export class PayrollAdjustmentsPage {
     try {
       await firstValueFrom(this.http.post(`${this.api}/api/v1/pay-adjustments`, {
         userId: person.userId, period: this.period(), kind: this.addKind(), amount, note: this.note().trim() || null,
-        method: this.addKind() === 'advance' ? this.method() : null,
+        method: this.addKind() === 'advance' && !this.account() ? this.method() : null,
+        accountId: this.addKind() === 'advance' && this.account() ? this.account() : undefined,
       }, { headers: { 'Idempotency-Key': this.key } }));
       this.toast.success(this.addKind() === 'advance'
         ? `Advance recorded for ${person.name} · also added to Expenses → Salaries`

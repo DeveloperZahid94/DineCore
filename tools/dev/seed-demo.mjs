@@ -116,7 +116,7 @@ const reg = await http('POST', '/auth/register', {
   },
 });
 if (reg.status === 409) {
-  owner = (await http('POST', '/auth/login', { body: { email: 'owner@spiceroute.demo', password: PASSWORD } })).body.accessToken;
+  owner = (await http('POST', '/auth/login', { body: { email: 'owner@spiceroute.demo', password: PASSWORD, replace: true } })).body.accessToken;
   console.log('Demo already exists — signed in as owner@spiceroute.demo');
   await seedDietAndAllergens(owner);
   await seedPlatformBilling();

@@ -90,7 +90,8 @@ BEGIN
                                        'games', core.tenant_module_on(v_s.tenant_id, 'games'),
                                        'whatsapp', core.tenant_module_on(v_s.tenant_id, 'whatsapp')),
         'restaurant', jsonb_build_object('name', v_t.name, 'tagline', v_t.settings->>'tagline', 'currency', v_t.currency,
-                                         'locale', v_t.locale, 'brandColor', v_t.brand_color, 'logoUrl', v_t.logo_url),
+                                         'locale', v_t.locale, 'brandColor', v_t.brand_color, 'logoUrl', v_t.logo_url,
+                                         'theme', v_t.settings->>'theme'),
         'table', jsonb_build_object('label', (SELECT label FROM core.tables WHERE id = v_s.table_id), 'branchName', v_b.name),
         'categories', coalesce((
             SELECT jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name, 'icon', c.icon) ORDER BY c.sort_order, c.name)
@@ -357,7 +358,12 @@ BEGIN
     ON CONFLICT (branch_id, day) DO UPDATE SET last_number = core.order_counters.last_number + 1
     RETURNING last_number INTO v_number;
 
-    v_held := p_user_id IS NULL AND v_b.require_order_confirmation AND NOT v_s.confirmed;
+    -- Held until a waiter vouches for the table: the branch asks for that, or (V034) this
+    -- phone could not show it is at the restaurant.
+    v_held := p_user_id IS NULL AND NOT v_s.confirmed
+              AND (v_b.require_order_confirmation
+                   OR (v_b.geo_mode <> 'off'
+                       AND coalesce((SELECT g.location FROM core.session_guests g WHERE g.id = p_guest_id), 'unknown') <> 'inside'));
 
     INSERT INTO core.orders (tenant_id, branch_id, session_id, table_id, guest_id, placed_by_user, order_day, order_number,
                              status, idempotency_key, note, subtotal, serve_together)
@@ -493,6 +499,12 @@ AS $$
 DECLARE v_s core.table_sessions;
 BEGIN
     v_s := app._require_guest(true);
+    -- Strict location check turned on after this phone joined: it must show it is here first.
+    IF (SELECT geo_mode FROM core.branches WHERE id = v_s.branch_id) = 'strict'
+       AND coalesce((SELECT location FROM core.session_guests WHERE id = core.ctx_guest_id()), 'unknown') <> 'inside' THEN
+        RAISE EXCEPTION 'Please share your location, so we can check you are at the restaurant.'
+              USING ERRCODE = 'DC403', HINT = 'location_needed';
+    END IF;
     RETURN app._place_order(v_s.id, core.ctx_guest_id(), NULL, p_idem, p_items, p_note, p_serve_together);
 END $$;
 
@@ -510,10 +522,19 @@ BEGIN
     RETURN jsonb_build_object(
         'sessionId', v_s.id, 'status', v_s.status, 'openedAt', v_s.opened_at, 'closedAt', v_s.closed_at,
         'tableLabel', (SELECT label FROM core.tables WHERE id = v_s.table_id),
+        -- V034. check: off | confirm | strict; here: inside | unknown | null;
+        -- waits: this phone's orders wait for a waiter until it shares its location.
+        'location', (SELECT jsonb_build_object(
+                         'check', b.geo_mode, 'here', g.location,
+                         'waits', b.geo_mode <> 'off' AND coalesce(g.location, 'unknown') <> 'inside' AND NOT v_s.confirmed)
+                       FROM core.branches b, core.session_guests g
+                      WHERE b.id = v_s.branch_id AND g.id = core.ctx_guest_id()),
         'whatsapp', app._guest_whatsapp(v_s.id),
         'voice', app._guest_voice(v_s.branch_id),
         'review', app._guest_review(v_s.id),
         'gamesAllowed', (SELECT t.games_allowed AND core.tenant_module_on(v_s.tenant_id, 'games') FROM core.tables t WHERE t.id = v_s.table_id),
+        -- Scan to pay (V037, R__66): options and this table's "I've paid" claims.
+        'onlinePay', app._guest_online_pay(v_s),
         'waiter', (SELECT jsonb_build_object('name', app._first_name(u.full_name)) FROM core.users u WHERE u.id = v_s.waiter_id),
         'split', jsonb_build_object('allowed', (SELECT t.split_bill_allowed FROM core.tables t WHERE t.id = v_s.table_id),
                                     'preference', v_s.split_preference,

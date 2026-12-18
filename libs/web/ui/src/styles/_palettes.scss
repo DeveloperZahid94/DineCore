@@ -1,0 +1,100 @@
+// =============================================================================
+// Restaurant themes. The owner picks one in Settings → Restaurant; the apps put
+// .dc-palette-<id> on <html> (applyRestaurantLook in theme.ts). "Ember" is the
+// default and has no class: the fallbacks in _tokens.scss are its values.
+//
+// Each theme is a handful of seed colours; the canvas, glass, bars and text are
+// worked out from them below, so every theme keeps the same depth and contrast
+// (muted text 8.7:1 or more on the canvas, faint text 4.7:1 or more on raised
+// surfaces, button text 5.3:1 or more on the accent). Adding a theme: add a row
+// here and its id, name and colours to RESTAURANT_THEMES (shared contracts).
+//
+//   brand    main accent (buttons, prices, highlights)
+//   brand-2  its lighter partner (gradients)
+//   violet   second accent (badges, glows, the aurora)   — mid-tone, readable on paper
+//   cyan     third accent (the aurora, charts)
+//   hot      deep start of the "hot" gradient
+//   ink      dark canvas
+//   paper    light-mode canvas
+//   deep     readable accent text on white (light mode), 5:1 or more
+// =============================================================================
+@use 'sass:color';
+@use 'sass:map';
+@use 'sass:math';
+
+$dc-palettes: (
+  'garden': (brand: #36c77f, brand-2: #c2e66b, violet: #17927f, cyan: #f2d24b, hot: #13a368, ink: #050a08, paper: #edf2ee, deep: #13733f),
+  'ocean': (brand: #3a9dff, brand-2: #7fe0f0, violet: #6366f1, cyan: #2ee6c5, hot: #2366f5, ink: #04080e, paper: #edf1f6, deep: #0b5cb8),
+  'blossom': (brand: #ff5c93, brand-2: #ffb3c9, violet: #9b5cf6, cyan: #ffc98a, hot: #ff3d6e, ink: #0c0609, paper: #f6eff2, deep: #b3174f),
+  'royal': (brand: #a27bff, brand-2: #d9c6ff, violet: #d9468f, cyan: #4cc9f0, hot: #7c4dff, ink: #08060e, paper: #f1eef7, deep: #6427d1),
+  'bistro': (brand: #f2545b, brand-2: #ffa977, violet: #c4488a, cyan: #ffd166, hot: #d92f3a, ink: #0c0606, paper: #f5efed, deep: #ab1f2c),
+  'gold': (brand: #d6b26a, brand-2: #f1dfb2, violet: #9a7a4a, cyan: #e8e1d2, hot: #c08a32, ink: #090807, paper: #f4f1ea, deep: #80601a),
+);
+
+// Whole-number channels, so the CSS reads as plain hex / rgb().
+@function -round($c) {
+  @return rgb(
+    math.round(color.channel($c, 'red', $space: rgb)),
+    math.round(color.channel($c, 'green', $space: rgb)),
+    math.round(color.channel($c, 'blue', $space: rgb)),
+    color.channel($c, 'alpha')
+  );
+}
+
+@function -mix($a, $b, $weight) {
+  @return -round(color.mix($a, $b, $weight));
+}
+
+// A surface a little lighter than the canvas, tinted by the accent.
+@function -lift($ink, $hue, $amount) {
+  @return -mix(color.mix($hue, #fff, 18%), $ink, $amount);
+}
+
+@function -alpha($c, $a) {
+  @return color.change($c, $alpha: $a);
+}
+
+@each $name, $p in $dc-palettes {
+  $brand: map.get($p, brand);
+  $ink: map.get($p, ink);
+  $deep: map.get($p, deep);
+  $raised: -lift($ink, $brand, 4.5%);
+
+  .dc-palette-#{$name} {
+    --dc-p-brand: #{$brand};
+    --dc-p-brand-2: #{map.get($p, brand-2)};
+    --dc-p-brand-ink: #{-mix($brand, #0b0a0a, 10%)};
+    --dc-p-violet: #{map.get($p, violet)};
+    --dc-p-cyan: #{map.get($p, cyan)};
+    --dc-p-hot: #{map.get($p, hot)};
+
+    --dc-p-bg: #{$ink};
+    --dc-p-bg-raised: #{$raised};
+    --dc-p-bg-elevated: #{-lift($ink, $brand, 7%)};
+    --dc-p-thead: #{-alpha($raised, 0.92)};
+    --dc-p-chrome: #{-alpha(-lift($ink, $brand, 2%), 0.72)};
+    --dc-p-sheet-top: #{-lift($ink, $brand, 8.5%)};
+    --dc-p-toast: #{-alpha(-lift($ink, $brand, 9%), 0.92)};
+    --dc-p-glass-top: #{-alpha(-lift($ink, $brand, 12%), 0.85)};
+    --dc-p-glass-bottom: #{-alpha(-lift($ink, $brand, 6.5%), 0.78)};
+
+    --dc-p-text: #{-mix($brand, #f7f5f2, 5%)};
+    --dc-p-text-muted: #{-mix($brand, #b6b0a9, 10%)};
+    --dc-p-text-faint: #{-mix($brand, #8a847d, 10%)};
+    --dc-p-heading: #{-mix($brand, #d6d2cd, 14%)};
+    --dc-p-heading-warm: #{-mix(map.get($p, brand-2), #fff, 55%)};
+
+    --dc-p-paper: #{map.get($p, paper)};
+    --dc-p-brand-deep: #{$deep};
+    --dc-p-heading-deep: #{-mix($deep, #000, 80%)};
+  }
+}
+
+// The default look inside a themed page (a theme preview card): every seed back
+// to "not set", so the tokens fall back to their Ember values.
+.dc-palette-ember {
+  @each $seed in (brand, brand-2, brand-ink, violet, cyan, hot, bg, bg-raised, bg-elevated, thead, chrome, sheet-top, toast,
+    glass-top, glass-bottom, text, text-muted, text-faint, heading, heading-warm, paper, brand-deep, heading-deep) {
+    --dc-p-#{$seed}: initial;
+  }
+}

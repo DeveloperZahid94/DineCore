@@ -16,10 +16,23 @@ export class PlatformAuth {
   private readonly http = inject(HttpClient);
   private readonly api = inject(API_URL);
   private readonly session = signal<PlatformSession | null>(null);
+  private readonly router = inject(Router);
   private refreshing?: Promise<boolean>;
   private timer?: ReturnType<typeof setTimeout>;
+  /** Every console tab on this computer: signing out in one signs out all of them at once. */
+  private readonly tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('dc.platform-auth');
 
   readonly admin = computed(() => this.session()?.admin ?? null);
+
+  constructor() {
+    if (this.tabs) {
+      this.tabs.onmessage = (e: MessageEvent<{ type?: string }>) => {
+        if (e.data?.type !== 'signed-out' || !this.session()) return;
+        this.clear();
+        void this.router.navigate(['/login']);
+      };
+    }
+  }
 
   get token(): string | null {
     return this.session()?.accessToken ?? null;
@@ -67,6 +80,7 @@ export class PlatformAuth {
       await firstValueFrom(this.http.post(`${this.api}/api/v1/platform/auth/logout`, null, { withCredentials: true, headers: CLIENT_HEADER }));
     } finally {
       this.clear();
+      this.tabs?.postMessage({ type: 'signed-out' });
     }
   }
 

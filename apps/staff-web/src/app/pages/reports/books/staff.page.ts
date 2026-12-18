@@ -20,15 +20,9 @@ interface StaffReport {
   imports: [ReportFrameComponent, AmountPipe, CountPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <dc-report-frame title="Staff performance" description="Per person: hours on shift, tables and guests served, sales from their tables, guest calls and ratings."
+    <dc-report-frame title="Staff performance"
                      [head]="r.data()?.head ?? null" [loading]="r.loading()" [error]="r.error()" (csv)="csv()">
       @if (r.data(); as d) {
-        <div class="rpt-summary">
-          <div><span>Hours on shift</span><strong>{{ d.totals.hours }}</strong></div>
-          <div><span>Guest calls</span><strong>{{ d.totals.calls | cnt }}</strong></div>
-          <div><span>Answered in time</span><strong>{{ pct(d.totals.onTime, d.totals.calls) }}</strong></div>
-          <div><span>Average answer</span><strong>{{ secs(d.totals.avgResponse) }}</strong></div>
-        </div>
         <div class="rpt-table-wrap">
           <table>
             <thead><tr><th scope="col">Person</th><th scope="col" class="num">Hours</th><th scope="col" class="num">Tables</th><th scope="col" class="num">Guests</th>
@@ -47,8 +41,6 @@ interface StaffReport {
             </tbody>
           </table>
         </div>
-        <p class="rpt-note">Sales are paid bills of the tables someone served. “In time” means answered within the branch's call time.
-          @if (d.totals.unassignedTables) { {{ d.totals.unassignedTables }} tables had no waiter assigned. }</p>
       }
     </dc-report-frame>
   `,

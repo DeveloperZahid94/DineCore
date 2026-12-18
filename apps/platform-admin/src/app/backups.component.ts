@@ -3,9 +3,12 @@ import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { IconComponent, PagesComponent, SheetComponent, paged } from '@dinecore/ui';
 import { ToastService, errorMessage } from '@dinecore/web-core';
-import { PlatformApi, type BackupsOverview } from './platform-api';
+import { PlatformApi, type BackupsOverview, type RestoreResult } from './platform-api';
 
-/** One backup per restaurant: download to this computer, keep in the database, or both on a schedule. */
+/**
+ * One backup per restaurant: download to this computer, keep in the database, or both on a schedule.
+ * A deleted restaurant comes back from its file (Restore from a file).
+ */
 @Component({
   selector: 'dc-backups',
   imports: [FormsModule, DatePipe, DecimalPipe, IconComponent, SheetComponent, PagesComponent],
@@ -32,6 +35,27 @@ import { PlatformApi, type BackupsOverview } from './platform-api';
         </div>
         <p class="dc-faint">Database: {{ mb(d.databaseBytes) }} MB, of which backups {{ mb(d.backupBytes) }} MB. Neon's free plan holds 1,000 MB.
           Backups inside the database do not help if the database itself is lost, so download one regularly too.</p>
+      </form>
+
+      <form class="dc-card restore" (ngSubmit)="restore()">
+        <div><h2><dc-icon name="upload" />Restore from a file</h2>
+          <p class="dc-faint">Brings back a deleted restaurant from its backup file (.json.gz), with its staff, orders, bills and photos.
+            Only a restaurant that is not here any more can be restored.</p></div>
+        @if (restoreError()) { <p class="dc-alert" role="alert">{{ restoreError() }}</p> }
+        @if (restored(); as r) {
+          <p class="dc-alert dc-alert--success" role="status"><strong>{{ r.name }}</strong> is back as it was on {{ r.takenAt | date: 'd MMM y, HH:mm' }}:
+            {{ r.rows | number }} rows and {{ r.files }} photo{{ r.files === 1 ? '' : 's' }}. It is {{ r.status }}; staff sign in with their own passwords.</p>
+        }
+        <div class="row">
+          <label class="dc-field file"><span>Backup file</span>
+            <input class="dc-input" type="file" name="file" accept=".gz,.json,application/gzip,application/json" (change)="pick($event)" [disabled]="busy()" />
+          </label>
+          <label class="dc-field"><span>Your password</span>
+            <input class="dc-input" type="password" name="restorePassword" [(ngModel)]="restorePassword" autocomplete="current-password" [disabled]="busy()" />
+          </label>
+          <button class="dc-btn dc-btn--primary" type="submit" [disabled]="busy() || !file() || !restorePassword()">
+            <dc-icon name="upload" [size]="16" />{{ busy() && restoring() ? 'Restoring…' : 'Restore restaurant' }}</button>
+        </div>
       </form>
 
       <section class="dc-card dc-card--flush">
@@ -78,7 +102,8 @@ import { PlatformApi, type BackupsOverview } from './platform-api';
   `,
   styles: `
     :host { display: flex; flex-direction: column; gap: var(--dc-space-4); }
-    .auto, .ask { display: flex; flex-direction: column; gap: var(--dc-space-4); }
+    .auto, .ask, .restore { display: flex; flex-direction: column; gap: var(--dc-space-4); }
+    .row .file { flex: 1 1 280px; }
     .ask { padding: 32px 28px 28px; p:first-child { padding-right: 44px; } }
     .head { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
     h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-family: var(--dc-font-sans); font-size: var(--dc-text-lg); font-weight: 800; dc-icon { color: var(--dc-brand-2); } }
@@ -106,6 +131,11 @@ export class BackupsComponent implements OnInit {
   protected readonly target = signal<{ path: string; name: string } | null>(null);
   protected readonly password = signal('');
   protected readonly askError = signal('');
+  protected readonly file = signal<File | null>(null);
+  protected readonly restorePassword = signal('');
+  protected readonly restoreError = signal('');
+  protected readonly restoring = signal(false);
+  protected readonly restored = signal<RestoreResult | null>(null);
 
   protected readonly intervals = computed(() => {
     const list = [{ hours: 12, label: 'Every 12 hours' }, { hours: 24, label: 'Every day' }, { hours: 168, label: 'Every week' }, { hours: 720, label: 'Every 30 days' }];
@@ -169,6 +199,27 @@ export class BackupsComponent implements OnInit {
       this.toast.success(`Backup of ${t.name} downloaded.`);
     }, this.askError);
     this.password.set('');
+  }
+
+  protected pick(event: Event) {
+    this.file.set((event.target as HTMLInputElement).files?.[0] ?? null);
+    this.restoreError.set('');
+    this.restored.set(null);
+  }
+
+  protected async restore() {
+    const file = this.file();
+    if (!file) return;
+    this.restoring.set(true);
+    this.restored.set(null);
+    await this.work(async () => {
+      const r = await this.api.restoreTenant(file, this.restorePassword());
+      this.restored.set(r);
+      this.toast.success(`${r.name} was restored.`);
+      await this.load();
+    }, this.restoreError);
+    this.restoring.set(false);
+    this.restorePassword.set('');
   }
 
   private async work(job: () => Promise<void>, error: typeof this.error) {

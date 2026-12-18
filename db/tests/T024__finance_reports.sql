@@ -138,12 +138,16 @@ BEGIN
         RAISE EXCEPTION 'FAIL 13: expense filters';
     END IF;
 
-    -- 7. Cash book: received 2898 (the reversed payment is not money in), paid out 1700.
-    r := app.report_cash_book(NULL, v_today, v_today);
-    IF r->'totals'->>'in' <> '2898.00' OR r->'totals'->>'out' <> '1700.00' OR r->'totals'->>'net' <> '1198.00'
-       OR r->'totals'->>'cashNet' <> '1198.00' OR r->'days'->0->'outBy'->>'cash' <> '1700.00' THEN
-        RAISE EXCEPTION 'FAIL 14: cash book %', r;
+    -- 7. Accounts: everything went through the branch's cash drawer (made on first use): received 2898
+    --    (the reversed payment is not money in), paid out 1700.
+    r := app.report_accounts(NULL, v_today, v_today, NULL, 50, 0);
+    IF jsonb_array_length(r->'accounts') <> 1 OR r->'accounts'->0->>'kind' <> 'cash' OR r->'totals'->>'in' <> '2898.00'
+       OR r->'totals'->>'out' <> '1700.00' OR r->'totals'->>'closing' <> '1198.00' OR (r->>'total')::int <> 3
+       OR r->'entries'->2->>'balance' <> '1198.00' OR r->'days'->0->>'net' <> '1198.00' THEN
+        RAISE EXCEPTION 'FAIL 14: accounts %', r;
     END IF;
+    r := app.report_sales_book(NULL, v_today, v_today);
+    IF r->'byAccount'->0->>'amount' <> '2898.00' OR r->'months'->0->>'total' <> '2898.00' THEN RAISE EXCEPTION 'FAIL 14b: sales by account / month %', r; END IF;
 
     -- 8. Payroll: per branch; months worked out live say so.
     PERFORM app.pay_settings_save(v_kim, NULL, jsonb_build_object('branchId', a.branch_id, 'payType', 'monthly', 'rate', '30000'));
@@ -206,12 +210,12 @@ BEGIN
     EXCEPTION WHEN SQLSTATE 'DC404' THEN NULL; END;
     BEGIN PERFORM app.report_payroll_book(a.branch_id, v_today, v_today); RAISE EXCEPTION 'FAIL 31: cross-tenant payroll';
     EXCEPTION WHEN SQLSTATE 'DC404' THEN NULL; END;
-    BEGIN PERFORM app.report_cash_book(a.branch_id, v_today, v_today); RAISE EXCEPTION 'FAIL 32: cross-tenant cash book';
+    BEGIN PERFORM app.report_accounts(a.branch_id, v_today, v_today, NULL, 50, 0); RAISE EXCEPTION 'FAIL 32: cross-tenant accounts';
     EXCEPTION WHEN SQLSTATE 'DC404' THEN NULL; END;
     IF app.report_pnl(NULL, v_today, v_today)->'income'->>'grossReceipts' <> '0'
        OR (app.report_bill_register(NULL, v_today, v_today, 'all', 50, 0)->>'total')::int <> 0
        OR app.report_expense_book(NULL, v_today, v_today, NULL, NULL, 'all', 50, 0)->'totals'->>'amount' <> '0'
-       OR app.report_cash_book(NULL, v_today, v_today)->'totals'->>'in' <> '0'
+       OR jsonb_array_length(app.report_accounts(NULL, v_today, v_today, NULL, 50, 0)->'accounts') <> 0
        OR app.report_item_sales(NULL, v_today, v_today)->'totals'->>'amount' <> '0'
        OR app.report_tax(NULL, v_today, v_today)->'totals'->>'tax' <> '0'
        OR (app.report_sales_book(NULL, v_today, v_today)->'voided'->>'count')::int <> 0

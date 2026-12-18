@@ -135,7 +135,7 @@
           <ul class="mini">
             @for (p of b.payments; track p.id) {
               <li [class.rev]="p.status === 'reversed'">
-                <span>Cash {{ minor(p.amount) | money: b.currency : b.locale }}@if (p.partNo) { · part {{ p.partNo }} } · {{ p.recordedBy }}</span>
+                <span>{{ p.account ?? 'Cash' }} {{ minor(p.amount) | money: b.currency : b.locale }}@if (p.partNo) { · part {{ p.partNo }} } · {{ p.recordedBy }}</span>
                 <span>{{ when(p.recordedAt) }}@if (p.status === 'reversed') { · reversed: {{ p.reversalReason }} }</span>
               </li>
             }

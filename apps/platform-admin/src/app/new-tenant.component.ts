@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { IconComponent } from '@dinecore/ui';
+import { IconComponent, ThemePickerComponent } from '@dinecore/ui';
+import { DEFAULT_THEME, type RestaurantThemeId } from '@dinecore/contracts';
 import { ToastService, errorMessage, fieldErrors } from '@dinecore/web-core';
 import { CredentialsCardComponent } from './credentials-card.component';
 import { PlatformApi, money, type Credentials, type Plan } from './platform-api';
@@ -11,7 +12,7 @@ const slugify = (s: string) =>
 /** Onboard a restaurant: tenant + owner (temporary password) + first branch. */
 @Component({
   selector: 'dc-new-tenant',
-  imports: [FormsModule, IconComponent, CredentialsCardComponent],
+  imports: [FormsModule, IconComponent, ThemePickerComponent, CredentialsCardComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="pa-sheet">
@@ -95,6 +96,12 @@ const slugify = (s: string) =>
             }
           </fieldset>
 
+          <fieldset class="pa-section">
+            <legend class="pa-h"><dc-icon name="palette" [size]="16" />Look</legend>
+            <dc-theme-picker [(theme)]="m.theme" [(brandColor)]="m.brandColor" legend="Theme"
+                             hint="Its guest menu, sign-in page, staff screens and kitchen display. Only you can change it later (on its page)." />
+          </fieldset>
+
           <div class="pa-row pa-row--end">
             <button class="dc-btn dc-btn--ghost" type="button" (click)="closed.emit()">Cancel</button>
             <button class="dc-btn dc-btn--primary" type="submit" [disabled]="busy() || f.invalid">
@@ -138,6 +145,7 @@ export class NewTenantComponent implements OnInit {
       branchName: 'Main branch', ownerName: '', ownerEmail: '',
       planCode: '',
       billingCycle: 'monthly' as 'monthly' | 'yearly', billingEmail: '', sendEmail: true,
+      theme: DEFAULT_THEME as RestaurantThemeId, brandColor: null as string | null,
     };
   }
 

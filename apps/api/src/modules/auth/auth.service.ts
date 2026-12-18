@@ -6,6 +6,7 @@ import type {
 } from '@dinecore/contracts';
 import { sessionUserSchema } from '@dinecore/contracts';
 import { AppError } from '../../common/errors';
+import { describeDevice } from '../../common/device';
 import { hashPassword, verifyPassword } from '../../common/security/passwords';
 import {
   ACCESS_TOKEN_TTL_SECONDS,
@@ -34,6 +35,8 @@ interface ClaimsRow {
   tenant_name: string;
   tenant_status: string;
   must_change_password: boolean | null;
+  session_id: string | null;
+  idle_minutes: number | null;
 }
 
 const toSessionUser = (r: ClaimsRow): SessionUser =>
@@ -49,7 +52,23 @@ const toSessionUser = (r: ClaimsRow): SessionUser =>
     tenantName: r.tenant_name,
     tenantStatus: r.tenant_status,
     mustChangePassword: r.must_change_password === true,
+    sessionId: r.session_id ?? null,
+    idleMinutes: r.idle_minutes ?? null,
   });
+
+/** 409 naming the other device (only ever sent after the right password). */
+function sessionActive(detail: string | undefined): AppError {
+  let info: { device?: string | null; lastSeen?: string } = {};
+  try {
+    info = JSON.parse(detail ?? '{}');
+  } catch {
+    // keep the generic answer
+  }
+  return new AppError(409, 'session_active', 'This account is already signed in on another device.', [
+    { path: 'device', message: describeDevice(info.device) },
+    { path: 'lastSeen', message: info.lastSeen ? new Date(info.lastSeen).toISOString() : '' },
+  ]);
+}
 
 const INVALID_LOGIN = () =>
   new AppError(401, 'invalid_credentials', 'Incorrect email or password');
@@ -125,7 +144,7 @@ export class AuthService {
     try {
       rows = await this.db.system(meta, (q) =>
         q<ClaimsRow>(
-          'SELECT * FROM sys.auth_login_complete($1, $2, $3, $4, $5, $6)',
+          'SELECT * FROM sys.auth_login_complete($1, $2, $3, $4, $5, $6, $7)',
           [
             account.user_id,
             ok,
@@ -133,11 +152,14 @@ export class AuthService {
             ok ? expires : null,
             meta.ip ?? null,
             meta.userAgent ?? null,
+            input.replace === true,
           ],
         ),
       );
     } catch (err) {
-      const e = err as { code?: string; hint?: string };
+      const e = err as { code?: string; hint?: string; detail?: string };
+      // Signed in on another device: the app asks "sign in here instead?" and retries with replace.
+      if (e.code === 'DC409' && e.hint === 'session_active') throw sessionActive(e.detail);
       // Expired temporary password / ended membership: the password was right, so say why.
       if (e.code === 'DC401' && e.hint !== 'temp_password_expired') throw INVALID_LOGIN(); // locked / disabled: same message
       throw err;
@@ -226,14 +248,16 @@ export class AuthService {
     return this.issue(row, refresh.token, expires);
   }
 
+  /** Ends the presented sign-in; returns its session id (null if unknown). */
   async logout(
     presentedToken: string | undefined,
     meta: ClientMeta,
-  ): Promise<void> {
-    if (!presentedToken) return;
-    await this.db.system(meta, (q) =>
-      q('SELECT sys.auth_revoke_session($1)', [hashToken(presentedToken)]),
+  ): Promise<string | null> {
+    if (!presentedToken) return null;
+    const [row] = await this.db.system(meta, (q) =>
+      q<{ sid: string | null }>('SELECT sys.auth_revoke_session($1) AS sid', [hashToken(presentedToken)]),
     );
+    return row?.sid ?? null;
   }
 
   private async issue(

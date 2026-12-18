@@ -5,6 +5,8 @@ import { AuroraComponent, IconComponent, SceneComponent } from '@dinecore/ui';
   selector: 'dc-auth-layout',
   imports: [AuroraComponent, SceneComponent, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  // Sign-in screens are designed around their dark backdrop: they stay dark in the light theme.
+  host: { class: 'dc-theme-dark' },
   template: `
     <div class="wrap">
       <dc-aurora class="bg" [intensity]="0.9" />

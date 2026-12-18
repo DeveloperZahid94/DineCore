@@ -29,6 +29,18 @@
     </div>
   }
 
+  @if (floor()?.tables?.length && !arranging()) {
+    <div class="dc-card games-bar">
+      <span class="dc-icon-tile dc-icon-tile--info"><dc-icon name="qr" [size]="16" /></span>
+      <p><strong>Pay online from the table</strong>
+        <span class="dc-faint">{{ onlineOn() === 0 ? 'Off at every table' : onlineOn() === floor()!.tables.length ? 'On at every table' : 'On at ' + onlineOn() + ' of ' + floor()!.tables.length + ' tables' }} · the ways to pay are in Settings → Online payment</span></p>
+      <div class="games-actions">
+        <button type="button" class="dc-btn dc-btn--sm" (click)="setAllOnline(true)" [disabled]="onlineBusy() || onlineOn() === floor()!.tables.length">Turn on for all</button>
+        <button type="button" class="dc-btn dc-btn--sm" (click)="setAllOnline(false)" [disabled]="onlineBusy() || onlineOn() === 0">Turn off for all</button>
+      </div>
+    </div>
+  }
+
   @if (!floor() && !error()) {
     <div class="dc-skeleton" style="height: 260px"></div>
   } @else if (floor() && !areas().length) {
@@ -83,6 +95,7 @@
                   <span class="dc-faint seats"><dc-icon name="users" [size]="13" />{{ t.seats }}</span>
                   @if (t.splitBillAllowed) { <span class="dc-badge dc-badge--info" title="Guests can split the bill"><dc-icon name="split" [size]="12" />Split</span> }
                   @if (t.gamesAllowed && modules.has('games')) { <span class="dc-badge dc-badge--brand" title="Guests can play games while they wait"><dc-icon name="game" [size]="12" />Games</span> }
+                  @if (t.onlinePayAllowed) { <span class="dc-badge dc-badge--info" title="Guests can pay online by scanning your payment QR"><dc-icon name="qr" [size]="12" />Pay online</span> }
                   @if (t.session) { <span class="dc-badge dc-badge--success">In use</span> }
                   @else if (!t.isActive) { <span class="dc-badge">Inactive</span> }
                 </div>
@@ -168,6 +181,8 @@
       <label class="dc-check split-opt"><input type="checkbox" name="games" [(ngModel)]="tableDraft.games" />
         <span><strong>Allow games while waiting</strong><small class="dc-faint">After ordering, guests can open small games on their phone (memory, catch, tic-tac-toe). Great for family tables.</small></span></label>
     }
+    <label class="dc-check split-opt"><input type="checkbox" name="onlinePay" [(ngModel)]="tableDraft.onlinePay" />
+      <span><strong>Allow paying online</strong><small class="dc-faint">Once the bill is ready, guests can scan your payment QR (Google Pay, JazzCash…) and tap “I've paid”. A cashier confirms the money arrived. Set the ways to pay in Settings → Online payment.</small></span></label>
     @if (!isNewTable()) { <label class="dc-check"><input type="checkbox" name="isActive" [(ngModel)]="tableDraft.isActive" /> Accepting guests</label> }
     @else { <p class="dc-faint">A secure QR code is created automatically.</p> }
     <div class="actions"><button type="button" class="dc-btn" (click)="tableEdit.set(null)">Cancel</button>

@@ -6,7 +6,7 @@
 .pad { display: flex; flex-direction: column; gap: 12px; padding: var(--dc-space-4); }
 .row-sk { height: 44px; }
 .clickable { cursor: pointer; &:focus-visible { outline: 2px solid var(--dc-brand-2); outline-offset: -2px; } }
-.staff { display: inline-flex; vertical-align: middle; margin-left: 6px; padding: 3px; border-radius: 6px; color: var(--dc-violet); background: rgb(124 92 255 / 0.14); }
+.staff { display: inline-flex; vertical-align: middle; margin-left: 6px; padding: 3px; border-radius: 6px; color: var(--dc-violet); background: color-mix(in srgb, var(--dc-violet) 14%, transparent); }
 
 // Phone: rows become cards.
 @media (max-width: 640px) {

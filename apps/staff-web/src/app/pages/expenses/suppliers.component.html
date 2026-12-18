@@ -90,12 +90,7 @@
         @if (advOpen()) {
           <form class="adv-form" (ngSubmit)="giveAdvance()" novalidate>
             <p class="dc-faint small">Money paid before their bills. It is used up when you pay their next bills “from advance”.</p>
-            <div class="methods" role="radiogroup" aria-label="Paid by">
-              @for (m of methods; track m.code) {
-                <button type="button" role="radio" class="chip" [class.on]="advMethod() === m.code" [attr.aria-checked]="advMethod() === m.code" (click)="advMethod.set(m.code)">
-                  <dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
-              }
-            </div>
+            <dc-account-select label="Paid from" purpose="pay" [branchId]="branchId()" [(value)]="advAccount" />
             <div class="adv-row">
               <input class="dc-input" name="advAmt" inputmode="decimal" placeholder="Amount" aria-label="Advance amount" [ngModel]="advAmount()" (ngModelChange)="advAmount.set($event)" />
               <input class="dc-input" name="advNote" maxlength="200" placeholder="Note (optional)" aria-label="Advance note" [ngModel]="advNote()" (ngModelChange)="advNote.set($event)" />
@@ -125,7 +120,7 @@
             <li [class.void]="en.voided" class="t-{{ en.type }}">
               <span class="d">{{ en.date }}</span>
               <span class="w">
-                <strong>{{ en.type === 'bill' ? 'Bill' : en.type === 'advance' ? 'Advance given' : en.type === 'from_advance' ? 'Paid from advance' : 'Paid · ' + methodLabel(en.method ?? '') }}</strong>
+                <strong>{{ en.type === 'bill' ? 'Bill' : en.type === 'advance' ? 'Advance given' : en.type === 'from_advance' ? 'Paid from advance' : 'Paid · ' + (en.account ?? methodLabel(en.method ?? '')) }}</strong>
                 @if (en.text || en.reference) { <small>{{ en.text }}@if (en.reference) { · No. {{ en.reference }} }</small> }
                 @if (en.voided && en.voidReason) { <small class="vr">Voided: {{ en.voidReason }}</small> }
               </span>

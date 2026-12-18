@@ -1,3 +1,4 @@
+import { AccountSelectComponent } from '../../core/account-select.component';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -26,7 +27,7 @@ import {
  */
 @Component({
   selector: 'dc-payroll-page',
-  imports: [FormsModule, RouterLink, IconComponent, MoneyPipe, SheetComponent, PayslipComponent, PaySettingsSheetComponent, PagesComponent],
+  imports: [AccountSelectComponent, FormsModule, RouterLink, IconComponent, MoneyPipe, SheetComponent, PayslipComponent, PaySettingsSheetComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './payroll.page.html',
   styleUrls: ['./payroll.page.scss', './payroll-forms.scss'],
@@ -84,6 +85,7 @@ export class PayrollPage {
   protected readonly adjAmount = signal('');
   protected readonly adjNote = signal('');
   protected readonly adjMethod = signal<PayMethod>('cash');
+  protected readonly adjAccount = signal('');
   protected readonly voidingAdj = signal<string | null>(null);
   protected readonly voidReason = signal('');
   private adjKey = newIdempotencyKey();
@@ -91,6 +93,8 @@ export class PayrollPage {
   protected readonly confirmApprove = signal(false);
   protected readonly paying = signal(false);
   protected readonly payMethod = signal<PayMethod>('bank');
+  /** The account salaries are paid from. */
+  protected readonly payAccount = signal('');
   protected readonly payDay = signal('');
   protected readonly reopening = signal(false);
   protected readonly reopenReason = signal('');
@@ -160,7 +164,8 @@ export class PayrollPage {
     try {
       await firstValueFrom(this.http.post(`${this.api}/api/v1/pay-adjustments`, {
         userId: a.person.userId, period: this.period(), kind: this.adjKind(), amount, note: this.adjNote().trim() || null,
-        method: this.adjKind() === 'advance' ? this.adjMethod() : null,
+        method: this.adjKind() === 'advance' && !this.adjAccount() ? this.adjMethod() : null,
+        accountId: this.adjKind() === 'advance' && this.adjAccount() ? this.adjAccount() : undefined,
       }, { headers: { 'Idempotency-Key': this.adjKey } }));
       this.adjKey = newIdempotencyKey();
       this.toast.success(this.adjKind() === 'advance'
@@ -229,7 +234,7 @@ export class PayrollPage {
     this.busy.set(true);
     try {
       this.doc.set(await firstValueFrom(this.http.post<Payroll>(`${this.api}/api/v1/pay-runs/${run.id}/pay`, {
-        version: run.version, method: this.payMethod(), paidOn: this.payDay() || undefined,
+        version: run.version, method: this.payAccount() ? undefined : this.payMethod(), accountId: this.payAccount() || undefined, paidOn: this.payDay() || undefined,
       })));
       this.toast.success('Salaries paid · recorded in Expenses → Salaries');
       void this.ctx?.reload();

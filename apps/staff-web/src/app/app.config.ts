@@ -2,6 +2,7 @@ import { ApplicationConfig, inject, provideAppInitializer, provideBrowserGlobalE
 import { provideHttpClient, withFetch, withInterceptors } from '@angular/common/http';
 import { provideRouter, withComponentInputBinding, withInMemoryScrolling, withViewTransitions } from '@angular/router';
 import { AuthStore, authInterceptor, serviceStatusInterceptor } from '@dinecore/web-core';
+import { SHEET_CLOSE_ON_BACKDROP } from '@dinecore/ui';
 import { appRoutes } from './app.routes';
 
 export const appConfig: ApplicationConfig = {
@@ -11,5 +12,7 @@ export const appConfig: ApplicationConfig = {
     provideRouter(appRoutes, withComponentInputBinding(), withViewTransitions(), withInMemoryScrolling({ scrollPositionRestoration: 'top' })),
     // Restore the session from the refresh cookie before routing.
     provideAppInitializer(() => inject(AuthStore).init()),
+    // Staff pop-ups (forms, bills, payments) close only with their Close / Cancel buttons, never by a tap outside.
+    { provide: SHEET_CLOSE_ON_BACKDROP, useValue: false },
   ],
 };

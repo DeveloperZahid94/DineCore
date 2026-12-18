@@ -1,7 +1,14 @@
 // =============================================================================
 // DineCore design tokens — "Luminous Depth".
-// Deep warm-black canvas, layered glass, ember + violet light. A restaurant's
-// brand colour (--dc-brand) re-themes everything at runtime.
+// Deep warm-black canvas, layered glass, ember + violet light.
+//
+// Restaurant themes: a theme class on <html> (.dc-palette-garden …, see
+// _palettes.scss) sets a few --dc-p-* seeds; the tokens below read them, with
+// today's "Ember" values as the fallback, so no class = the default look.
+// A restaurant's own accent colour is the --dc-p-brand seed, set inline.
+// The seeds are read again wherever a block re-declares the tokens
+// (.dc-theme-dark, .dc-theme-light), so dark islands such as the kitchen
+// display follow the theme too.
 // =============================================================================
 @property --dc-angle {
   syntax: '<angle>';
@@ -9,37 +16,58 @@
   inherits: false;
 }
 
-:root {
+// .dc-theme-dark keeps a part of the page dark when the app is light (sign-in screens).
+:root,
+.dc-theme-dark {
   color-scheme: dark;
 
   // Brand light
-  --dc-brand: #ff7a2f;
-  --dc-brand-2: #ffb547;
-  --dc-brand-ink: #1a0d04;
-  --dc-violet: #7c5cff;
-  --dc-cyan: #22d3ee;
+  --dc-brand: var(--dc-p-brand, #ff7a2f);
+  --dc-brand-2: var(--dc-p-brand-2, #ffb547);
+  --dc-brand-soft: var(--dc-p-brand-2, #ffb547);   // brand-2 in both modes (light mode darkens brand-2 for text): gradients, charts
+  --dc-brand-ink: var(--dc-p-brand-ink, #1a0d04);
+  --dc-violet: var(--dc-p-violet, #7c5cff);
+  --dc-cyan: var(--dc-p-cyan, #22d3ee);
   --dc-gradient: linear-gradient(135deg, var(--dc-brand) 0%, var(--dc-brand-2) 100%);
-  --dc-gradient-hot: linear-gradient(120deg, #ff5f3d 0%, var(--dc-brand) 40%, var(--dc-brand-2) 100%);
+  --dc-gradient-hot: linear-gradient(120deg, var(--dc-p-hot, #ff5f3d) 0%, var(--dc-brand) 40%, var(--dc-brand-2) 100%);
   --dc-ai: linear-gradient(135deg, #a78bfa 0%, #60a5fa 50%, #34d399 100%);
   --dc-aurora: conic-gradient(from var(--dc-angle), var(--dc-brand), var(--dc-violet), var(--dc-cyan), var(--dc-brand-2), var(--dc-brand));
 
+  // Theme-dependent fills that used to be written as fixed colours (light values below).
+  --dc-field: linear-gradient(180deg, rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.2));
+  --dc-field-inset: inset 0 1px 2px rgb(0 0 0 / 0.35);
+  --dc-hover-line: rgb(255 255 255 / 0.24);
+  --dc-heading: linear-gradient(180deg, #fff 0%, var(--dc-p-heading, #d9cfc4) 100%);
+  --dc-heading-warm: linear-gradient(180deg, #fff 30%, var(--dc-p-heading-warm, #ffd2b0));
+  --dc-thead: var(--dc-p-thead, rgb(18 16 21 / 0.92));
+  --dc-track: rgb(0 0 0 / 0.3);
+  --dc-track-inset: inset 0 1px 3px rgb(0 0 0 / 0.4);
+  --dc-pill-on: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0.06));
+  --dc-pill-on-shadow: inset 0 1px 0 rgb(255 255 255 / 0.15), 0 4px 14px -4px rgb(0 0 0 / 0.6);
+  --dc-tile: linear-gradient(145deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.03));
+  --dc-scrollbar: rgb(255 255 255 / 0.16);
+  --dc-dots: rgb(255 255 255 / 0.07);
+  --dc-chrome: var(--dc-p-chrome, rgb(12 11 14 / 0.72));         // app sidebar and top bar
+  --dc-sheet-top: var(--dc-p-sheet-top, #1b1814);
+  --dc-toast: var(--dc-p-toast, rgb(28 25 21 / 0.92));
+
   // Canvas & surfaces (glass layers)
-  --dc-bg: #08070a;
-  --dc-bg-raised: #121015;
-  --dc-bg-elevated: #18151c;
+  --dc-bg: var(--dc-p-bg, #08070a);
+  --dc-bg-raised: var(--dc-p-bg-raised, #121015);
+  --dc-bg-elevated: var(--dc-p-bg-elevated, #18151c);
   --dc-surface: rgb(255 255 255 / 0.035);
   --dc-surface-2: rgb(255 255 255 / 0.065);
   --dc-surface-3: rgb(255 255 255 / 0.1);
   --dc-glass: linear-gradient(180deg, rgb(255 255 255 / 0.075) 0%, rgb(255 255 255 / 0.025) 100%);
-  --dc-glass-strong: linear-gradient(180deg, rgb(32 28 36 / 0.85) 0%, rgb(20 18 24 / 0.78) 100%);
+  --dc-glass-strong: linear-gradient(180deg, var(--dc-p-glass-top, rgb(32 28 36 / 0.85)) 0%, var(--dc-p-glass-bottom, rgb(20 18 24 / 0.78)) 100%);
   --dc-border: rgb(255 255 255 / 0.075);
   --dc-border-strong: rgb(255 255 255 / 0.14);
   --dc-highlight: inset 0 1px 0 rgb(255 255 255 / 0.08);
 
   // Text
-  --dc-text: #f6f1ea;
-  --dc-text-muted: #b8ad9f;           // 8.6:1 on --dc-bg
-  --dc-text-faint: #857c71;           // 4.9:1
+  --dc-text: var(--dc-p-text, #f6f1ea);
+  --dc-text-muted: var(--dc-p-text-muted, #b8ad9f);           // 8.6:1 on --dc-bg
+  --dc-text-faint: var(--dc-p-text-faint, #857c71);           // 4.9:1
 
   // Semantic
   --dc-veg: #5ad58d;
@@ -82,7 +110,7 @@
   --dc-shadow-md: 0 18px 40px -22px rgb(0 0 0 / 0.85);
   --dc-shadow-lg: 0 40px 90px -30px rgb(0 0 0 / 0.9);
   --dc-glow: 0 12px 40px -10px color-mix(in oklab, var(--dc-brand) 70%, transparent);
-  --dc-glow-violet: 0 12px 40px -10px rgb(124 92 255 / 0.6);
+  --dc-glow-violet: 0 12px 40px -10px color-mix(in srgb, var(--dc-violet) 60%, transparent);
   --dc-blur: saturate(170%) blur(20px);
 
   // Motion
@@ -107,8 +135,8 @@
 .dc-theme-light {
   color-scheme: light;
 
-  --dc-brand-2: color-mix(in oklab, var(--dc-brand) 82%, #6b2a00);   // readable accent on white
-  --dc-bg: #f2f0ec;
+  --dc-brand-2: var(--dc-p-brand-deep, color-mix(in oklab, var(--dc-brand) 82%, #6b2a00));   // readable accent on white
+  --dc-bg: var(--dc-p-paper, #f2f0ec);
   --dc-bg-raised: #ffffff;
   --dc-bg-elevated: #ffffff;
   --dc-surface: rgb(255 255 255 / 0.78);
@@ -120,7 +148,24 @@
   --dc-border-strong: rgb(28 25 23 / 0.14);
   --dc-highlight: inset 0 1px 0 rgb(255 255 255 / 0.95);
   --dc-paper-tint-1: color-mix(in oklab, var(--dc-brand) 14%, transparent);
-  --dc-paper-tint-2: rgb(124 92 255 / 0.08);
+  --dc-paper-tint-2: color-mix(in srgb, var(--dc-violet) 8%, transparent);
+
+  --dc-field: linear-gradient(180deg, #ffffff, #fdfcfb);   // an image, not a colour: .dc-select layers it under its arrow
+  --dc-field-inset: inset 0 1px 2px rgb(28 25 23 / 0.06);
+  --dc-hover-line: rgb(28 25 23 / 0.24);
+  --dc-heading: linear-gradient(180deg, #1c1917 0%, #44403c 100%);
+  --dc-heading-warm: linear-gradient(180deg, #1c1917 35%, var(--dc-p-heading-deep, #9a3412));
+  --dc-thead: rgb(250 249 247 / 0.96);
+  --dc-track: rgb(28 25 23 / 0.06);
+  --dc-track-inset: inset 0 1px 2px rgb(28 25 23 / 0.06);
+  --dc-pill-on: #ffffff;
+  --dc-pill-on-shadow: 0 1px 2px rgb(28 25 23 / 0.08), 0 4px 12px -6px rgb(28 25 23 / 0.25);
+  --dc-tile: linear-gradient(145deg, #ffffff, rgb(28 25 23 / 0.04));
+  --dc-scrollbar: rgb(28 25 23 / 0.22);
+  --dc-dots: rgb(28 25 23 / 0.06);
+  --dc-chrome: rgb(255 255 255 / 0.82);
+  --dc-sheet-top: #ffffff;
+  --dc-toast: rgb(255 255 255 / 0.97);
 
   --dc-text: #1c1917;
   --dc-text-muted: #57534e;          // 7.4:1 on #f2f0ec
@@ -141,6 +186,8 @@
 
   color: var(--dc-text);
 }
+
+.dc-theme-dark { color: var(--dc-text); }
 
 @media (prefers-reduced-motion: reduce) {
   :root {

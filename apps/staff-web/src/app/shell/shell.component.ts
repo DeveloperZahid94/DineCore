@@ -1,9 +1,9 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, computed, effect, inject, signal, untracked } from '@angular/core';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { DatePipe } from '@angular/common';
 import { filter, map } from 'rxjs';
-import { IconComponent } from '@dinecore/ui';
+import { IconComponent, ThemeService, applyRestaurantLook } from '@dinecore/ui';
 import { AuthStore, BranchStore, RealtimeService, ToastService, errorMessage } from '@dinecore/web-core';
 import { NAV } from '../core/nav';
 import { CommandPaletteComponent } from './command-palette.component';
@@ -12,10 +12,11 @@ import { ShiftStore } from '../core/shift.store';
 import { TenantInfoService } from '../pages/dashboard/shared/tenant-info.service';
 import { CallAlarmService } from '../core/call-alarm.service';
 import { CallAlarmComponent } from './call-alarm.component';
+import { IdleWatchComponent } from './idle-watch.component';
 
 @Component({
   selector: 'dc-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, IconComponent, CommandPaletteComponent, DatePipe, CallAlarmComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, IconComponent, CommandPaletteComponent, DatePipe, CallAlarmComponent, IdleWatchComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './shell.component.html',
   styleUrl: './shell.component.scss',
@@ -26,6 +27,7 @@ export class ShellComponent {
   protected readonly branches = inject(BranchStore);
   protected readonly realtime = inject(RealtimeService);
   protected readonly shifts = inject(ShiftStore);
+  protected readonly theme = inject(ThemeService);
   private readonly router = inject(Router);
   private readonly toast = inject(ToastService);
 
@@ -93,9 +95,21 @@ export class ShellComponent {
       this.toast.show(`Table ${p.tableLabel ?? '?'} rated their visit ${p.rating}★${p.hasComment ? ' with a comment' : ''} — see Reports → Guest reviews.`, 'error', 9000);
     });
     inject(DestroyRef).onDestroy(offReviews);
+    // A guest paid online (scan to pay): whoever takes payments checks it on the Cashier screen.
+    const offClaims = this.realtime.on(['payment.claimed'], (e) => {
+      const p = e.payload as { tableLabel?: string; option?: string };
+      if (!this.auth.can('payment.record') || this.url().startsWith('/cashier')) return;
+      this.toast.show(`Table ${p.tableLabel ?? '?'} paid online${p.option ? ` (${p.option})` : ''}: check it on the Cashier screen.`, 'info', 10000);
+    });
+    inject(DestroyRef).onDestroy(offClaims);
     this.shifts.init();
     void this.modules.load();
     void this.tenantInfo.load(true).catch(() => undefined);
+    // The restaurant's theme, for the whole app (and kept on this device for the sign-in page).
+    effect(() => {
+      const t = this.tenantInfo.tenant();
+      if (t) applyRestaurantLook({ theme: t.theme, brandColor: t.brand_color }, { remember: true });
+    });
     inject(CallAlarmService).init();
     const clock = setInterval(() => this.tick.set(Date.now()), 30_000);
     inject(DestroyRef).onDestroy(() => clearInterval(clock));
@@ -103,6 +117,15 @@ export class ShellComponent {
       .load()
       .catch((err) => this.toast.error(errorMessage(err)))
       .finally(() => this.loading.set(false));
+    // Signed out from elsewhere (another device took over, idle, another tab): go to the sign-in page,
+    // which says why, and come back here after signing in again.
+    effect(() => {
+      if (this.auth.user()) return;
+      untracked(() => {
+        const here = this.router.url;
+        void this.router.navigate(['/login'], here && here !== '/' ? { queryParams: { returnUrl: here } } : {});
+      });
+    });
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe(() => {
       this.drawerOpen.set(false);
       this.menuOpen.set(false);

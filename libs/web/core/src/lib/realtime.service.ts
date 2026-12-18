@@ -23,6 +23,7 @@ export class RealtimeService {
   private readonly auth = inject(AuthStore);
   private readonly branches = inject(BranchStore);
   private readonly zone = inject(NgZone);
+  private resuming = false;
 
   readonly connected = signal(false);
   private socket?: Socket;
@@ -71,12 +72,45 @@ export class RealtimeService {
       if (!first) this.emit({ topic: 'reconnected', payload: {}, at: Date.now() });
       first = false;
     });
-    this.socket.on('disconnect', () => this.zone.run(() => this.connected.set(false)));
+    this.socket.on('disconnect', (reason) => {
+      this.zone.run(() => this.connected.set(false));
+      // The server closed it (token ran out, or this sign-in ended): it will not reconnect by itself.
+      if (reason === 'io server disconnect') this.resume();
+    });
     this.socket.on('connect_error', () => {
       this.zone.run(() => this.connected.set(false));
-      void this.auth.refresh();
+      // Refused by the server (not a network blip): get a fresh token, then try again.
+      if (this.socket && !this.socket.active) this.resume();
+      else void this.auth.refresh();
     });
-    this.socket.on('event', (e: RealtimeEvent) => this.emit(e));
+    this.socket.on('event', (e: RealtimeEvent) => {
+      if (e.topic === 'session.ended') this.zone.run(() => this.sessionEnded(e.payload));
+      else this.emit(e);
+    });
+  }
+
+  /** Fresh token and reconnect; if the sign-in is gone, the app goes to the sign-in page. */
+  private resume() {
+    if (this.resuming) return;
+    this.resuming = true;
+    void this.auth.refresh().then((ok) => {
+      this.resuming = false;
+      if (ok) setTimeout(() => this.socket && !this.socket.connected && this.socket.connect(), 1500);
+    });
+  }
+
+  /** This sign-in was ended elsewhere: another device took over, the password changed, or it signed out in another tab. */
+  private sessionEnded(payload: Record<string, unknown>) {
+    const mine = this.auth.user()?.sessionId;
+    if (!mine || payload['sessionId'] !== mine) return; // an older sign-in of this device (e.g. after a password change)
+    const reason = String(payload['reason'] ?? '');
+    const message =
+      reason === 'replaced' ? 'You were signed out because your account signed in on another device.'
+      : reason === 'password_changed' || reason === 'password_reset' ? 'Your password was changed, so this device was signed out.'
+      : reason === 'logout' ? null
+      : 'Your session has ended. Please sign in again.';
+    // The app shell sees the sign-out and opens the sign-in page, which shows the message.
+    void this.auth.endSession(message);
   }
 
   private disconnect() {

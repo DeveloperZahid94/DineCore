@@ -48,7 +48,7 @@ export function payrollRoutes(db: Database) {
   });
   r.post('/pay-runs/:id/pay', manage, validateBody(payrollPaySchema), async (req, res) => {
     const b = req.body;
-    res.json(await db.tenant(T(req), (q) => call(q, 'app.payroll_pay', [idParam(req), b.version, b.method, b.paidOn ?? null])));
+    res.json(await db.tenant(T(req), (q) => call(q, 'app.payroll_pay', [idParam(req), b.version, b.method ?? null, b.paidOn ?? null, b.accountId ?? null])));
   });
   r.get('/payslips/:id', manage, async (req, res) => {
     res.json(await db.tenant(T(req), (q) => call(q, 'app.payslip', [idParam(req)])));
@@ -58,7 +58,7 @@ export function payrollRoutes(db: Database) {
     const key = idempotencyKey(req);
     const b = req.body;
     const id = await db.tenant(T(req), (q) => call<string>(q, 'app.pay_adjustment_add', [
-      b.userId, firstDay(b.period), b.kind, b.amount, b.note ?? null, b.method ?? null, key,
+      b.userId, firstDay(b.period), b.kind, b.amount, b.note ?? null, b.method ?? null, key, b.accountId ?? null,
     ]));
     res.status(201).json({ id });
   });

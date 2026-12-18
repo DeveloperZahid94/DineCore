@@ -7,6 +7,11 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
+-- Return types changed (session_id added, V036): recreate.
+DROP FUNCTION IF EXISTS sys.platform_login_complete(uuid, boolean, bytea, timestamptz, inet);
+DROP FUNCTION IF EXISTS sys.platform_rotate(bytea, bytea, timestamptz);
+DROP FUNCTION IF EXISTS sys.platform_logout(bytea);
+
 CREATE OR REPLACE FUNCTION sys.platform_login_lookup(p_email text)
 RETURNS TABLE (admin_id uuid, password_hash text, mfa_secret_enc text, status text, locked_until timestamptz)
 LANGUAGE sql STABLE SECURITY DEFINER
@@ -20,12 +25,12 @@ $$;
 CREATE OR REPLACE FUNCTION sys.platform_login_complete(
     p_admin_id uuid, p_success boolean, p_token_hash bytea, p_expires_at timestamptz, p_ip inet
 )
-RETURNS TABLE (admin_id uuid, email text, full_name text)
+RETURNS TABLE (admin_id uuid, email text, full_name text, session_id uuid)   -- session_id: the sign-in (token family)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 #variable_conflict use_column
-DECLARE v_a core.platform_admins%ROWTYPE;
+DECLARE v_a core.platform_admins%ROWTYPE; v_family uuid;
 BEGIN
     SELECT * INTO v_a FROM core.platform_admins WHERE id = p_admin_id FOR UPDATE;
     IF NOT FOUND THEN RETURN; END IF;
@@ -40,15 +45,16 @@ BEGIN
     END IF;
     IF v_a.status <> 'active' OR (v_a.locked_until IS NOT NULL AND v_a.locked_until > now()) THEN RETURN; END IF;
     UPDATE core.platform_admins SET failed_login_count = 0, locked_until = NULL, last_login_at = now() WHERE id = p_admin_id;
-    INSERT INTO core.platform_sessions (admin_id, token_hash, expires_at, ip) VALUES (p_admin_id, p_token_hash, p_expires_at, p_ip);
+    INSERT INTO core.platform_sessions (admin_id, token_hash, expires_at, ip) VALUES (p_admin_id, p_token_hash, p_expires_at, p_ip)
+    RETURNING family_id INTO v_family;
     INSERT INTO core.audit_logs (actor_type, actor_id, action, entity_type, entity_id, ip)
     VALUES ('platform_admin', p_admin_id, 'platform.login', 'platform_admin', p_admin_id, p_ip);
-    RETURN QUERY SELECT v_a.id, v_a.email, v_a.full_name;
+    RETURN QUERY SELECT v_a.id, v_a.email, v_a.full_name, v_family;
 END $$;
 
--- Rotation; a replayed (already rotated) token revokes ALL of that admin's sessions.
+-- Rotation; a replayed token (already rotated, its sign-in still open) revokes ALL of that admin's sessions.
 CREATE OR REPLACE FUNCTION sys.platform_rotate(p_old_hash bytea, p_new_hash bytea, p_expires_at timestamptz)
-RETURNS TABLE (admin_id uuid, email text, full_name text)
+RETURNS TABLE (admin_id uuid, email text, full_name text, session_id uuid)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
@@ -58,23 +64,43 @@ BEGIN
     SELECT * INTO v_s FROM core.platform_sessions WHERE token_hash = p_old_hash FOR UPDATE;
     IF NOT FOUND THEN RETURN; END IF;
     IF v_s.revoked_at IS NOT NULL THEN
-        UPDATE core.platform_sessions SET revoked_at = now() WHERE admin_id = v_s.admin_id AND revoked_at IS NULL;
+        -- An old token of a sign-in that is still open: someone else has a copy. End every session.
+        -- (A token of a sign-in that was signed out is simply refused.)
+        IF EXISTS (SELECT 1 FROM core.platform_sessions WHERE family_id = v_s.family_id AND revoked_at IS NULL) THEN
+            UPDATE core.platform_sessions SET revoked_at = now() WHERE admin_id = v_s.admin_id AND revoked_at IS NULL;
+        END IF;
         RETURN;
     END IF;
     IF v_s.expires_at <= now() THEN RETURN; END IF;
     SELECT * INTO v_a FROM core.platform_admins WHERE id = v_s.admin_id AND status = 'active';
     IF NOT FOUND THEN RETURN; END IF;
     UPDATE core.platform_sessions SET revoked_at = now() WHERE id = v_s.id;
-    INSERT INTO core.platform_sessions (admin_id, token_hash, expires_at, ip) VALUES (v_a.id, p_new_hash, p_expires_at, v_s.ip);
-    RETURN QUERY SELECT v_a.id, v_a.email, v_a.full_name;
+    -- Same sign-in (family): access tokens issued before this refresh stay valid until they expire.
+    INSERT INTO core.platform_sessions (admin_id, family_id, token_hash, expires_at, ip) VALUES (v_a.id, v_s.family_id, p_new_hash, p_expires_at, v_s.ip);
+    RETURN QUERY SELECT v_a.id, v_a.email, v_a.full_name, v_s.family_id;
 END $$;
 
+-- Sign out: the whole sign-in ends, so its access tokens stop working at once (sys.platform_session_state).
 CREATE OR REPLACE FUNCTION sys.platform_logout(p_token_hash bytea)
 RETURNS void
 LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-    UPDATE core.platform_sessions SET revoked_at = now() WHERE token_hash = p_token_hash AND revoked_at IS NULL
+    UPDATE core.platform_sessions SET revoked_at = now()
+     WHERE revoked_at IS NULL
+       AND family_id = (SELECT family_id FROM core.platform_sessions WHERE token_hash = p_token_hash)
+$$;
+
+-- Checked by the API on every platform request: is the sign-in behind this token still open?
+CREATE OR REPLACE FUNCTION sys.platform_session_state(p_session_id uuid)
+RETURNS text                        -- active | ended
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT CASE WHEN EXISTS (
+        SELECT 1 FROM core.platform_sessions s JOIN core.platform_admins a ON a.id = s.admin_id
+         WHERE s.family_id = p_session_id AND s.revoked_at IS NULL AND s.expires_at > now() AND a.status = 'active')
+    THEN 'active' ELSE 'ended' END
 $$;
 
 -- -----------------------------------------------------------------------------
@@ -107,7 +133,7 @@ RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-DECLARE v_id uuid := plat._require_admin(); v_a core.platform_admins%ROWTYPE;
+DECLARE v_id uuid := plat._require_admin(); v_a core.platform_admins%ROWTYPE; v_family uuid;
 BEGIN
     IF p_password_hash IS NULL OR p_password_hash NOT LIKE '$argon2id$%' THEN
         RAISE EXCEPTION 'Password must be an Argon2id hash' USING ERRCODE = 'DC400';
@@ -116,10 +142,11 @@ BEGIN
        SET password_hash = p_password_hash, failed_login_count = 0, locked_until = NULL
      WHERE id = v_id RETURNING * INTO v_a;
     UPDATE core.platform_sessions SET revoked_at = now() WHERE admin_id = v_id AND revoked_at IS NULL;
-    INSERT INTO core.platform_sessions (admin_id, token_hash, expires_at, ip) VALUES (v_id, p_token_hash, p_expires_at, core.ctx_ip());
+    INSERT INTO core.platform_sessions (admin_id, token_hash, expires_at, ip) VALUES (v_id, p_token_hash, p_expires_at, core.ctx_ip())
+    RETURNING family_id INTO v_family;
     INSERT INTO core.audit_logs (actor_type, actor_id, action, entity_type, entity_id, ip, request_id)
     VALUES ('platform_admin', v_id, 'platform.password_changed', 'platform_admin', v_id, core.ctx_ip(), core.ctx_request_id());
-    RETURN jsonb_build_object('admin_id', v_a.id, 'email', v_a.email, 'full_name', v_a.full_name);
+    RETURN jsonb_build_object('admin_id', v_a.id, 'email', v_a.email, 'full_name', v_a.full_name, 'session_id', v_family);
 END $$;
 
 CREATE OR REPLACE FUNCTION plat._audit(p_action text, p_tenant uuid, p_data jsonb) RETURNS void
@@ -267,6 +294,10 @@ BEGIN
         SELECT plat._tenant_summary(t.id) || jsonb_build_object(
             'limits', jsonb_build_object('branches', p.max_branches, 'tables', p.max_tables, 'staff', p.max_staff),
             'modules', plat._tenant_modules_doc(t.id),   -- R__72
+            'theme', t.settings->>'theme', 'brandColor', t.brand_color,
+            -- A delete that was started but not finished (R__84): when, and how it was before.
+            'deletion', CASE WHEN t.settings ? 'deletion' THEN jsonb_build_object(
+                            'at', t.settings->'deletion'->'at', 'statusBefore', t.settings->'deletion'->'statusBefore') END,
             'usage', jsonb_build_object(
                 'branches', (SELECT count(*) FROM core.branches b WHERE b.tenant_id = t.id AND b.archived_at IS NULL),
                 'tables', (SELECT count(*) FROM core.tables x WHERE x.tenant_id = t.id AND x.archived_at IS NULL),
@@ -311,6 +342,31 @@ BEGIN
                                        ORDER BY a.created_at DESC LIMIT 30) a), '[]'))
         FROM core.tenants t JOIN core.subscription_plans p ON p.id = t.plan_id
         WHERE t.id = p_id);
+END $$;
+
+-- A restaurant's look, chosen by the platform (when onboarding it or later): its theme
+-- (an id from the apps' list; the CSS lives with them) and, optionally, an accent colour
+-- of its own over the theme's. The restaurant itself cannot change either (app.tenant_update).
+CREATE OR REPLACE FUNCTION plat.tenant_theme_set(p_id uuid, p_theme text, p_brand_color text)
+RETURNS void
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE v_old jsonb;
+BEGIN
+    PERFORM plat._require_admin();
+    IF p_theme IS NULL OR p_theme !~ '^[a-z]{2,20}$' THEN
+        RAISE EXCEPTION 'Choose one of the themes' USING ERRCODE = 'DC400', HINT = 'theme';
+    END IF;
+    IF p_brand_color IS NOT NULL AND p_brand_color !~ '^#[0-9a-fA-F]{6}$' THEN
+        RAISE EXCEPTION 'Use a colour like #ff7a2f' USING ERRCODE = 'DC400', HINT = 'brand_color';
+    END IF;
+    SELECT jsonb_build_object('theme', settings->>'theme', 'brandColor', brand_color) INTO v_old
+      FROM core.tenants WHERE id = p_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Tenant not found' USING ERRCODE = 'DC404'; END IF;
+    UPDATE core.tenants SET settings = settings || jsonb_build_object('theme', p_theme), brand_color = p_brand_color WHERE id = p_id;
+    PERFORM plat._audit('platform.tenant_theme', p_id,
+        jsonb_build_object('from', v_old, 'to', jsonb_build_object('theme', p_theme, 'brandColor', p_brand_color)));
 END $$;
 
 -- Suspend / reactivate / close. Suspended tenants cannot take new orders;

@@ -50,7 +50,7 @@ import { credentialsMessage, type Credentials } from './platform-api';
     .cred { display: flex; flex-direction: column; gap: var(--dc-space-3); padding: var(--dc-space-5); border-radius: var(--dc-radius-lg); background: var(--dc-glass); }
     header { display: flex; gap: 12px; align-items: flex-start; strong { font-size: var(--dc-text-lg); } }
     .pw { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-    code { font-size: var(--dc-text-lg); font-weight: 800; letter-spacing: 0.06em; padding: 6px 12px; border-radius: var(--dc-radius-sm); background: rgb(0 0 0 / 0.4); border: 1px dashed var(--dc-border-strong); user-select: all; }
+    code { font-size: var(--dc-text-lg); font-weight: 800; letter-spacing: 0.06em; padding: 6px 12px; border-radius: var(--dc-radius-sm); background: var(--dc-surface-3); border: 1px dashed var(--dc-border-strong); user-select: all; }
     a { color: var(--dc-brand-2); }
     .note { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--dc-text-sm); color: var(--dc-warning); }
     .note.ok { color: var(--dc-success); }

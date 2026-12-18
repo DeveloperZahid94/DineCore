@@ -1,3 +1,4 @@
+import { AccountSelectComponent } from '../../core/account-select.component';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -17,7 +18,7 @@ type Payment = 'full' | 'part' | 'credit';
  */
 @Component({
   selector: 'dc-expense-form',
-  imports: [FormsModule, IconComponent, MoneyPipe],
+  imports: [AccountSelectComponent, FormsModule, IconComponent, MoneyPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './expense-form.component.html',
   styleUrl: './expense-form.component.scss',
@@ -51,6 +52,8 @@ export class ExpenseFormComponent {
   protected readonly dueDate = signal('');
   protected readonly payment = signal<Payment>('full');
   protected readonly method = signal<PayMethod>('cash');
+  /** The account the money left (cash drawer, bank…). */
+  protected readonly accountId = signal('');
   protected readonly paidNow = signal('');
   protected readonly useAdvance = signal(false);
   protected readonly advanceAmount = signal('');
@@ -202,6 +205,7 @@ export class ExpenseFormComponent {
           dueDate: this.owedMinor() > 0 ? this.dueDate() || null : null,
           paidNow: this.paidMinor() ? fromMinor(this.paidMinor()) : '',
           method: this.method(),
+          accountId: this.paidMinor() && this.accountId() ? this.accountId() : undefined,
           fromAdvance: this.advanceMinor() ? fromMinor(this.advanceMinor()) : '',
         }, { headers: { 'Idempotency-Key': this.key } }));
         this.key = newIdempotencyKey();

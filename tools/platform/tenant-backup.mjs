@@ -6,6 +6,8 @@
  *       One .json.gz file per restaurant (default folder: var/backup). Good for a scheduled task.
  *   node tools/platform/tenant-backup.mjs restore <file>
  *       Puts a restaurant back. Only into a database where it does not exist (any more).
+ *       Files from the platform console (version 2) also hold its photos: they go to MEDIA_DIR.
+ *       (The console itself restores too: Backups → Restore from a file.)
  *
  * Production: node --env-file=var/deploy/production.env tools/platform/tenant-backup.mjs save
  * The files hold personal data and password hashes: keep them private.
@@ -48,7 +50,9 @@ async function restore() {
   // The text is handed to PostgreSQL untouched, so amounts and large numbers are not rounded by JavaScript.
   const text = (raw[0] === 0x1f ? gunzipSync(raw) : raw).toString('utf8');
   const doc = JSON.parse(text);
-  if (doc.format !== 'dinecore-tenant-backup' || doc.version !== 1) throw new Error('This is not a DineCore restaurant backup.');
+  if (doc.format !== 'dinecore-tenant-backup' || (doc.version !== 1 && doc.version !== 2) || !/^[0-9a-f-]{36}$/.test(doc.tenantId ?? '')) {
+    throw new Error('This is not a DineCore restaurant backup.');
+  }
   await client.query('BEGIN');
   if ((await client.query('SELECT 1 FROM core.tenants WHERE id = $1', [doc.tenantId])).rowCount) {
     throw new Error(`"${doc.name}" still exists in this database. Nothing was changed.`);
@@ -97,8 +101,15 @@ async function restore() {
   for (const t of ['order_events', 'consent_events']) {
     await client.query(`SELECT setval(pg_get_serial_sequence('core.${t}', 'id'), (SELECT coalesce(max(id), 1) FROM core.${t}))`);
   }
+  // Photos and 3D models (version 2), with the same names the API gave them.
+  const media = Object.entries(doc.media ?? {}).filter(([n]) => /^[0-9a-f-]{36}\.(webp|glb)$/.test(n));
+  if (media.length) {
+    const dir = join(resolve(root, process.env.MEDIA_DIR ?? 'var/media'), doc.tenantId);
+    mkdirSync(dir, { recursive: true });
+    for (const [n, b64] of media) writeFileSync(join(dir, n), Buffer.from(b64, 'base64'));
+  }
   await client.query('COMMIT');
-  console.log(`Restored "${doc.name}" as of ${doc.takenAt}: ${total} rows in ${order.length} tables. Staff sign in with their own passwords.`);
+  console.log(`Restored "${doc.name}" as of ${doc.takenAt}: ${total} rows in ${order.length} tables, ${media.length} photos. Staff sign in with their own passwords.`);
 }
 
 try {

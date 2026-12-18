@@ -7,6 +7,9 @@ import { CountUpDirective, IconComponent, MoneyPipe, RevealDirective, SheetCompo
 import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService, newIdempotencyKey } from '@dinecore/web-core';
 import { TenantFormat, debounce, opsError, rateLabel, timeIn, waitLabel, type BillDoc, type BillPart, type BillPayment, type SplitMode } from '../orders/ops-shared';
 import { ReceiptComponent } from './receipt.component';
+import { PayClaimsComponent } from './pay-claims.component';
+import { AccountSelectComponent } from '../../core/account-select.component';
+import { MoneyAccountsStore } from '../../core/money-accounts.store';
 
 interface QueueItem {
   sessionId: string; tableLabel: string; status: 'open' | 'bill_requested'; openedAt: string; subtotal: string;
@@ -18,7 +21,7 @@ const safeMinor = (v: string): number | null => (MONEY.test(v.trim()) ? toMinor(
 
 @Component({
   selector: 'dc-cashier-page',
-  imports: [FormsModule, MoneyPipe, SheetComponent, ReceiptComponent, IconComponent, RevealDirective, CountUpDirective],
+  imports: [FormsModule, MoneyPipe, SheetComponent, ReceiptComponent, IconComponent, RevealDirective, CountUpDirective, AccountSelectComponent, PayClaimsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './cashier.page.html',
   styleUrl: './cashier.page.scss',
@@ -55,6 +58,11 @@ export class CashierPage {
   // payment form
   protected readonly amount = signal('');
   protected readonly tendered = signal('');
+  private readonly accounts = inject(MoneyAccountsStore);
+  /** The account the money goes into (cash drawer, bank, card machine, wallet). */
+  protected readonly accountId = signal('');
+  /** Change is only worked out for cash; other accounts take exactly the amount. */
+  protected readonly isCash = computed(() => (this.accounts.find(this.accountId())?.kind ?? 'cash') === 'cash');
   private payKey: { key: string; sig: string } | null = null;
 
   // reason dialog (reverse / void)
@@ -125,12 +133,14 @@ export class CashierPage {
     const t = this.tenderedMinor();
     if (this.amount() && a === null) return 'Enter an amount like 1250 or 1250.50';
     if (a !== null && (a <= 0 || a > this.remainingMinor())) return 'Amount must be more than zero and no more than the balance';
+    if (!this.isCash()) return '';
     if (this.tendered() && t === null) return 'Enter the cash received';
     if (a !== null && t !== null && t < a) return 'Cash received is less than the amount';
     return '';
   });
   protected readonly canPay = computed(
-    () => !!this.bill() && this.bill()!.status === 'open' && this.amountMinor() !== null && this.tenderedMinor() !== null && !this.payError(),
+    () => !!this.bill() && this.bill()!.status === 'open' && this.amountMinor() !== null
+      && (!this.isCash() || this.tenderedMinor() !== null) && !this.payError(),
   );
   protected readonly quick = computed(() => {
     const a = this.amountMinor() ?? this.remainingMinor();
@@ -300,7 +310,7 @@ export class CashierPage {
     const b = this.bill();
     if (!b || !this.canPay()) return;
     const part = this.part();
-    const sig = `${b.id}|${part?.id ?? ''}|${this.amount().trim()}|${this.tendered().trim()}`;
+    const sig = `${b.id}|${part?.id ?? ''}|${this.amount().trim()}|${this.tendered().trim()}|${this.accountId()}`;
     // Same payment retried (e.g. after a network error) => same key => no double charge.
     if (!this.payKey || this.payKey.sig !== sig) this.payKey = { key: newIdempotencyKey(), sig };
     this.paying.set(true);
@@ -308,7 +318,7 @@ export class CashierPage {
       const res = await firstValueFrom(
         this.http.post<{ paymentId: string; changeDue: string; duplicate: boolean; bill: BillDoc }>(
           part ? `${this.api}/api/v1/bill-parts/${part.id}/payments` : `${this.api}/api/v1/bills/${b.id}/payments`,
-          { amount: this.amount().trim(), tendered: this.tendered().trim() },
+          { amount: this.amount().trim(), tendered: this.isCash() ? this.tendered().trim() : undefined, accountId: this.accountId() || undefined },
           { headers: { 'Idempotency-Key': this.payKey.key } },
         ),
       );

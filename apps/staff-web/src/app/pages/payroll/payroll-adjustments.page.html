@@ -78,12 +78,7 @@
       <label class="dc-field"><span>Note</span><input class="dc-input" name="note" maxlength="200" placeholder="Optional" [ngModel]="note()" (ngModelChange)="note.set($event)" /></label>
     </div>
     @if (addKind() === 'advance') {
-      <div class="methods" role="radiogroup" aria-label="Paid by">
-        @for (m of methods; track m.code) {
-          <button type="button" role="radio" class="chip" [class.on]="method() === m.code" [attr.aria-checked]="method() === m.code" (click)="method.set(m.code)">
-            <dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
-        }
-      </div>
+      <dc-account-select label="Paid from" purpose="pay" name="advAccount" [(value)]="account" />
     }
     <div class="actions"><button type="button" class="dc-btn" (click)="adding.set(false)">Cancel</button>
       <button type="submit" class="dc-btn dc-btn--primary" [disabled]="busy() || !amount().trim()"><dc-icon name="plus" [size]="16" />Add {{ kinds[addKind()].label.toLowerCase() }}</button></div>

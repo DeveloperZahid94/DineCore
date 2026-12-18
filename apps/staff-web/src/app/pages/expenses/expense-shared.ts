@@ -10,6 +10,8 @@ export interface ExpenseRow {
 }
 export interface ExpensePayment {
   id: string; amount: string; method: PayMethod | 'advance'; paidOn: string; note: string | null;
+  /** The money account it was paid from (none when paid from a supplier's advance). */
+  account?: string | null;
   by: string | null; at: string; voidedAt: string | null; voidReason: string | null;
 }
 export interface ExpenseDoc extends Omit<ExpenseRow, 'branch'> {
@@ -28,7 +30,7 @@ export interface Supplier {
 }
 export interface LedgerEntry {
   type: 'bill' | 'payment' | 'advance' | 'from_advance'; id: string; expenseId?: string | null; date: string;
-  amount: string; method?: string; text: string | null; reference?: string | null; voided: boolean; voidReason?: string | null;
+  amount: string; method?: string; account?: string | null; text: string | null; reference?: string | null; voided: boolean; voidReason?: string | null;
 }
 export interface SupplierLedger extends Omit<Supplier, 'openBills' | 'lastActivity'> {
   open: { id: string; date: string; description: string | null; reference: string | null; amount: string; due: string; dueDate: string | null }[];

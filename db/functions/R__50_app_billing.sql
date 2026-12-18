@@ -65,7 +65,8 @@ AS $$
                                             ORDER BY bi.description)
                            FROM core.bill_items bi WHERE bi.bill_id = b.id), '[]'),
         'payments', coalesce((SELECT jsonb_agg(jsonb_build_object(
-                                  'id', py.id, 'method', py.method, 'amount', py.amount::text, 'tendered', py.tendered::text,
+                                  'id', py.id, 'method', py.method, 'account', (SELECT name FROM core.money_accounts WHERE id = py.account_id),
+                                  'amount', py.amount::text, 'tendered', py.tendered::text,
                                   'changeDue', py.change_due::text, 'status', py.status, 'recordedAt', py.recorded_at,
                                   'partNo', (SELECT sp.part_no FROM core.bill_split_parts sp WHERE sp.id = py.split_part_id),
                                   'recordedBy', u.full_name,
@@ -238,7 +239,10 @@ END $$;
 -- -----------------------------------------------------------------------------
 -- Cash payment. Same idempotency key => same payment (no double charge).
 -- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION app._payment_record(p_bill_id uuid, p_amount text, p_tendered text, p_idem uuid, p_part_id uuid)
+-- p_account_id: the account the money went into (NULL: the branch's cash drawer). Only cash has change.
+DROP FUNCTION IF EXISTS app._payment_record(uuid, text, text, uuid, uuid);
+CREATE OR REPLACE FUNCTION app._payment_record(p_bill_id uuid, p_amount text, p_tendered text, p_idem uuid, p_part_id uuid,
+                                               p_account_id uuid)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -253,6 +257,7 @@ DECLARE
     v_id       uuid;
     v_part     core.bill_split_parts%ROWTYPE;
     v_part_paid numeric(12,2);
+    v_acc      core.money_accounts;
 BEGIN
     PERFORM core.assert_permission('payment.record');
 
@@ -272,8 +277,10 @@ BEGIN
         RAISE EXCEPTION 'This bill is %', v_bill.status USING ERRCODE = 'DC422', HINT = 'bill_not_open';
     END IF;
 
+    v_acc      := app._account_for(p_account_id, v_bill.branch_id, 'cash');
     v_amount   := app._money(p_amount, 'amount');
-    v_tendered := app._money(p_tendered, 'tendered');
+    -- Change is only given in cash; a bank, card or wallet payment is exactly the amount.
+    v_tendered := CASE WHEN v_acc.kind = 'cash' THEN app._money(coalesce(nullif(btrim(p_tendered), ''), p_amount), 'tendered') ELSE v_amount END;
     SELECT coalesce(sum(amount), 0) INTO v_paid FROM core.payments WHERE bill_id = p_bill_id AND status = 'completed';
     IF v_amount <= 0 OR v_amount > v_bill.total - v_paid THEN
         RAISE EXCEPTION 'Amount must be between 0.01 and the remaining %', (v_bill.total - v_paid)::text
@@ -292,8 +299,8 @@ BEGIN
         END IF;
     END IF;
 
-    INSERT INTO core.payments (tenant_id, branch_id, bill_id, method, amount, tendered, change_due, idempotency_key, recorded_by, split_part_id)
-    VALUES (v_bill.tenant_id, v_bill.branch_id, p_bill_id, 'cash', v_amount, v_tendered, v_tendered - v_amount,
+    INSERT INTO core.payments (tenant_id, branch_id, bill_id, method, account_id, amount, tendered, change_due, idempotency_key, recorded_by, split_part_id)
+    VALUES (v_bill.tenant_id, v_bill.branch_id, p_bill_id, v_acc.kind, v_acc.id, v_amount, v_tendered, v_tendered - v_amount,
             p_idem, core.ctx_user_id(), p_part_id)
     RETURNING id INTO v_id;
 
@@ -311,21 +318,24 @@ BEGIN
                                          'paid', (v_paid + v_amount >= v_bill.total)));
     PERFORM core.audit('payment.recorded', 'payment', v_id,
                        jsonb_build_object('billId', p_bill_id, 'amount', v_amount::text, 'tendered', v_tendered::text,
-                                          'part', v_part.part_no),
+                                          'part', v_part.part_no, 'account', v_acc.name),
                        v_bill.branch_id);
-    RETURN jsonb_build_object('paymentId', v_id, 'changeDue', (v_tendered - v_amount)::text,
+    RETURN jsonb_build_object('paymentId', v_id, 'changeDue', (v_tendered - v_amount)::text, 'account', v_acc.name,
                               'duplicate', false, 'bill', app._bill_doc(p_bill_id));
 END $$;
-REVOKE EXECUTE ON FUNCTION app._payment_record(uuid, text, text, uuid, uuid) FROM dinecore_app;
+REVOKE EXECUTE ON FUNCTION app._payment_record(uuid, text, text, uuid, uuid, uuid) FROM dinecore_app;
 
-CREATE OR REPLACE FUNCTION app.payment_record(p_bill_id uuid, p_amount text, p_tendered text, p_idem uuid)
+DROP FUNCTION IF EXISTS app.payment_record(uuid, text, text, uuid);
+CREATE OR REPLACE FUNCTION app.payment_record(p_bill_id uuid, p_amount text, p_tendered text, p_idem uuid, p_account_id uuid DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
-AS $$ SELECT app._payment_record(p_bill_id, p_amount, p_tendered, p_idem, NULL) $$;
+AS $$ SELECT app._payment_record(p_bill_id, p_amount, p_tendered, p_idem, NULL, p_account_id) $$;
 
 -- One person's share of a split bill. p_amount NULL = everything that part still owes.
-CREATE OR REPLACE FUNCTION app.payment_record_part(p_part_id uuid, p_amount text, p_tendered text, p_idem uuid)
+DROP FUNCTION IF EXISTS app.payment_record_part(uuid, text, text, uuid);
+CREATE OR REPLACE FUNCTION app.payment_record_part(p_part_id uuid, p_amount text, p_tendered text, p_idem uuid,
+                                                   p_account_id uuid DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -339,7 +349,7 @@ BEGIN
     IF v_due <= 0 AND NOT EXISTS (SELECT 1 FROM core.payments WHERE idempotency_key = p_idem) THEN
         RAISE EXCEPTION '% has already paid', v_part.label USING ERRCODE = 'DC422', HINT = 'part_paid';
     END IF;
-    RETURN app._payment_record(v_part.bill_id, coalesce(nullif(trim(p_amount), ''), v_due::text), p_tendered, p_idem, p_part_id);
+    RETURN app._payment_record(v_part.bill_id, coalesce(nullif(trim(p_amount), ''), v_due::text), p_tendered, p_idem, p_part_id, p_account_id);
 END $$;
 
 CREATE OR REPLACE FUNCTION app.payment_reverse(p_payment_id uuid, p_reason text)

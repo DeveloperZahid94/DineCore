@@ -107,6 +107,10 @@
       <button type="button" class="search-btn" (click)="paletteOpen.set(true)" aria-label="Search pages">
         <dc-icon name="search" [size]="18" />
       </button>
+      <button type="button" class="search-btn" (click)="theme.toggle()" [attr.aria-pressed]="theme.light()"
+              [attr.aria-label]="theme.light() ? 'Switch to dark mode' : 'Switch to light mode'" [attr.title]="theme.light() ? 'Dark mode' : 'Light mode'">
+        <dc-icon [name]="theme.light() ? 'moon' : 'sun'" [size]="18" />
+      </button>
 
       <div class="user">
         <button type="button" class="avatar" (click)="menuOpen.set(!menuOpen())" [attr.aria-expanded]="menuOpen()" aria-haspopup="menu">
@@ -142,3 +146,4 @@
 
 <!-- Guest calls ring on every screen until someone accepts. -->
 <dc-call-alarm />
+<dc-idle-watch [paused]="focusMode()" />

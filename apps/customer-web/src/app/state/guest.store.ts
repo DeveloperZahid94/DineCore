@@ -2,7 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { io, type Socket } from 'socket.io-client';
-import type { GuestSuggestion, PlaceOrder, PublicMenu, ServiceStatus } from '@dinecore/contracts';
+import type { GuestPayOption, GuestPosition, GuestSuggestion, OrderLocationMode, PayClaim, PlaceOrder, PublicMenu, ServiceStatus } from '@dinecore/contracts';
 import { API_URL, REALTIME_URL, ServiceStatusStore, fillTemplate, mediaUrl, speak, warmUpVoices } from '@dinecore/web-core';
 import { DEMO_MENU } from '../data/demo-menu';
 
@@ -68,11 +68,18 @@ export interface GuestSession {
   review?: GuestReview | null;
   /** The restaurant allows "play while you wait" games at this table. */
   gamesAllowed?: boolean;
+  /**
+   * Ordering only at the restaurant. check: the branch's rule; here: what this phone showed;
+   * waits: its orders wait for a waiter until it shares its location.
+   */
+  location?: { check: OrderLocationMode; here: 'inside' | 'unknown' | null; waits: boolean } | null;
+  /** Scan to pay: offered on tables that allow it; claims are this table's "I've paid" (newest first). */
+  onlinePay?: { allowed: boolean; options: GuestPayOption[]; claims: PayClaim[] };
 }
 
 export type SplitChoice = { mode: 'equal'; parts: number } | { mode: 'by_guest' };
 export interface GuestBillPart {
-  no: number; label: string; amount: string; paid: string; remaining: string; status: 'open' | 'paid'; mine: boolean;
+  id: string; no: number; label: string; amount: string; paid: string; remaining: string; status: 'open' | 'paid'; mine: boolean;
   items: { name: string; quantity: number; total: string }[];
 }
 
@@ -136,28 +143,39 @@ export class GuestStore {
   /** Resolve a QR token (restaurant/table names or why it is unavailable). */
   resolveQr(qrToken: string) {
     return firstValueFrom(
-      this.http.get<{ restaurantName: string; branchName: string; tableLabel: string; brandColor: string | null; unavailableReason: string | null; unavailableMessage?: string }>(
+      this.http.get<{ restaurantName: string; branchName: string; tableLabel: string; brandColor: string | null; unavailableReason: string | null; unavailableMessage?: string;
+                      locationCheck?: OrderLocationMode; theme?: string | null }>(
         `${this.api}/api/v1/public/qr/${encodeURIComponent(qrToken)}`,
       ),
     );
   }
 
-  async join(qrToken: string) {
-    const existing = this.stored();
-    if (existing?.qrToken === qrToken) {
-      // Same table, same tab: keep the existing guest token if it still works.
-      try {
-        await this.loadSession();
-        return;
-      } catch {
-        /* fall through to a fresh join */
-      }
+  /** Same table, same tab: keep the existing guest token if it still works. */
+  async resume(qrToken: string): Promise<boolean> {
+    if (this.stored()?.qrToken !== qrToken) return false;
+    try {
+      await this.loadSession();
+      return !!this.stored();
+    } catch {
+      return false;
     }
+  }
+
+  /** position: where the phone is, when the restaurant checks (null = it could not tell). */
+  async join(qrToken: string, position?: GuestPosition | null) {
+    if (await this.resume(qrToken)) return;
     const res = await firstValueFrom(
-      this.http.post<{ guestToken: string; sessionId: string }>(`${this.api}/api/v1/public/sessions`, { qrToken }),
+      this.http.post<{ guestToken: string; sessionId: string }>(`${this.api}/api/v1/public/sessions`,
+        { qrToken, ...(position !== undefined ? { position } : {}) }),
     );
     this.persist({ guestToken: res.guestToken, sessionId: res.sessionId, qrToken });
     this.sessionEnded.set(false);
+  }
+
+  /** Show the restaurant this phone is here, so its orders stop waiting for a waiter. */
+  async shareLocation(position: GuestPosition) {
+    await firstValueFrom(this.http.post(`${this.api}/api/v1/public/location`, position, { headers: this.headers() }));
+    await this.loadSession();
   }
 
   startDemo() {
@@ -191,6 +209,7 @@ export class GuestStore {
     if (this.mode() === 'demo' || !this.stored()) return;
     try {
       const s = await firstValueFrom(this.http.get<GuestSession>(`${this.api}/api/v1/public/session`, { headers: this.headers() }));
+      if (s.onlinePay) s.onlinePay.options = s.onlinePay.options.map((o) => ({ ...o, qrUrl: mediaUrl(this.api, o.qrUrl) }));
       this.announceOnTheWay(s);
       this.announceWaiter(s);
       this.announceAccepted(this.session(), s);
@@ -224,6 +243,19 @@ export class GuestStore {
   /** Ask for the bill; on tables that allow it, optionally split. */
   requestBill(split: SplitChoice | null) {
     return firstValueFrom(this.http.post(`${this.api}/api/v1/public/bill-request`, { split }, { headers: this.headers() })).finally(
+      () => void this.loadSession().catch(() => undefined),
+    );
+  }
+
+  /** "I've paid" (scanned the restaurant's payment QR). The amount is what is due, worked out by the server. */
+  payClaim(optionId: string, partId: string | null, reference: string | null) {
+    return firstValueFrom(
+      this.http.post<PayClaim>(`${this.api}/api/v1/public/pay-claims`, { optionId, partId, reference }, { headers: this.headers() }),
+    ).finally(() => void this.loadSession().catch(() => undefined));
+  }
+
+  withdrawPayClaim(id: string) {
+    return firstValueFrom(this.http.post(`${this.api}/api/v1/public/pay-claims/${id}/withdraw`, {}, { headers: this.headers() })).finally(
       () => void this.loadSession().catch(() => undefined),
     );
   }

@@ -3,18 +3,31 @@ import {
   ChangeDetectionStrategy,
   Component,
   ElementRef,
+  InjectionToken,
   effect,
+  inject,
   input,
   output,
   viewChild,
 } from '@angular/core';
 
 /**
+ * Whether a tap outside a sheet closes it (default yes). The staff app provides
+ * false: its sheets hold forms, bills and payments, so they close only with their
+ * Close / Cancel buttons (or Esc).
+ */
+export const SHEET_CLOSE_ON_BACKDROP = new InjectionToken<boolean>('SHEET_CLOSE_ON_BACKDROP', {
+  providedIn: 'root',
+  factory: () => true,
+});
+
+/**
  * Accessible modal built on the native <dialog> element (focus trap, Esc,
  * inert background for free). Bottom sheet on phones, centred panel on larger
- * screens. Tapping the backdrop closes it, but only a tap that both starts and ends there:
- * a text selection dragged out of a field, or the stray click a phone sends after the
- * keyboard or a picker closes, must not throw away what was typed.
+ * screens. Where allowed (SHEET_CLOSE_ON_BACKDROP), tapping the backdrop closes it,
+ * but only a tap that both starts and ends there: a text selection dragged out of a
+ * field, or the stray click a phone sends after the keyboard or a picker closes, must
+ * not throw away what was typed.
  */
 @Component({
   selector: 'dc-sheet',
@@ -68,7 +81,7 @@ import {
       max-height: 92dvh;
       overflow: auto;
       overscroll-behavior: contain;
-      background: linear-gradient(180deg, #1b1814 0%, var(--dc-bg-raised) 40%);
+      background: linear-gradient(180deg, var(--dc-sheet-top) 0%, var(--dc-bg-raised) 40%);
       border: 1px solid var(--dc-border);
       border-radius: var(--dc-radius-xl) var(--dc-radius-xl) 0 0;
       box-shadow: var(--dc-shadow-lg);
@@ -142,7 +155,10 @@ export class SheetComponent {
   readonly open = input(false);
   readonly label = input.required<string>();
   readonly wide = input(false);
+  /** Override SHEET_CLOSE_ON_BACKDROP for this sheet (null = the app's choice). */
+  readonly closeOnBackdrop = input<boolean | null>(null);
   readonly closed = output<void>();
+  private readonly backdropCloses = inject(SHEET_CLOSE_ON_BACKDROP);
 
   private readonly dialog =
     viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
@@ -160,6 +176,6 @@ export class SheetComponent {
   protected onBackdrop(e: MouseEvent): void {
     const outside = this.pressedOutside && e.target === this.dialog().nativeElement;
     this.pressedOutside = false;
-    if (outside) this.closed.emit();
+    if (outside && (this.closeOnBackdrop() ?? this.backdropCloses)) this.closed.emit();
   }
 }

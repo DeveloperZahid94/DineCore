@@ -14,10 +14,73 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
+-- Signatures changed (V033: session id, replace-the-other-device): recreate.
+DROP FUNCTION IF EXISTS core.user_claims(uuid);
+DROP FUNCTION IF EXISTS sys.auth_login_complete(uuid, boolean, bytea, timestamptz, inet, text);
+DROP FUNCTION IF EXISTS sys.auth_revoke_session(bytea);
+
+-- -----------------------------------------------------------------------------
+-- Session rules from tenants.settings (V033). Internal.
+--   idleMinutes: sign out after this many minutes without use; NULL = off.
+--   oneDevice:   one device at a time per person; on unless set to false.
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION core.idle_minutes(p_settings jsonb)
+RETURNS int
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT CASE WHEN jsonb_typeof(p_settings->'idleMinutes') = 'number'
+                THEN (p_settings->>'idleMinutes')::numeric::int END
+$$;
+
+CREATE OR REPLACE FUNCTION core.one_device(p_settings jsonb)
+RETURNS boolean
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT coalesce(p_settings->'oneDevice' <> 'false'::jsonb, true)
+$$;
+
+-- A sign-in still counts as "in use" if it is open and, when an idle limit is set,
+-- refreshed within that limit plus 20 minutes. An open app refreshes every ~14
+-- minutes, so only a closed or sleeping app goes quiet for longer.
+CREATE OR REPLACE FUNCTION core.session_in_use(p_created timestamptz, p_idle int)
+RETURNS boolean
+LANGUAGE sql STABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT p_idle IS NULL OR p_created > now() - make_interval(mins => p_idle + 20)
+$$;
+
+-- End every open sign-in of a user (except p_keep), and tell those devices
+-- through the outbox so they leave at once.
+-- SECURITY DEFINER: app.staff_reset_password (dinecore_exec, after its own permission
+-- and rank checks) may end a colleague's sign-ins without touching refresh_tokens itself.
+CREATE OR REPLACE FUNCTION core.end_sessions(p_user_id uuid, p_reason text, p_keep uuid DEFAULT NULL)
+RETURNS void
+LANGUAGE sql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    WITH ended AS (
+        UPDATE core.refresh_tokens SET revoked_at = now(), revoked_reason = p_reason
+         WHERE user_id = p_user_id AND revoked_at IS NULL AND family_id IS DISTINCT FROM p_keep
+        RETURNING tenant_id, family_id
+    )
+    INSERT INTO core.outbox_events (tenant_id, topic, payload)
+    SELECT DISTINCT tenant_id, 'auth.session_ended', jsonb_build_object('sid', family_id, 'reason', p_reason)
+    FROM ended
+$$;
+REVOKE ALL ON FUNCTION core.idle_minutes(jsonb), core.one_device(jsonb), core.session_in_use(timestamptz, int),
+                       core.end_sessions(uuid, text, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION core.idle_minutes(jsonb), core.one_device(jsonb) TO dinecore_exec;
+REVOKE ALL ON FUNCTION core.session_in_use(timestamptz, int) FROM dinecore_exec;
+GRANT EXECUTE ON FUNCTION core.end_sessions(uuid, text, uuid) TO dinecore_exec;
+
 -- -----------------------------------------------------------------------------
 -- Claims embedded in the access token. Internal (not granted to the API).
+-- p_session_id is the sign-in (refresh-token family) the token belongs to.
 -- -----------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION core.user_claims(p_user_id uuid)
+CREATE OR REPLACE FUNCTION core.user_claims(p_user_id uuid, p_session_id uuid DEFAULT NULL)
 RETURNS SETOF core.user_claims_type
 LANGUAGE sql STABLE
 SET search_path = pg_catalog, pg_temp
@@ -31,14 +94,15 @@ AS $$
                      FROM core.user_branch_assignments a
                      JOIN core.branches b ON b.id = a.branch_id AND b.archived_at IS NULL
                      WHERE a.user_id = u.id), '{}'),
-           t.name, t.status, u.must_change_password
+           t.name, t.status, u.must_change_password,
+           p_session_id, core.idle_minutes(t.settings)
     FROM core.users u
     JOIN core.tenants t ON t.id = u.tenant_id
     LEFT JOIN core.role_permissions rp ON rp.role_code = u.role_code
     WHERE u.id = p_user_id AND u.status = 'active' AND u.archived_at IS NULL
     GROUP BY u.id, t.id
 $$;
-REVOKE ALL ON FUNCTION core.user_claims(uuid) FROM PUBLIC, dinecore_exec;
+REVOKE ALL ON FUNCTION core.user_claims(uuid, uuid) FROM PUBLIC, dinecore_exec;
 
 -- -----------------------------------------------------------------------------
 -- Register a restaurant: tenant + owner + first branch, atomically.
@@ -124,6 +188,11 @@ $$;
 -- -----------------------------------------------------------------------------
 -- Login step 2: record the outcome. 5 consecutive failures lock the account
 -- for 15 minutes. On success, opens a new session family and returns claims.
+--
+-- One device at a time (V033, unless the restaurant turned it off): if the person
+-- is still signed in elsewhere, this refuses with DC409 'session_active' (DETAIL:
+-- that device and when it was last used) so the app can ask "sign in here
+-- instead?". Called again with p_replace = true, it ends the other sign-in.
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION sys.auth_login_complete(
     p_user_id    uuid,
@@ -131,7 +200,8 @@ CREATE OR REPLACE FUNCTION sys.auth_login_complete(
     p_token_hash bytea,          -- SHA-256 of the new refresh token (NULL on failure)
     p_expires_at timestamptz,
     p_ip         inet,
-    p_user_agent text
+    p_user_agent text,
+    p_replace    boolean DEFAULT false
 )
 RETURNS SETOF core.user_claims_type
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
@@ -139,7 +209,10 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 #variable_conflict use_column
 DECLARE
-    v_user core.users%ROWTYPE;
+    v_user     core.users%ROWTYPE;
+    v_settings jsonb;
+    v_family   uuid := uuidv7();
+    v_other    core.refresh_tokens%ROWTYPE;
 BEGIN
     SELECT * INTO v_user FROM core.users WHERE id = p_user_id FOR UPDATE;
     IF NOT FOUND THEN
@@ -169,17 +242,38 @@ BEGIN
         RAISE EXCEPTION 'This restaurant''s membership has ended' USING ERRCODE = 'DC403', HINT = 'membership_ended';
     END IF;
 
+    SELECT settings INTO v_settings FROM core.tenants WHERE id = v_user.tenant_id;
+    IF core.one_device(v_settings) THEN
+        SELECT * INTO v_other FROM core.refresh_tokens r
+         WHERE r.user_id = p_user_id AND r.revoked_at IS NULL AND r.expires_at > now()
+           AND core.session_in_use(r.created_at, core.idle_minutes(v_settings))
+         ORDER BY r.created_at DESC
+         LIMIT 1;
+        IF FOUND AND NOT p_replace THEN
+            -- Nothing was written yet, so raising loses nothing.
+            RAISE EXCEPTION 'This account is already signed in on another device'
+                  USING ERRCODE = 'DC409', HINT = 'session_active',
+                        DETAIL = jsonb_build_object('device', v_other.user_agent, 'lastSeen', v_other.created_at)::text;
+        END IF;
+        IF FOUND THEN
+            PERFORM core.end_sessions(p_user_id, 'replaced');
+            INSERT INTO core.audit_logs (tenant_id, actor_type, actor_id, action, entity_type, entity_id, ip, data)
+            VALUES (v_user.tenant_id, 'user', p_user_id, 'auth.session_replaced', 'user', p_user_id, p_ip,
+                    jsonb_build_object('endedSession', v_other.family_id));
+        END IF;
+    END IF;
+
     UPDATE core.users
        SET failed_login_count = 0, locked_until = NULL, last_login_at = now()
      WHERE id = p_user_id;
 
     INSERT INTO core.refresh_tokens (tenant_id, user_id, family_id, token_hash, expires_at, ip, user_agent)
-    VALUES (v_user.tenant_id, p_user_id, uuidv7(), p_token_hash, p_expires_at, p_ip, left(p_user_agent, 300));
+    VALUES (v_user.tenant_id, p_user_id, v_family, p_token_hash, p_expires_at, p_ip, left(p_user_agent, 300));
 
     INSERT INTO core.audit_logs (tenant_id, actor_type, actor_id, action, entity_type, entity_id, ip)
     VALUES (v_user.tenant_id, 'user', p_user_id, 'auth.login', 'user', p_user_id, p_ip);
 
-    RETURN QUERY SELECT * FROM core.user_claims(p_user_id);
+    RETURN QUERY SELECT * FROM core.user_claims(p_user_id, v_family);
 END $$;
 
 -- -----------------------------------------------------------------------------
@@ -199,8 +293,9 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 #variable_conflict use_column
 DECLARE
-    v_tok core.refresh_tokens%ROWTYPE;
-    v_new uuid;
+    v_tok  core.refresh_tokens%ROWTYPE;
+    v_new  uuid;
+    v_idle int;
 BEGIN
     SELECT * INTO v_tok FROM core.refresh_tokens WHERE token_hash = p_old_hash FOR UPDATE;
     IF NOT FOUND THEN
@@ -217,11 +312,25 @@ BEGIN
             INSERT INTO core.audit_logs (tenant_id, actor_type, actor_id, action, entity_type, entity_id, ip)
             VALUES (v_tok.tenant_id, 'user', v_tok.user_id, 'auth.refresh_reuse_detected', 'user', v_tok.user_id, p_ip);
         END IF;
+        -- Nothing written on this path, so the app can be told why.
+        IF v_tok.revoked_reason = 'replaced' THEN
+            RAISE EXCEPTION 'You were signed out because your account signed in on another device.'
+                  USING ERRCODE = 'DC401', HINT = 'session_replaced';
+        END IF;
         RETURN;
     END IF;
 
     IF v_tok.expires_at <= now() THEN
         RETURN;
+    END IF;
+
+    -- Idle limit (V033): an open app refreshes every ~14 minutes, so a longer gap
+    -- means it was closed or asleep. Nothing is written, so raising is safe; the
+    -- sign-in simply stays unusable (and no longer counts as "in use").
+    v_idle := core.idle_minutes((SELECT settings FROM core.tenants WHERE id = v_tok.tenant_id));
+    IF NOT core.session_in_use(v_tok.created_at, v_idle) THEN
+        RAISE EXCEPTION 'You were signed out after % minutes without activity.', v_idle
+              USING ERRCODE = 'DC401', HINT = 'session_idle';
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM core.users u JOIN core.tenants t ON t.id = u.tenant_id
@@ -238,18 +347,47 @@ BEGIN
     UPDATE core.refresh_tokens SET revoked_at = now(), revoked_reason = 'rotated', replaced_by = v_new
      WHERE id = v_tok.id;
 
-    RETURN QUERY SELECT * FROM core.user_claims(v_tok.user_id);
+    RETURN QUERY SELECT * FROM core.user_claims(v_tok.user_id, v_tok.family_id);
 END $$;
 
--- Logout: revoke the whole session family of the presented token.
+-- -----------------------------------------------------------------------------
+-- Is the sign-in an access token belongs to still open? The API asks on each
+-- request (cached briefly), so a device signed out elsewhere stops at once,
+-- not when its 15-minute token runs out.
+--   'active' | 'replaced' (signed in on another device) | 'ended' (anything else)
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION sys.auth_session_state(p_session_id uuid)
+RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT CASE WHEN bool_or(revoked_at IS NULL AND expires_at > now()) THEN 'active'
+                WHEN (array_agg(revoked_reason ORDER BY created_at DESC))[1] = 'replaced' THEN 'replaced'
+                ELSE 'ended' END
+    FROM core.refresh_tokens
+    WHERE family_id = p_session_id
+$$;
+
+-- Logout: revoke the whole session family of the presented token. Other tabs
+-- of that sign-in are told through the outbox, so they leave at once.
+-- Returns the session id (NULL for an unknown token).
 CREATE OR REPLACE FUNCTION sys.auth_revoke_session(p_token_hash bytea)
-RETURNS void
+RETURNS uuid
 LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-    UPDATE core.refresh_tokens SET revoked_at = now(), revoked_reason = 'logout'
-     WHERE revoked_at IS NULL
-       AND family_id = (SELECT family_id FROM core.refresh_tokens WHERE token_hash = p_token_hash)
+    WITH ended AS (
+        UPDATE core.refresh_tokens SET revoked_at = now(), revoked_reason = 'logout'
+         WHERE revoked_at IS NULL
+           AND family_id = (SELECT family_id FROM core.refresh_tokens WHERE token_hash = p_token_hash)
+        RETURNING tenant_id, family_id
+    )
+    , told AS (
+        INSERT INTO core.outbox_events (tenant_id, topic, payload)
+        SELECT DISTINCT tenant_id, 'auth.session_ended', jsonb_build_object('sid', family_id, 'reason', 'logout')
+        FROM ended
+    )
+    SELECT family_id FROM core.refresh_tokens WHERE token_hash = p_token_hash
 $$;
 
 -- -----------------------------------------------------------------------------
@@ -311,9 +449,8 @@ BEGIN
      WHERE id = v_tok.user_id
     RETURNING tenant_id INTO v_tenant;
 
-    -- Sign out everywhere.
-    UPDATE core.refresh_tokens SET revoked_at = now(), revoked_reason = 'password_reset'
-     WHERE user_id = v_tok.user_id AND revoked_at IS NULL;
+    -- Sign out everywhere (devices still open are told at once).
+    PERFORM core.end_sessions(v_tok.user_id, 'password_reset');
 
     INSERT INTO core.audit_logs (tenant_id, actor_type, actor_id, action, entity_type, entity_id)
     VALUES (v_tenant, 'user', v_tok.user_id, 'auth.password_reset', 'user', v_tok.user_id);
@@ -349,7 +486,8 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 #variable_conflict use_column
 DECLARE
-    v_user core.users%ROWTYPE;
+    v_user   core.users%ROWTYPE;
+    v_family uuid := uuidv7();
 BEGIN
     IF p_password_hash IS NULL OR p_password_hash NOT LIKE '$argon2id$%' THEN
         RAISE EXCEPTION 'Password must be an Argon2id hash' USING ERRCODE = 'DC400';
@@ -365,16 +503,15 @@ BEGIN
            failed_login_count = 0, locked_until = NULL
      WHERE id = p_user_id;
 
-    UPDATE core.refresh_tokens SET revoked_at = now(), revoked_reason = 'password_changed'
-     WHERE user_id = p_user_id AND revoked_at IS NULL;
+    PERFORM core.end_sessions(p_user_id, 'password_changed');
     INSERT INTO core.refresh_tokens (tenant_id, user_id, family_id, token_hash, expires_at, ip, user_agent)
-    VALUES (v_user.tenant_id, p_user_id, uuidv7(), p_token_hash, p_expires_at, p_ip, left(p_user_agent, 300));
+    VALUES (v_user.tenant_id, p_user_id, v_family, p_token_hash, p_expires_at, p_ip, left(p_user_agent, 300));
 
     INSERT INTO core.audit_logs (tenant_id, actor_type, actor_id, action, entity_type, entity_id, ip, data)
     VALUES (v_user.tenant_id, 'user', p_user_id, 'auth.password_changed', 'user', p_user_id, p_ip,
             jsonb_build_object('wasTemporary', v_user.must_change_password));
 
-    RETURN QUERY SELECT * FROM core.user_claims(p_user_id);
+    RETURN QUERY SELECT * FROM core.user_claims(p_user_id, v_family);
 END $$;
 
 COMMIT;

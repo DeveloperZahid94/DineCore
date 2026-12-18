@@ -17,7 +17,7 @@
   gap: var(--dc-space-3);
   padding: var(--dc-space-4) var(--dc-space-3);
   overflow: hidden auto;
-  background: linear-gradient(180deg, rgb(20 17 22 / 0.92), rgb(10 9 12 / 0.96));
+  background: var(--dc-chrome);
   border-right: 1px solid var(--dc-border);
   backdrop-filter: var(--dc-blur);
   transform: translateX(-100%);
@@ -48,7 +48,7 @@
 
 .jump {
   position: relative; display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 12px; margin: 0 4px;
-  border-radius: var(--dc-radius-sm); border: 1px solid var(--dc-border); background: rgb(0 0 0 / 0.25);
+  border-radius: var(--dc-radius-sm); border: 1px solid var(--dc-border); background: var(--dc-track);
   color: var(--dc-text-faint); font-size: var(--dc-text-sm); font-weight: 600; text-align: left;
   transition: border-color var(--dc-dur), color var(--dc-dur);
   span { flex: 1; }
@@ -99,7 +99,7 @@ nav a {
 .avatar {
   display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 50%;
   border: 1px solid var(--dc-border-strong); font-weight: 800; font-size: var(--dc-text-xs); color: var(--dc-text);
-  background: linear-gradient(145deg, rgb(124 92 255 / 0.45), color-mix(in oklab, var(--dc-brand) 45%, transparent));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--dc-violet) 45%, transparent), color-mix(in oklab, var(--dc-brand) 45%, transparent));
 }
 .scrim {
   position: fixed; inset: 0; z-index: 40; border: 0; background: rgb(0 0 0 / 0.55); backdrop-filter: blur(4px);
@@ -115,7 +115,7 @@ nav a {
   display: flex; align-items: center; gap: var(--dc-space-3);
   min-height: 66px; padding: var(--dc-space-2) var(--dc-gutter);
   padding-top: calc(var(--dc-space-2) + env(safe-area-inset-top));
-  background: linear-gradient(180deg, rgb(8 7 10 / 0.85), rgb(8 7 10 / 0.6));
+  background: var(--dc-chrome);
   backdrop-filter: var(--dc-blur);
   border-bottom: 1px solid var(--dc-border);
 }

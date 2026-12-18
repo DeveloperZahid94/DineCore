@@ -2,6 +2,7 @@
   <div class="brand"><span class="mark" aria-hidden="true"><dc-icon name="shield" [size]="18" /></span><strong>DineCore Platform</strong></div>
   <div class="me">
     <span class="who"><span class="avatar">{{ (auth.admin()?.fullName ?? '?').charAt(0) }}</span><span class="dc-faint">{{ auth.admin()?.email }}</span></span>
+    <dc-theme-toggle buttonClass="dc-btn dc-btn--sm" />
     <a class="dc-btn dc-btn--sm" routerLink="/change-password" aria-label="Change password"><dc-icon name="key" [size]="15" /><span class="wide">Change password</span></a>
     <button type="button" class="dc-btn dc-btn--sm" (click)="signOut()"><dc-icon name="logout" [size]="15" />Sign out</button>
   </div>
@@ -170,7 +171,7 @@
 
 <dc-sheet [open]="!!selectedId()" [wide]="true" [label]="selectedName()" (closed)="selectedId.set(null)">
   @if (selectedId(); as id) {
-    <dc-tenant-detail [tenantId]="id" [plans]="plans()" (changed)="refreshAll()" />
+    <dc-tenant-detail [tenantId]="id" [plans]="plans()" (changed)="refreshAll()" (deleted)="selectedId.set(null); refreshAll()" />
   }
 </dc-sheet>
 

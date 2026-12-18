@@ -3,8 +3,8 @@
 // CVD and >=3:1 contrast against the surface.
 :host {
   --viz-series: #e76624;
-  --viz-grid: rgb(255 255 255 / 0.07);
-  --viz-cross: rgb(255 255 255 / 0.25);
+  --viz-grid: var(--dc-dots);
+  --viz-cross: var(--dc-hover-line);
   display: block;
   position: relative;
   min-width: 0;
@@ -16,7 +16,7 @@ svg { display: block; overflow: visible; }
 .grid { stroke: var(--viz-grid); stroke-width: 1; shape-rendering: crispEdges; }
 .tick { fill: var(--dc-text-faint); font-size: 11px; font-variant-numeric: tabular-nums; }
 .bar { fill: url(#dcColGrad); transition: opacity var(--dc-dur-fast); transform-box: fill-box; transform-origin: bottom;
-  animation: dc-bar-grow 900ms var(--dc-ease-out) both; filter: drop-shadow(0 8px 16px rgb(255 122 47 / 0.35)); }
+  animation: dc-bar-grow 900ms var(--dc-ease-out) both; filter: drop-shadow(0 8px 16px color-mix(in srgb, var(--dc-brand) 35%, transparent)); }
 @keyframes dc-bar-grow { from { transform: scaleY(0); } }
 .bar.dim { opacity: 0.45; }
 .line { fill: none; stroke: var(--viz-series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
@@ -83,8 +83,8 @@ svg { display: block; overflow: visible; }
 .name { font-size: var(--dc-text-sm); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .track { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .fill {
-  background: linear-gradient(90deg, #ff7a2f, #ffb547) !important;
-  box-shadow: 0 0 18px -4px rgb(255 122 47 / 0.7);
+  background: linear-gradient(90deg, var(--dc-brand), var(--dc-brand-soft)) !important;
+  box-shadow: 0 0 18px -4px color-mix(in srgb, var(--dc-brand) 70%, transparent);
   transform-origin: left;
   animation: dc-fill-grow 1s var(--dc-ease-out) both;
   height: 18px;

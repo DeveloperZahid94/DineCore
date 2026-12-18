@@ -15,7 +15,7 @@ const PRINT_ROWS = 2_000;
   imports: [ReportFrameComponent, AmountPipe, CountPipe, PagerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <dc-report-frame title="Bill register" description="Every bill number in the period, paid and voided, in order: for audits and tax inspections."
+    <dc-report-frame title="Bill register"
                      [head]="r.data()?.head ?? null" [loading]="r.loading()" [error]="r.error()" (csv)="csv()"
                      [beforePrint]="loadAll" [afterPrint]="dropAll">
       <label filters class="dc-field"><span>Bills</span>
@@ -24,12 +24,6 @@ const PRINT_ROWS = 2_000;
         </select></label>
 
       @if (r.data(); as d) {
-        <div class="rpt-summary">
-          <div><span>Paid bills</span><strong>{{ d.totals.paid | cnt }}</strong></div>
-          <div><span>Paid total</span><strong>{{ d.totals.total | amt }}</strong></div>
-          <div><span>Voided bills</span><strong>{{ d.totals.voided | cnt }}</strong></div>
-          <div><span>Voided amount</span><strong>{{ d.totals.voidedAmount | amt }}</strong></div>
-        </div>
         <div class="rpt-table-wrap">
           <table>
             <thead><tr><th scope="col">Bill</th><th scope="col">Date</th><th scope="col">Time</th>@if (!d.head.branches.length || d.head.branches.length > 1) { <th scope="col">Branch</th> }
@@ -54,7 +48,6 @@ const PRINT_ROWS = 2_000;
             <div class="no-print"><dc-pager [total]="d.total" [page]="page()" [pageSize]="size" [sizes]="[]" label="Bill pages" (pageChange)="page.set($event)" /></div>
           }
         </div>
-        <p class="rpt-note">Voided bills are listed on the day they were voided and are not part of the totals.</p>
       }
     </dc-report-frame>
   `,

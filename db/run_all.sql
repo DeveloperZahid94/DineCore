@@ -41,6 +41,12 @@
 \i db/migrations/V029__plans_and_speed.sql
 \i db/migrations/V030__platform_notices.sql
 \i db/migrations/V031__finance_report_indexes.sql
+\i db/migrations/V032__money_accounts.sql
+\i db/migrations/V033__session_control.sql
+\i db/migrations/V034__order_location.sql
+\i db/migrations/V035__tenant_delete.sql
+\i db/migrations/V036__platform_session_family.sql
+\i db/migrations/V037__online_payment.sql
 
 \echo '== functions =='
 \i db/functions/R__09_core_modules.sql
@@ -70,6 +76,8 @@
 \i db/functions/R__62_app_my_dashboard.sql
 \i db/functions/R__63_app_payroll_overview.sql
 \i db/functions/R__64_app_modules.sql
+\i db/functions/R__65_app_money_accounts.sql
+\i db/functions/R__66_app_online_payment.sql
 \i db/functions/R__60_app_reports.sql
 \i db/functions/R__61_app_finance_reports.sql
 \i db/functions/R__70_platform.sql
@@ -79,6 +87,7 @@
 \i db/functions/R__81_platform_backups.sql
 \i db/functions/R__82_platform_migrations.sql
 \i db/functions/R__83_platform_notices.sql
+\i db/functions/R__84_platform_tenant_delete.sql
 
 \echo '== seed =='
 \i db/seed/R__reference_data.sql

@@ -67,6 +67,11 @@ export interface TenantDetail extends TenantRow {
   branchesList: { id: string; name: string; city: string | null; timezone: string; isActive: boolean }[];
   history: { action: string; data: Record<string, unknown>; at: string }[];
   modules: TenantModule[];
+  /** Its look (only the platform sets it): theme id (null = default) and its own accent colour. */
+  theme: string | null;
+  brandColor: string | null;
+  /** A delete that was started but not finished: the restaurant is closed meanwhile. */
+  deletion: { at: string; statusBefore: TenantStatus } | null;
 }
 
 export interface Plan {
@@ -119,6 +124,22 @@ export interface SqlTable { name: string; update: boolean; delete: boolean; colu
 export interface SqlResult { columns: string[]; rows: (string | null)[][]; more: boolean }
 export interface SqlPreview { rows: number; sample: Record<string, unknown>[] }
 export interface BackupSettings { enabled: boolean; everyHours: number; keep: number }
+export interface RestoreResult { tenantId: string; name: string; slug: string; status: TenantStatus; rows: number; files: number; takenAt: string }
+
+/** Hands a file to the browser's downloads (this computer). */
+export function saveToComputer(blob: Blob, fileName: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = fileName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
+
+/** SHA-256 of a file, as hex. */
+export async function sha256Hex(blob: Blob) {
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 export interface StoredBackup { id: string; at: string; automatic: boolean; rows: number; bytes: number }
 export interface BackupsOverview {
   settings: BackupSettings;
@@ -203,6 +224,7 @@ export class PlatformApi {
 
   tenants = (params: Record<string, string>) => this.get<{ total: number; items: TenantRow[] }>('/tenants', params);
   tenant = (id: string) => this.get<TenantDetail>(`/tenants/${id}`);
+  setTenantTheme = (id: string, theme: string, brandColor: string | null) => this.put(`/tenants/${id}/theme`, { theme, brandColor });
   createTenant = (body: unknown) =>
     this.post<{ tenantId: string; userId: string; branchId: string; credentials: Credentials; emailed: boolean }>('/tenants', body);
   setStatus = (id: string, status: TenantStatus, reason: string) => this.post(`/tenants/${id}/status`, { status, reason });
@@ -240,11 +262,31 @@ export class PlatformApi {
   createBackup = (tenantId: string) => this.post<{ id: string }>(`/tenants/${tenantId}/backups`);
   /** Saves a backup file to this computer: a fresh one (tenants/<id>/backup-file) or a stored one (backups/<id>/file). */
   async downloadBackup(path: string, password: string) {
+    const f = await this.fetchFile(path, { password });
+    saveToComputer(f.blob, f.fileName);
+  }
+
+  /**
+   * Deleting a restaurant: closes it and returns its backup file (not yet saved).
+   * The caller saves it, then finishes with the file's SHA-256.
+   */
+  startTenantDelete = (id: string, confirmName: string, password: string) => this.fetchFile(`tenants/${id}/delete/start`, { confirmName, password });
+  finishTenantDelete = (id: string, sha256: string) => this.post<{ name: string; slug: string; rows: number }>(`/tenants/${id}/delete/finish`, { sha256 });
+  cancelTenantDelete = (id: string) => this.post(`/tenants/${id}/delete/cancel`);
+
+  /** Puts a deleted restaurant back from its backup file. */
+  restoreTenant(file: Blob, password: string) {
+    return firstValueFrom(this.http.post<RestoreResult>(`${this.base}/restore`, file, {
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Confirm-Password': password },
+    }));
+  }
+
+  /** POST that answers with a file; an error answers as a file too, so it is turned back into the usual error. */
+  private async fetchFile(path: string, body: unknown) {
     let res;
     try {
-      res = await firstValueFrom(this.http.post(`${this.base}/${path}`, { password }, { responseType: 'blob', observe: 'response' }));
+      res = await firstValueFrom(this.http.post(`${this.base}/${path}`, body, { responseType: 'blob', observe: 'response' }));
     } catch (err) {
-      // Asked for a file, so an error body arrives as a file too: turn it back into the usual error.
       if (err instanceof HttpErrorResponse && err.error instanceof Blob) {
         const text = await err.error.text();
         let error: unknown = null;
@@ -253,11 +295,11 @@ export class PlatformApi {
       }
       throw err;
     }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(res.body as Blob);
-    a.download = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'dinecore-backup.json.gz';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    return {
+      blob: res.body as Blob,
+      fileName: /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'dinecore-backup.json.gz',
+      headers: res.headers,
+    };
   }
 
   saveEmail = (tenantId: string, body: unknown) => this.put(`/tenants/${tenantId}/email`, body);

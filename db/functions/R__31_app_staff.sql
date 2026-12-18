@@ -122,6 +122,7 @@ BEGIN
                    'branchIds', coalesce((SELECT jsonb_agg(a.branch_id) FROM core.user_branch_assignments a WHERE a.user_id = u.id), '[]'),
                    'lastLoginAt', u.last_login_at, 'createdAt', u.created_at, 'version', u.version,
                    'isSelf', u.id = core.ctx_user_id(),
+                   'temporaryPassword', u.must_change_password,
                    'maxTables', u.max_tables, 'capacity', core.waiter_capacity(u.role_code, u.max_tables),
                    'onShift', EXISTS (SELECT 1 FROM core.staff_shifts sh WHERE sh.user_id = u.id AND sh.ended_at IS NULL))
                ORDER BY r.rank, u.full_name)
@@ -131,6 +132,78 @@ BEGIN
                 SELECT 1 FROM core.user_branch_assignments a WHERE a.user_id = u.id AND a.branch_id = ANY (v_scope)))
     ), '[]');
 END $$;
+
+-- Adds a staff member (shared by invite and create). With a password hash the person
+-- is active at once on a temporary password; without one they wait for their invitation.
+CREATE OR REPLACE FUNCTION app._staff_insert(
+    p_email         text,
+    p_full_name     text,
+    p_role          text,
+    p_branch_ids    uuid[],
+    p_password_hash text,
+    p_expires_at    timestamptz
+)
+RETURNS uuid
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_user  uuid;
+    v_limit int;
+    v_count int;
+    v_b     uuid;
+BEGIN
+    PERFORM core.assert_permission('staff.manage');
+    PERFORM app._assert_assignable(p_role, p_branch_ids);
+    IF coalesce(array_length(p_branch_ids, 1), 0) = 0 AND p_role NOT IN ('admin', 'auditor') THEN
+        RAISE EXCEPTION 'Assign at least one branch' USING ERRCODE = 'DC400', HINT = 'branches';
+    END IF;
+    IF p_password_hash IS NOT NULL AND (p_password_hash NOT LIKE '$argon2id$%' OR p_expires_at IS NULL OR p_expires_at <= now()) THEN
+        RAISE EXCEPTION 'A temporary password needs an Argon2id hash and a future expiry' USING ERRCODE = 'DC400';
+    END IF;
+
+    SELECT p.max_staff INTO v_limit FROM core.tenants t JOIN core.subscription_plans p ON p.id = t.plan_id
+     WHERE t.id = core.ctx_tenant_id() FOR UPDATE OF t;
+    SELECT count(*) INTO v_count FROM core.users WHERE archived_at IS NULL;
+    IF v_count >= v_limit THEN
+        RAISE EXCEPTION 'Your plan allows % staff accounts. Upgrade to add more.', v_limit USING ERRCODE = 'DC422', HINT = 'plan_limit';
+    END IF;
+
+    BEGIN
+        INSERT INTO core.users (tenant_id, email, full_name, role_code, status,
+                                password_hash, password_changed_at, must_change_password, password_expires_at)
+        VALUES (core.ctx_tenant_id(), lower(trim(p_email)), trim(p_full_name), p_role,
+                CASE WHEN p_password_hash IS NULL THEN 'invited' ELSE 'active' END,
+                p_password_hash, CASE WHEN p_password_hash IS NOT NULL THEN now() END,
+                p_password_hash IS NOT NULL, p_expires_at)
+        RETURNING id INTO v_user;
+    EXCEPTION WHEN unique_violation THEN
+        RAISE EXCEPTION 'This email is already registered' USING ERRCODE = 'DC409', HINT = 'email_taken';
+    END;
+
+    FOREACH v_b IN ARRAY coalesce(p_branch_ids, '{}') LOOP
+        INSERT INTO core.user_branch_assignments (tenant_id, user_id, branch_id) VALUES (core.ctx_tenant_id(), v_user, v_b);
+    END LOOP;
+    RETURN v_user;
+END $$;
+REVOKE EXECUTE ON FUNCTION app._staff_insert(text, text, text, uuid[], text, timestamptz) FROM dinecore_app;
+
+-- What the email and the "show once" card need.
+CREATE OR REPLACE FUNCTION app._staff_notice(p_user_id uuid)
+RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT jsonb_build_object(
+        'userId', u.id, 'email', u.email, 'fullName', u.full_name,
+        'tenantName', (SELECT name FROM core.tenants WHERE id = core.ctx_tenant_id()),
+        'inviterName', (SELECT full_name FROM core.users WHERE id = core.ctx_user_id()),
+        'roleName', r.name)
+    FROM core.users u JOIN core.roles r ON r.code = u.role_code
+    WHERE u.id = p_user_id
+$$;
+REVOKE EXECUTE ON FUNCTION app._staff_notice(uuid) FROM dinecore_app;
 
 -- Creates an invited user and an invitation token (hash). Returns details for the email.
 CREATE OR REPLACE FUNCTION app.staff_invite(
@@ -147,46 +220,77 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 #variable_conflict use_column
 DECLARE
-    v_user  uuid;
-    v_limit int;
-    v_count int;
-    v_b     uuid;
+    v_user uuid;
 BEGIN
-    PERFORM core.assert_permission('staff.manage');
-    PERFORM app._assert_assignable(p_role, p_branch_ids);
-    IF coalesce(array_length(p_branch_ids, 1), 0) = 0 AND p_role NOT IN ('admin', 'auditor') THEN
-        RAISE EXCEPTION 'Assign at least one branch' USING ERRCODE = 'DC400', HINT = 'branches';
-    END IF;
-
-    SELECT p.max_staff INTO v_limit FROM core.tenants t JOIN core.subscription_plans p ON p.id = t.plan_id
-     WHERE t.id = core.ctx_tenant_id() FOR UPDATE OF t;
-    SELECT count(*) INTO v_count FROM core.users WHERE archived_at IS NULL;
-    IF v_count >= v_limit THEN
-        RAISE EXCEPTION 'Your plan allows % staff accounts. Upgrade to add more.', v_limit USING ERRCODE = 'DC422', HINT = 'plan_limit';
-    END IF;
-
-    BEGIN
-        INSERT INTO core.users (tenant_id, email, full_name, role_code, status)
-        VALUES (core.ctx_tenant_id(), lower(trim(p_email)), trim(p_full_name), p_role, 'invited')
-        RETURNING id INTO v_user;
-    EXCEPTION WHEN unique_violation THEN
-        RAISE EXCEPTION 'This email is already registered' USING ERRCODE = 'DC409', HINT = 'email_taken';
-    END;
-
-    FOREACH v_b IN ARRAY coalesce(p_branch_ids, '{}') LOOP
-        INSERT INTO core.user_branch_assignments (tenant_id, user_id, branch_id) VALUES (core.ctx_tenant_id(), v_user, v_b);
-    END LOOP;
-
+    v_user := app._staff_insert(p_email, p_full_name, p_role, p_branch_ids, NULL, NULL);
     INSERT INTO core.user_invitations (tenant_id, user_id, token_hash, expires_at, created_by)
     VALUES (core.ctx_tenant_id(), v_user, p_token_hash, p_expires_at, core.ctx_user_id());
-
     PERFORM core.audit('staff.invited', 'user', v_user, jsonb_build_object('email', lower(p_email), 'role', p_role));
+    RETURN app._staff_notice(v_user);
+END $$;
 
-    RETURN jsonb_build_object(
-        'userId', v_user,
-        'tenantName', (SELECT name FROM core.tenants WHERE id = core.ctx_tenant_id()),
-        'inviterName', (SELECT full_name FROM core.users WHERE id = core.ctx_user_id()),
-        'roleName', (SELECT name FROM core.roles WHERE code = p_role));
+-- Adds someone who can sign in straight away with a temporary password the manager
+-- hands over (no email needed). They must choose their own at the first sign-in.
+CREATE OR REPLACE FUNCTION app.staff_create(
+    p_email         text,
+    p_full_name     text,
+    p_role          text,
+    p_branch_ids    uuid[],
+    p_password_hash text,
+    p_expires_at    timestamptz
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_user uuid;
+BEGIN
+    IF p_password_hash IS NULL THEN
+        RAISE EXCEPTION 'A temporary password is required' USING ERRCODE = 'DC400';
+    END IF;
+    v_user := app._staff_insert(p_email, p_full_name, p_role, p_branch_ids, p_password_hash, p_expires_at);
+    PERFORM core.audit('staff.created', 'user', v_user,
+                       jsonb_build_object('email', lower(p_email), 'role', p_role, 'temporaryPassword', true));
+    RETURN app._staff_notice(v_user);
+END $$;
+
+-- A manager gives someone below them a new temporary password: forgotten password,
+-- or an invitation never accepted (this activates them). Every device they are
+-- signed in on is signed out; they choose their own password at the next sign-in.
+CREATE OR REPLACE FUNCTION app.staff_reset_password(p_user_id uuid, p_password_hash text, p_expires_at timestamptz)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_user core.users;
+BEGIN
+    PERFORM core.assert_permission('staff.manage');
+    IF p_user_id = core.ctx_user_id() THEN
+        RAISE EXCEPTION 'Use Change password for your own account' USING ERRCODE = 'DC422', HINT = 'self';
+    END IF;
+    v_user := app._assert_can_manage_user(p_user_id);   -- 404 outside your scope, 403 for equal or higher roles
+    IF v_user.status = 'disabled' THEN
+        RAISE EXCEPTION 'This person is switched off. Switch them on first.' USING ERRCODE = 'DC422', HINT = 'user_disabled';
+    END IF;
+    IF p_password_hash IS NULL OR p_password_hash NOT LIKE '$argon2id$%' OR p_expires_at IS NULL OR p_expires_at <= now() THEN
+        RAISE EXCEPTION 'A temporary password needs an Argon2id hash and a future expiry' USING ERRCODE = 'DC400';
+    END IF;
+
+    UPDATE core.users
+       SET password_hash = p_password_hash, password_changed_at = now(), status = 'active',
+           must_change_password = true, password_expires_at = p_expires_at,
+           failed_login_count = 0, locked_until = NULL
+     WHERE id = p_user_id;
+    UPDATE core.user_invitations SET revoked_at = now()
+     WHERE user_id = p_user_id AND accepted_at IS NULL AND revoked_at IS NULL;
+    PERFORM core.end_sessions(p_user_id, 'password_reset');
+    PERFORM core.audit(CASE WHEN v_user.status = 'invited' THEN 'staff.activated' ELSE 'staff.password_reset' END,
+                       'user', p_user_id, jsonb_build_object('email', v_user.email));
+    RETURN app._staff_notice(p_user_id);
 END $$;
 
 -- New invitation link for someone who has not accepted yet.

@@ -38,6 +38,8 @@ export type OrderStatus =
 export interface BillItem { description: string; quantity: number; unitPrice: string; lineTotal: string }
 export interface BillPayment {
   id: string; method: string; amount: string; tendered: string; changeDue: string; status: 'completed' | 'reversed';
+  /** The money account it went into (e.g. "Cash drawer", "Meezan Bank"). */
+  account?: string | null;
   recordedAt: string; recordedBy: string; reversalReason: string | null;
   /** Which part of a split bill this paid (null = the bill as a whole). */
   partNo?: number | null;

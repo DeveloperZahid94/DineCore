@@ -142,24 +142,31 @@ END $$;
 REVOKE EXECUTE ON FUNCTION app._expense_money(text, text) FROM dinecore_app;
 
 -- Record one payment against an expense (row already locked by the caller).
+-- p_method 'advance' = paid from the supplier's advance (no account: no money moves). Otherwise the
+-- money leaves p_account_id (NULL: the branch's account of kind p_method, as older apps send).
+DROP FUNCTION IF EXISTS app._expense_add_payment(core.expenses, numeric, text, date, text, uuid);
 CREATE OR REPLACE FUNCTION app._expense_add_payment(p_e core.expenses, p_amount numeric, p_method text, p_paid_on date,
-                                                    p_note text, p_key uuid) RETURNS uuid
+                                                    p_note text, p_key uuid, p_account_id uuid) RETURNS uuid
 LANGUAGE plpgsql VOLATILE
 SET search_path = pg_catalog, pg_temp
 AS $$
-DECLARE v_due numeric; v_id uuid;
+DECLARE v_due numeric; v_id uuid; v_acc core.money_accounts; v_method text := p_method;
 BEGIN
     IF p_amount <= 0 THEN
         RAISE EXCEPTION 'Enter an amount above zero' USING ERRCODE = 'DC400', HINT = 'bad_amount';
     END IF;
-    IF p_method IS NULL OR p_method NOT IN ('cash', 'bank', 'card', 'wallet', 'advance') THEN
-        RAISE EXCEPTION 'Choose how it was paid' USING ERRCODE = 'DC400', HINT = 'bad_method';
+    IF coalesce(p_method, '') <> 'advance' THEN
+        IF p_account_id IS NULL AND (p_method IS NULL OR p_method NOT IN ('cash', 'bank', 'card', 'wallet')) THEN
+            RAISE EXCEPTION 'Choose the account it was paid from' USING ERRCODE = 'DC400', HINT = 'bad_method';
+        END IF;
+        v_acc := app._account_for(p_account_id, p_e.branch_id, p_method);
+        v_method := v_acc.kind;
     END IF;
     v_due := p_e.amount - app._expense_paid(p_e.id);
     IF p_amount > v_due THEN
         RAISE EXCEPTION 'That is more than the % still owed', v_due USING ERRCODE = 'DC422', HINT = 'overpaid';
     END IF;
-    IF p_method = 'advance' THEN
+    IF v_method = 'advance' THEN
         IF p_e.supplier_id IS NULL THEN
             RAISE EXCEPTION 'Only expenses from a supplier can be paid from an advance' USING ERRCODE = 'DC422', HINT = 'no_supplier';
         END IF;
@@ -170,14 +177,14 @@ BEGIN
         END IF;
     END IF;
     PERFORM app._check_expense_day(p_paid_on, p_e.branch_id);
-    INSERT INTO core.expense_payments (tenant_id, branch_id, kind, expense_id, supplier_id, method, amount, paid_on, note,
+    INSERT INTO core.expense_payments (tenant_id, branch_id, kind, expense_id, supplier_id, method, account_id, amount, paid_on, note,
                                        idempotency_key, created_by)
-    VALUES (p_e.tenant_id, p_e.branch_id, 'payment', p_e.id, p_e.supplier_id, p_method, p_amount, p_paid_on,
+    VALUES (p_e.tenant_id, p_e.branch_id, 'payment', p_e.id, p_e.supplier_id, v_method, v_acc.id, p_amount, p_paid_on,
             nullif(btrim(p_note), ''), p_key, core.ctx_user_id())
     RETURNING id INTO v_id;
     RETURN v_id;
 END $$;
-REVOKE EXECUTE ON FUNCTION app._expense_add_payment(core.expenses, numeric, text, date, text, uuid) FROM dinecore_app;
+REVOKE EXECUTE ON FUNCTION app._expense_add_payment(core.expenses, numeric, text, date, text, uuid, uuid) FROM dinecore_app;
 
 -- ---------------------------------------------------------------- read
 
@@ -210,6 +217,7 @@ BEGIN
         'voidedBy', (SELECT full_name FROM core.users WHERE id = e.voided_by),
         'payments', coalesce((SELECT jsonb_agg(jsonb_build_object(
                         'id', p.id, 'amount', p.amount::text, 'method', p.method, 'paidOn', p.paid_on, 'note', p.note,
+                        'account', (SELECT name FROM core.money_accounts WHERE id = p.account_id),
                         'by', (SELECT full_name FROM core.users WHERE id = p.created_by), 'at', p.created_at,
                         'voidedAt', p.voided_at, 'voidReason', p.void_reason) ORDER BY p.created_at)
                     FROM core.expense_payments p WHERE p.expense_id = e.id), '[]'));
@@ -344,6 +352,7 @@ BEGIN
                     SELECT p.paid_on, p.created_at, jsonb_build_object(
                         'type', CASE WHEN p.kind = 'advance' THEN 'advance' WHEN p.method = 'advance' THEN 'from_advance' ELSE 'payment' END,
                         'id', p.id, 'expenseId', p.expense_id, 'date', p.paid_on, 'amount', p.amount::text, 'method', p.method,
+                        'account', (SELECT name FROM core.money_accounts WHERE id = p.account_id),
                         'text', p.note, 'voided', p.voided_at IS NOT NULL, 'voidReason', p.void_reason)
                       FROM core.expense_payments p WHERE p.supplier_id = s.id AND p.branch_id = p_branch_id
                 ) u ORDER BY day DESC, at DESC LIMIT 300) x), '[]'));
@@ -385,7 +394,7 @@ BEGIN
     IF v_paid + v_adv < v_amount AND v_supplier IS NULL THEN
         RAISE EXCEPTION 'Choose the supplier you owe the rest to' USING ERRCODE = 'DC422', HINT = 'supplier_required';
     END IF;
-    IF v_paid > 0 AND v_method NOT IN ('cash', 'bank', 'card', 'wallet') THEN
+    IF v_paid > 0 AND nullif(p_doc->>'accountId', '') IS NULL AND v_method NOT IN ('cash', 'bank', 'card', 'wallet') THEN
         RAISE EXCEPTION 'Choose how it was paid' USING ERRCODE = 'DC400', HINT = 'bad_method';
     END IF;
     PERFORM app._check_expense_day(v_date, p_branch_id);
@@ -400,11 +409,13 @@ BEGIN
     EXCEPTION WHEN check_violation THEN
         RAISE EXCEPTION 'Description up to 300 characters, reference up to 60' USING ERRCODE = 'DC400', HINT = 'too_long';
     END;
-    IF v_adv > 0 THEN PERFORM app._expense_add_payment(e, v_adv, 'advance', v_date, 'Adjusted from advance', uuidv7()); END IF;
-    IF v_paid > 0 THEN PERFORM app._expense_add_payment(e, v_paid, v_method, v_date, NULL, uuidv7()); END IF;
+    IF v_adv > 0 THEN PERFORM app._expense_add_payment(e, v_adv, 'advance', v_date, 'Adjusted from advance', uuidv7(), NULL); END IF;
+    IF v_paid > 0 THEN
+        PERFORM app._expense_add_payment(e, v_paid, v_method, v_date, NULL, uuidv7(), nullif(p_doc->>'accountId', '')::uuid);
+    END IF;
 
     PERFORM core.audit('expense.created', 'expense', e.id, jsonb_build_object(
-        'amount', v_amount::text, 'paidNow', v_paid::text, 'fromAdvance', v_adv::text, 'method', v_method,
+        'amount', v_amount::text, 'paidNow', v_paid::text, 'fromAdvance', v_adv::text, 'method', v_method, 'accountId', p_doc->>'accountId',
         'category', p_doc->>'category', 'supplierId', v_supplier), p_branch_id);
     RETURN app.expense_get(e.id) || jsonb_build_object('duplicate', false);
 END $$;
@@ -464,7 +475,9 @@ END $$;
 
 -- Pay (part of) what is owed on one expense. Method 'advance' takes it from
 -- the supplier's advance. Repeating the same key does nothing.
-CREATE OR REPLACE FUNCTION app.expense_pay(p_id uuid, p_amount text, p_method text, p_paid_on date, p_note text, p_key uuid)
+DROP FUNCTION IF EXISTS app.expense_pay(uuid, text, text, date, text, uuid);
+CREATE OR REPLACE FUNCTION app.expense_pay(p_id uuid, p_amount text, p_method text, p_paid_on date, p_note text, p_key uuid,
+                                           p_account_id uuid DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -482,20 +495,22 @@ BEGIN
         RAISE EXCEPTION 'This expense was voided' USING ERRCODE = 'DC422', HINT = 'expense_void';
     END IF;
     v_amount := app._expense_money(p_amount, 'the amount');
-    v_pid := app._expense_add_payment(e, v_amount, p_method, coalesce(p_paid_on, app._branch_today(e.branch_id)), p_note, p_key);
+    v_pid := app._expense_add_payment(e, v_amount, p_method, coalesce(p_paid_on, app._branch_today(e.branch_id)), p_note, p_key, p_account_id);
     PERFORM core.audit('expense.paid', 'expense', e.id,
-        jsonb_build_object('paymentId', v_pid, 'amount', v_amount::text, 'method', p_method), e.branch_id);
+        jsonb_build_object('paymentId', v_pid, 'amount', v_amount::text, 'method', p_method,
+                           'account', (SELECT a.name FROM core.expense_payments x JOIN core.money_accounts a ON a.id = x.account_id WHERE x.id = v_pid)), e.branch_id);
     RETURN app.expense_get(e.id) || jsonb_build_object('duplicate', false);
 END $$;
 
 -- Give a supplier money ahead of their bills.
+DROP FUNCTION IF EXISTS app.supplier_advance(uuid, uuid, text, text, date, text, uuid);
 CREATE OR REPLACE FUNCTION app.supplier_advance(p_branch_id uuid, p_supplier_id uuid, p_amount text, p_method text,
-                                                p_paid_on date, p_note text, p_key uuid)
+                                                p_paid_on date, p_note text, p_key uuid, p_account_id uuid DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-DECLARE v_amount numeric; v_id uuid; v_day date;
+DECLARE v_amount numeric; v_id uuid; v_day date; v_acc core.money_accounts;
 BEGIN
     PERFORM core.assert_permission('expense.manage');
     PERFORM core.assert_branch(p_branch_id);
@@ -503,17 +518,18 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM core.expense_payments WHERE idempotency_key = p_key) THEN
         v_amount := app._expense_money(p_amount, 'the advance');
         IF v_amount <= 0 THEN RAISE EXCEPTION 'Enter an amount above zero' USING ERRCODE = 'DC400', HINT = 'bad_amount'; END IF;
-        IF p_method IS NULL OR p_method NOT IN ('cash', 'bank', 'card', 'wallet') THEN
-            RAISE EXCEPTION 'Choose how it was paid' USING ERRCODE = 'DC400', HINT = 'bad_method';
+        IF p_account_id IS NULL AND (p_method IS NULL OR p_method NOT IN ('cash', 'bank', 'card', 'wallet')) THEN
+            RAISE EXCEPTION 'Choose the account it was paid from' USING ERRCODE = 'DC400', HINT = 'bad_method';
         END IF;
+        v_acc := app._account_for(p_account_id, p_branch_id, p_method);
         v_day := coalesce(p_paid_on, app._branch_today(p_branch_id));
         PERFORM app._check_expense_day(v_day, p_branch_id);
-        INSERT INTO core.expense_payments (tenant_id, branch_id, kind, supplier_id, method, amount, paid_on, note, idempotency_key, created_by)
-        VALUES (core.ctx_tenant_id(), p_branch_id, 'advance', p_supplier_id, p_method, v_amount, v_day,
+        INSERT INTO core.expense_payments (tenant_id, branch_id, kind, supplier_id, method, account_id, amount, paid_on, note, idempotency_key, created_by)
+        VALUES (core.ctx_tenant_id(), p_branch_id, 'advance', p_supplier_id, v_acc.kind, v_acc.id, v_amount, v_day,
                 nullif(btrim(p_note), ''), p_key, core.ctx_user_id())
         RETURNING id INTO v_id;
         PERFORM core.audit('supplier.advance', 'supplier', p_supplier_id,
-            jsonb_build_object('paymentId', v_id, 'amount', v_amount::text, 'method', p_method), p_branch_id);
+            jsonb_build_object('paymentId', v_id, 'amount', v_amount::text, 'method', v_acc.kind, 'account', v_acc.name), p_branch_id);
     END IF;
     RETURN app.supplier_ledger(p_supplier_id, p_branch_id);
 END $$;

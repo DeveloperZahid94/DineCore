@@ -43,7 +43,7 @@
   padding: 0 16px;
   border-radius: var(--dc-radius-pill);
   border: 1px solid var(--dc-border-strong);
-  background: rgb(0 0 0 / 0.25);
+  background: var(--dc-track);
   color: var(--dc-text-muted);
   font-weight: 700;
   font-size: var(--dc-text-sm);
@@ -73,7 +73,7 @@
     padding: 12px 14px;
     border-radius: var(--dc-radius-sm);
     border: 1px solid var(--dc-border-strong);
-    background: rgb(0 0 0 / 0.22);
+    background: var(--dc-track);
     cursor: pointer;
     transition: border-color var(--dc-dur), background var(--dc-dur), box-shadow var(--dc-dur);
     strong { font-size: var(--dc-text-sm); }

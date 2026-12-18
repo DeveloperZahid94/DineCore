@@ -11,100 +11,85 @@ import { dayLabel, downloadReportCsv, monthLabel } from './report-util';
 
 const ALL_ROWS = 50_000;
 const PRINT_ROWS = 2_000;
+type View = 'list' | 'category' | 'supplier' | 'month';
 
 @Component({
   selector: 'dc-report-expenses',
   imports: [ReportFrameComponent, AmountPipe, CountPipe, PagerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <dc-report-frame title="Expenses" description="What was spent in the period by category, supplier and month, with every expense listed."
-                     [head]="r.data()?.head ?? null" [loading]="r.loading()" [error]="r.error()" (csv)="csv()"
+    <dc-report-frame title="Expenses" [head]="r.data()?.head ?? null" [loading]="r.loading()" [error]="r.error()" (csv)="csv()"
                      [beforePrint]="loadAll" [afterPrint]="dropAll">
+      <label filters class="dc-field"><span>Show</span>
+        <select class="dc-select" (change)="view.set($any($event.target).value)">
+          <option value="list" [selected]="view() === 'list'">Every expense</option>
+          <option value="category" [selected]="view() === 'category'">By category</option>
+          <option value="supplier" [selected]="view() === 'supplier'">By supplier</option>
+          <option value="month" [selected]="view() === 'month'">By month</option>
+        </select></label>
       <label filters class="dc-field"><span>Salaries</span>
-        <select class="dc-select" [value]="salaries()" (change)="salaries.set($any($event.target).value)">
-          <option value="all">Included</option><option value="exclude">Left out</option><option value="only">Salaries only</option>
+        <select class="dc-select" (change)="salaries.set($any($event.target).value)">
+          <option value="all" [selected]="salaries() === 'all'">Included</option>
+          <option value="exclude" [selected]="salaries() === 'exclude'">Left out</option>
+          <option value="only" [selected]="salaries() === 'only'">Salaries only</option>
         </select></label>
       <label filters class="dc-field"><span>Category</span>
-        <select class="dc-select" [value]="categoryId()" (change)="categoryId.set($any($event.target).value)">
-          <option value="">All categories</option>
+        <select class="dc-select" (change)="categoryId.set($any($event.target).value)">
+          <option value="" [selected]="!categoryId()">All categories</option>
           @for (c of categories(); track c.id) { <option [value]="c.id" [selected]="c.id === categoryId()">{{ c.name }}</option> }
         </select></label>
       <label filters class="dc-field"><span>Supplier</span>
-        <select class="dc-select" [value]="supplierId()" (change)="supplierId.set($any($event.target).value)">
-          <option value="">All suppliers</option>
+        <select class="dc-select" (change)="supplierId.set($any($event.target).value)">
+          <option value="" [selected]="!supplierId()">All suppliers</option>
           @for (s of suppliers(); track s.id) { <option [value]="s.id" [selected]="s.id === supplierId()">{{ s.name }}</option> }
         </select></label>
 
       @if (r.data(); as d) {
-        <div class="rpt-summary">
-          <div><span>Expenses</span><strong>{{ d.totals.count | cnt }}</strong></div>
-          <div><span>Amount</span><strong>{{ d.totals.amount | amt }}</strong></div>
-          <div><span>Paid</span><strong>{{ d.totals.paid | amt }}</strong></div>
-          <div><span>Still owed</span><strong [class.neg]="d.totals.due !== '0' && d.totals.due !== '0.00'">{{ d.totals.due | amt }}</strong></div>
-        </div>
-
-        <h2>By category</h2>
         <div class="rpt-table-wrap">
-          <table>
-            <thead><tr><th scope="col">Category</th><th scope="col" class="num">Expenses</th><th scope="col" class="num">Amount</th>
-              <th scope="col" class="num">Paid</th><th scope="col" class="num">Owed</th></tr></thead>
-            <tbody>
-              @for (c of d.byCategory; track c.name) {
-                <tr><td>{{ c.name }}</td><td class="num">{{ c.count | cnt }}</td><td class="num">{{ c.amount | amt }}</td>
-                  <td class="num">{{ c.paid | amt }}</td><td class="num">{{ c.due | amt }}</td></tr>
-              } @empty { <tr><td colspan="5" class="rpt-empty">No expenses in this period.</td></tr> }
-            </tbody>
-            <tfoot><tr><td>Total</td><td class="num">{{ d.totals.count | cnt }}</td><td class="num">{{ d.totals.amount | amt }}</td>
-              <td class="num">{{ d.totals.paid | amt }}</td><td class="num">{{ d.totals.due | amt }}</td></tr></tfoot>
-          </table>
-        </div>
-
-        @if (d.bySupplier.length) {
-          <h2>By supplier</h2>
-          <div class="rpt-table-wrap">
-            <table>
-              <thead><tr><th scope="col">Supplier</th><th scope="col" class="num">Expenses</th><th scope="col" class="num">Amount</th>
-                <th scope="col" class="num">Paid</th><th scope="col" class="num">Owed</th></tr></thead>
-              <tbody>
-                @for (s of d.bySupplier; track s.name) {
-                  <tr><td>{{ s.name ?? 'No supplier' }}</td><td class="num">{{ s.count | cnt }}</td><td class="num">{{ s.amount | amt }}</td>
-                    <td class="num">{{ s.paid | amt }}</td><td class="num">{{ s.due | amt }}</td></tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        }
-
-        @if (d.byMonth.length > 1) {
-          <h2>By month</h2>
-          <div class="rpt-table-wrap">
-            <table>
-              <thead><tr><th scope="col">Month</th><th scope="col" class="num">Expenses</th><th scope="col" class="num">Amount</th></tr></thead>
-              <tbody>
-                @for (m of d.byMonth; track m.month) { <tr><td>{{ month(m.month) }}</td><td class="num">{{ m.count | cnt }}</td><td class="num">{{ m.amount | amt }}</td></tr> }
-              </tbody>
-              <tfoot><tr><td>Total</td><td class="num">{{ d.totals.count | cnt }}</td><td class="num">{{ d.totals.amount | amt }}</td></tr></tfoot>
-            </table>
-          </div>
-        }
-
-        <h2>Every expense</h2>
-        <div class="rpt-table-wrap">
-          <table>
-            <thead><tr><th scope="col">Date</th><th scope="col">Category</th><th scope="col">Supplier</th><th scope="col">Description</th>
-              <th scope="col">Reference</th><th scope="col" class="num">Amount</th><th scope="col" class="num">Paid</th><th scope="col" class="num">Owed</th></tr></thead>
-            <tbody>
-              @for (e of (all() ?? d.items); track $index) {
-                <tr><td>{{ day(e.date) }}</td><td>{{ e.category }}</td><td>{{ e.supplier ?? '—' }}</td><td>{{ e.description ?? '' }}</td>
-                  <td>{{ e.reference ?? '' }}</td><td class="num">{{ e.amount | amt }}</td><td class="num">{{ e.paid | amt }}</td><td class="num">{{ e.due | amt }}</td></tr>
-              } @empty { <tr><td colspan="8" class="rpt-empty">No expenses in this period.</td></tr> }
-            </tbody>
-          </table>
-          @if (!all()) {
-            <div class="no-print"><dc-pager [total]="d.total" [page]="page()" [pageSize]="size" [sizes]="[]" label="Expense pages" (pageChange)="page.set($event)" /></div>
+          @switch (view()) {
+            @case ('list') {
+              <table>
+                <thead><tr><th scope="col">Date</th><th scope="col">Category</th><th scope="col">Supplier</th><th scope="col">Description</th>
+                  <th scope="col">Reference</th><th scope="col" class="num">Amount</th><th scope="col" class="num">Paid</th><th scope="col" class="num">Owed</th></tr></thead>
+                <tbody>
+                  @for (e of (all() ?? d.items); track $index) {
+                    <tr><td>{{ day(e.date) }}</td><td>{{ e.category }}</td><td>{{ e.supplier ?? '—' }}</td><td>{{ e.description ?? '' }}</td>
+                      <td>{{ e.reference ?? '' }}</td><td class="num">{{ e.amount | amt }}</td><td class="num">{{ e.paid | amt }}</td><td class="num">{{ e.due | amt }}</td></tr>
+                  } @empty { <tr><td colspan="8" class="rpt-empty">No expenses in this period.</td></tr> }
+                </tbody>
+                <tfoot><tr><td colspan="5">Total · {{ d.totals.count | cnt }}</td><td class="num">{{ d.totals.amount | amt }}</td>
+                  <td class="num">{{ d.totals.paid | amt }}</td><td class="num">{{ d.totals.due | amt }}</td></tr></tfoot>
+              </table>
+              @if (!all()) {
+                <div class="no-print"><dc-pager [total]="d.total" [page]="page()" [pageSize]="size" [sizes]="[]" label="Expense pages" (pageChange)="page.set($event)" /></div>
+              }
+            }
+            @case ('month') {
+              <table>
+                <thead><tr><th scope="col">Month</th><th scope="col" class="num">Expenses</th><th scope="col" class="num">Amount</th></tr></thead>
+                <tbody>
+                  @for (m of d.byMonth; track m.month) { <tr><td>{{ month(m.month) }}</td><td class="num">{{ m.count | cnt }}</td><td class="num">{{ m.amount | amt }}</td></tr> }
+                  @empty { <tr><td colspan="3" class="rpt-empty">No expenses in this period.</td></tr> }
+                </tbody>
+                <tfoot><tr><td>Total</td><td class="num">{{ d.totals.count | cnt }}</td><td class="num">{{ d.totals.amount | amt }}</td></tr></tfoot>
+              </table>
+            }
+            @default {
+              <table>
+                <thead><tr><th scope="col">{{ view() === 'category' ? 'Category' : 'Supplier' }}</th><th scope="col" class="num">Expenses</th>
+                  <th scope="col" class="num">Amount</th><th scope="col" class="num">Paid</th><th scope="col" class="num">Owed</th></tr></thead>
+                <tbody>
+                  @for (g of (view() === 'category' ? d.byCategory : d.bySupplier); track g.name) {
+                    <tr><td>{{ g.name ?? 'No supplier' }}</td><td class="num">{{ g.count | cnt }}</td><td class="num">{{ g.amount | amt }}</td>
+                      <td class="num">{{ g.paid | amt }}</td><td class="num">{{ g.due | amt }}</td></tr>
+                  } @empty { <tr><td colspan="5" class="rpt-empty">No expenses in this period.</td></tr> }
+                </tbody>
+                <tfoot><tr><td>Total</td><td class="num">{{ d.totals.count | cnt }}</td><td class="num">{{ d.totals.amount | amt }}</td>
+                  <td class="num">{{ d.totals.paid | amt }}</td><td class="num">{{ d.totals.due | amt }}</td></tr></tfoot>
+              </table>
+            }
           }
         </div>
-        <p class="rpt-note">Expenses count on their expense date. Salaries and staff advances are recorded under “Salaries” when they are paid. Voided expenses are left out.</p>
       }
     </dc-report-frame>
   `,
@@ -116,6 +101,7 @@ export class ExpensesReportPage {
   private readonly f = inject(ReportFilters);
   private readonly toast = inject(ToastService);
   protected readonly size = PAGE_SIZE;
+  protected readonly view = signal<View>('list');
   protected readonly salaries = signal<SalariesFilter>('all');
   protected readonly categoryId = signal('');
   protected readonly supplierId = signal('');
@@ -143,8 +129,9 @@ export class ExpensesReportPage {
     });
   }
 
-  /** Paper is for a month or a quarter; a year of expenses belongs in the CSV. */
+  /** Only the list needs every row; paper is for a month or a quarter, a year belongs in the CSV. */
   protected readonly loadAll = async () => {
+    if (this.view() !== 'list') return true;
     const total = this.r.data()?.total ?? 0;
     if (total > PRINT_ROWS) {
       this.toast.error(`${total.toLocaleString()} expenses is too many to print (about ${Math.ceil(total / 45).toLocaleString()} pages). Choose a shorter period, or use CSV.`);
@@ -156,18 +143,31 @@ export class ExpensesReportPage {
   protected readonly dropAll = () => this.all.set(null);
 
   protected async csv() {
+    const d = this.r.data();
+    if (!d) return;
+    const t = d.totals;
+    switch (this.view()) {
+      case 'month':
+        downloadReportCsv('expenses-by-month', 'Expenses by month', d.head, [{ headers: ['Month', 'Expenses', 'Amount'],
+          rows: [...d.byMonth.map((m) => [m.month.slice(0, 7), m.count, m.amount]), ['Total', t.count, t.amount]] }]);
+        return;
+      case 'category':
+      case 'supplier': {
+        const groups = this.view() === 'category' ? d.byCategory : d.bySupplier;
+        downloadReportCsv(`expenses-by-${this.view()}`, `Expenses by ${this.view()}`, d.head, [{
+          headers: [this.view() === 'category' ? 'Category' : 'Supplier', 'Expenses', 'Amount', 'Paid', 'Owed'],
+          rows: [...groups.map((g) => [g.name ?? 'No supplier', g.count, g.amount, g.paid, g.due]), ['Total', t.count, t.amount, t.paid, t.due]] }]);
+        return;
+      }
+    }
     try {
-      const d = await this.r.fetch({ limit: ALL_ROWS, offset: 0 });
-      if (d.total > d.items.length) this.toast.error(`Only the first ${d.items.length.toLocaleString()} expenses fit in one file. Choose a shorter period.`);
-      downloadReportCsv('expenses', 'Expenses', d.head, [
-        { title: 'By category', headers: ['Category', 'Expenses', 'Amount', 'Paid', 'Owed'],
-          rows: [...d.byCategory.map((c) => [c.name, c.count, c.amount, c.paid, c.due]), ['Total', d.totals.count, d.totals.amount, d.totals.paid, d.totals.due]] },
-        { title: 'By supplier', headers: ['Supplier', 'Expenses', 'Amount', 'Paid', 'Owed'],
-          rows: d.bySupplier.map((s) => [s.name ?? 'No supplier', s.count, s.amount, s.paid, s.due]) },
-        { title: 'By month', headers: ['Month', 'Expenses', 'Amount'], rows: d.byMonth.map((m) => [m.month.slice(0, 7), m.count, m.amount]) },
-        { title: 'Every expense', headers: ['Date', 'Branch', 'Category', 'Supplier', 'Description', 'Reference', 'Amount', 'Paid', 'Owed'],
-          rows: d.items.map((e) => [e.date, e.branch, e.category, e.supplier ?? '', e.description ?? '', e.reference ?? '', e.amount, e.paid, e.due]) },
-      ]);
+      const all = await this.r.fetch({ limit: ALL_ROWS, offset: 0 });
+      if (all.total > all.items.length) this.toast.error(`Only the first ${all.items.length.toLocaleString()} expenses fit in one file. Choose a shorter period.`);
+      downloadReportCsv('expenses', 'Expenses', all.head, [{
+        headers: ['Date', 'Branch', 'Category', 'Supplier', 'Description', 'Reference', 'Amount', 'Paid', 'Owed'],
+        rows: [...all.items.map((e) => [e.date, e.branch, e.category, e.supplier ?? '', e.description ?? '', e.reference ?? '', e.amount, e.paid, e.due]),
+               ['Total', '', '', '', '', '', t.amount, t.paid, t.due]],
+      }]);
     } catch (err) {
       this.toast.error(errorMessage(err));
     }

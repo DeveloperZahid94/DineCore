@@ -47,7 +47,7 @@
         <strong>{{ minor(d.totals.advances) + minor(d.totals.deductions) | money: fmt.currency() : fmt.locale() }}</strong>
         <small>{{ minor(d.totals.advances) | money: fmt.currency() : fmt.locale() }} already paid as advances</small></div>
       <div class="tile ok"><span>{{ d.status === 'paid' ? 'Paid' : 'To pay' }}</span><strong>{{ minor(d.totals.net) | money: fmt.currency() : fmt.locale() }}</strong>
-        <small>@if (d.run?.paidBy) { by {{ d.run.paidBy }} · {{ d.run.method }} } @else { net salaries }</small></div>
+        <small>@if (d.run?.paidBy) { by {{ d.run.paidBy }} · {{ d.run.account ?? d.run.method }} } @else { net salaries }</small></div>
     </div>
 
     @if (d.withoutPay && d.status === 'draft') {
@@ -156,12 +156,7 @@
           <label class="dc-field"><span>Note</span><input class="dc-input" name="note" maxlength="200" placeholder="Optional" [ngModel]="adjNote()" (ngModelChange)="adjNote.set($event)" /></label>
         </div>
         @if (adjKind() === 'advance') {
-          <div class="methods" role="radiogroup" aria-label="Paid by">
-            @for (m of methods; track m.code) {
-              <button type="button" role="radio" class="chip" [class.on]="adjMethod() === m.code" [attr.aria-checked]="adjMethod() === m.code" (click)="adjMethod.set(m.code)">
-                <dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
-            }
-          </div>
+          <dc-account-select label="Paid from" purpose="pay" name="adjAccount" [(value)]="adjAccount" />
         }
         <div class="actions"><button type="button" class="dc-btn" (click)="adjustFor.set(null)">Done</button>
           <button type="submit" class="dc-btn dc-btn--primary" [disabled]="busy() || !adjAmount().trim()"><dc-icon name="plus" [size]="16" />Add {{ kinds[adjKind()].label.toLowerCase() }}</button></div>
@@ -190,12 +185,7 @@
     <div class="form">
       <h2>Pay {{ minor(d.totals.net) | money: fmt.currency() : fmt.locale() }}</h2>
       <p class="dc-muted">Each person's net pay is recorded as a Salaries expense, so it shows in the expense report.</p>
-      <div class="methods" role="radiogroup" aria-label="Paid by">
-        @for (m of methods; track m.code) {
-          <button type="button" role="radio" class="chip" [class.on]="payMethod() === m.code" [attr.aria-checked]="payMethod() === m.code" (click)="payMethod.set(m.code)">
-            <dc-icon [name]="m.icon" [size]="15" />{{ m.label }}</button>
-        }
-      </div>
+      <dc-account-select label="Paid from" purpose="pay" name="payAccount" [(value)]="payAccount" />
       <label class="dc-field"><span>Paid on</span><input class="dc-input" type="date" [ngModel]="payDay()" (ngModelChange)="payDay.set($event)" /></label>
       <div class="actions"><button type="button" class="dc-btn" (click)="paying.set(false)">Cancel</button>
         <button type="button" class="dc-btn dc-btn--primary" (click)="pay()" [disabled]="busy()"><dc-icon name="cash" [size]="16" />Mark as paid</button></div>

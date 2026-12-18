@@ -182,17 +182,24 @@ export class Mailer {
   }
 
   /** New restaurant created by DineCore, or a password reset requested through support. */
-  temporaryPassword(to: string, p: TemporaryCredentials, kind: 'welcome' | 'reset') {
+  /**
+   * welcome: a new restaurant (platform); staff: added by a manager with a temporary
+   * password; reset: a new temporary password. tenantId sends through the restaurant's own email.
+   */
+  temporaryPassword(to: string, p: TemporaryCredentials, kind: 'welcome' | 'staff' | 'reset', tenantId?: string) {
     const intro =
       kind === 'welcome'
         ? `Welcome to DineCore! Your restaurant <b>${escape(p.restaurant)}</b> is ready. Sign in with the details below.`
-        : `As requested, here is a temporary password for your <b>${escape(p.restaurant)}</b> account.`;
+        : kind === 'staff'
+          ? `You have been added to the team at <b>${escape(p.restaurant)}</b>. Sign in with the details below.`
+          : `As requested, here is a temporary password for your <b>${escape(p.restaurant)}</b> account.`;
     return this.send({
       to,
       toName: p.name,
-      subject: kind === 'welcome' ? `Your DineCore account for ${p.restaurant}` : 'Your temporary DineCore password',
+      subject: kind === 'welcome' ? `Your DineCore account for ${p.restaurant}`
+        : kind === 'staff' ? `Your sign-in for ${p.restaurant}` : 'Your temporary DineCore password',
       html: layout(
-        kind === 'welcome' ? `Welcome, ${p.name}` : 'Temporary password',
+        kind === 'reset' ? 'Temporary password' : `Welcome, ${p.name}`,
         `Hi ${escape(p.name)},<br><br>${intro}${box([
           ['Email', p.email],
           ['Temporary password', p.tempPassword],
@@ -200,7 +207,7 @@ export class Mailer {
         ])}You will be asked to choose your own password the first time you sign in. Never share it with anyone, including DineCore staff.`,
         { label: 'Sign in', url: p.loginUrl },
       ),
-    });
+    }, tenantId);
   }
 
   invoiceIssued(to: string, p: InvoiceEmail) {

@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } 
 import { DatePipe, DecimalPipe, JsonPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { CountUpDirective, IconComponent, PAGE_SIZE, PagerComponent, RevealDirective, SheetComponent, SpotlightDirective } from '@dinecore/ui';
+import { CountUpDirective, IconComponent, PAGE_SIZE, PagerComponent, RevealDirective, SheetComponent, SpotlightDirective, ThemeToggleComponent } from '@dinecore/ui';
 import { ToastService, errorMessage } from '@dinecore/web-core';
 import { BackupsComponent } from './backups.component';
 import { BillingComponent } from './billing.component';
@@ -25,7 +25,7 @@ type Tab = 'overview' | 'tenants' | 'billing' | 'plans' | 'audit' | 'sql' | 'bac
   selector: 'dc-console',
   imports: [
     FormsModule, RouterLink, DatePipe, DecimalPipe, JsonPipe, SheetComponent, IconComponent, CountUpDirective, SpotlightDirective, RevealDirective,
-    PagerComponent, NoticesComponent, BackupsComponent, MigrationsComponent, SqlEditorComponent, BillingComponent, InvoiceListComponent, NewTenantComponent, PlansComponent, TenantDetailComponent,
+    PagerComponent, ThemeToggleComponent, NoticesComponent, BackupsComponent, MigrationsComponent, SqlEditorComponent, BillingComponent, InvoiceListComponent, NewTenantComponent, PlansComponent, TenantDetailComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './console.page.html',

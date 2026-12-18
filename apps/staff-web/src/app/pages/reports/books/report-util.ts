@@ -1,14 +1,26 @@
 import type { ReportHead } from '@dinecore/contracts';
 import { csvCell } from '../../dashboard/shared/csv';
-import { minor } from '../../dashboard/shared/format';
+import { fromMinor, toMinor } from '@dinecore/domain';
+
+/** Exact minor units of a decimal string that may be negative (an overdrawn account, a loss). */
+export function signedMinor(value: string | null | undefined): number {
+  const v = (value ?? '').trim();
+  if (!v) return 0;
+  return v.startsWith('-') ? -toMinor(v.slice(1)) : toMinor(v);
+}
+
+export function signedFromMinor(n: number): string {
+  return (n < 0 ? '-' : '') + fromMinor(Math.abs(n));
+}
 
 /** 2,300.00 (amounts in a report carry no symbol: the currency is stated once, in the header). */
 export function amount(value: string | number | null | undefined, locale = 'en'): string {
-  return new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(minor(value) / 100);
+  const n = typeof value === 'number' ? Math.round(value * 100) : signedMinor(value);
+  return new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n / 100);
 }
 
 export function isNegative(value: string | null | undefined): boolean {
-  return !!value && value.trim().startsWith('-') && minor(value) !== 0;
+  return signedMinor(value) < 0;
 }
 
 /** "Dec 2026" for a YYYY-MM-DD month start. */

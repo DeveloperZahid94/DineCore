@@ -36,7 +36,7 @@ export interface PayRow {
 }
 export interface Payroll {
   period: string; label: string; status: PayStatus; monthEnded: boolean;
-  run: { id: string; version: number; approvedAt: string; paidAt: string | null; paidOn: string | null; method: string | null;
+  run: { id: string; version: number; approvedAt: string; paidAt: string | null; paidOn: string | null; method: string | null; account?: string | null;
          approvedBy: string | null; paidBy: string | null } | null;
   people: PayRow[];
   totals: { people: number; gross: string; deductions: string; advances: string; net: string; hours: number };

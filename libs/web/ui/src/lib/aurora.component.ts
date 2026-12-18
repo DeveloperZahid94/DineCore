@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, ElementRef, NgZone, OnDestroy, afterNextRender, inject, input, viewChild } from '@angular/core';
+import { lookColors, onLookChange } from './theme';
 
 const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
 // Flowing mesh-gradient: three soft colour fields drifting over a deep base, plus film grain.
@@ -29,6 +30,8 @@ const hex = (c: string): [number, number, number] => {
  * Living mesh-gradient background (raw WebGL, ~2 KB, no library).
  * Pauses when off-screen or the tab is hidden; static for prefers-reduced-motion.
  * Falls back to a CSS gradient when WebGL is unavailable.
+ * Colours: the restaurant's theme where it stands (and it follows a theme or
+ * light/dark change), unless colors / base are given.
  */
 @Component({
   selector: 'dc-aurora',
@@ -37,15 +40,19 @@ const hex = (c: string): [number, number, number] => {
   styles: `
     :host { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
       background: radial-gradient(60% 50% at 20% 0%, color-mix(in oklab, var(--dc-brand) 40%, transparent), transparent 70%),
-                  radial-gradient(50% 40% at 90% 70%, rgb(124 92 255 / 0.25), transparent 70%), var(--dc-bg); }
+                  radial-gradient(50% 40% at 90% 70%, color-mix(in srgb, var(--dc-violet) 25%, transparent), transparent 70%), var(--dc-bg); }
     canvas { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 1.2s ease; }
     canvas.on { opacity: 1; }
   `,
 })
 export class AuroraComponent implements OnDestroy {
-  readonly colors = input<[string, string, string]>(['#ff7a2f', '#7c5cff', '#22d3ee']);
-  readonly base = input('#09080b');
+  /** Three colour fields; default = the theme's accent, second and third accents. */
+  readonly colors = input<[string, string, string] | null>(null);
+  /** The canvas underneath; default = the page background. */
+  readonly base = input<string | null>(null);
   readonly intensity = input(1);
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('c');
   private readonly zone = inject(NgZone);
@@ -79,11 +86,15 @@ export class AuroraComponent implements OnDestroy {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     const u = (n: string) => gl.getUniformLocation(prog, n);
-    const [a, b, c] = this.colors().map(hex);
-    gl.uniform3fv(u('c1'), a);
-    gl.uniform3fv(u('c2'), b);
-    gl.uniform3fv(u('c3'), c);
-    gl.uniform3fv(u('base'), hex(this.base()));
+    const paint = () => {
+      const look = lookColors(this.host.nativeElement);
+      const [a, b, c] = (this.colors() ?? [look.brand, look.violet, look.cyan]).map(hex);
+      gl.uniform3fv(u('c1'), a);
+      gl.uniform3fv(u('c2'), b);
+      gl.uniform3fv(u('c3'), c);
+      gl.uniform3fv(u('base'), hex(this.base() ?? look.bg));
+    };
+    paint();
     gl.uniform1f(u('k'), this.intensity());
 
     const resize = () => {
@@ -105,6 +116,7 @@ export class AuroraComponent implements OnDestroy {
     let last = 0;
     let slow = 0;
     let frozen = still;
+    let shownAt = 40;
     const draw = (now: number) => {
       // ~30 fps is plenty for a slow drift; freeze if the device can't keep up.
       if (!frozen) this.frame = requestAnimationFrame(draw);
@@ -113,13 +125,22 @@ export class AuroraComponent implements OnDestroy {
       if (slow > 10) frozen = true;
       last = now;
       if (visible && !document.hidden) {
-        gl.uniform1f(u('t'), (frozen && still) ? 40 : (now - t0) / 1000);
+        shownAt = (frozen && still) ? 40 : (now - t0) / 1000;
+        gl.uniform1f(u('t'), shownAt);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
     };
     this.frame = requestAnimationFrame(draw);
     requestAnimationFrame(() => canvas.classList.add('on'));
-    this.cleanup.push(() => ro.disconnect(), () => io.disconnect(), () => gl.getExtension('WEBGL_lose_context')?.loseContext());
+    // New theme or light/dark: repaint (once, when the drift is frozen).
+    const stopLook = onLookChange(() => {
+      paint();
+      if (frozen) {
+        gl.uniform1f(u('t'), shownAt);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+    });
+    this.cleanup.push(stopLook, () => ro.disconnect(), () => io.disconnect(), () => gl.getExtension('WEBGL_lose_context')?.loseContext());
   }
 
   ngOnDestroy(): void {

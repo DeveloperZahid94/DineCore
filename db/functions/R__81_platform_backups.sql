@@ -6,10 +6,30 @@
 --   sys.backups_run_due        automatic backups: one restaurant per call
 -- A backup is JSON: every row of the restaurant, from one consistent snapshot.
 -- Left out: sessions, pending notifications, platform messages and the backups themselves.
--- Restore with: node tools/platform/tenant-backup.mjs restore <file>
+-- Restore: Platform console → Backups → Restore from a file (plat.tenant_restore, R__84),
+-- or node tools/platform/tenant-backup.mjs restore <file>.
 -- =============================================================================
 \set ON_ERROR_STOP on
 BEGIN;
+
+-- The tables a backup holds, and how to find one restaurant's rows in each ($1 = its id).
+-- Shared by the backup, the delete (R__84) and the restore, so they always agree.
+CREATE OR REPLACE FUNCTION plat._backup_tables() RETURNS TABLE (name text, filter text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT c.relname::text,
+           CASE WHEN c.relname = 'tenants' THEN 'id = $1'
+                WHEN c.relname IN ('order_counters', 'bill_counters') THEN 'branch_id IN (SELECT id FROM core.branches WHERE tenant_id = $1)'
+                ELSE 'tenant_id = $1' END
+      FROM pg_class c
+     WHERE c.relnamespace = 'core'::regnamespace AND c.relkind = 'r'
+       AND c.relname NOT IN ('refresh_tokens', 'outbox_events', 'tenant_backups', 'platform_notices')
+       AND (c.relname IN ('tenants', 'order_counters', 'bill_counters')
+            OR EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped))
+     ORDER BY c.relname
+$$;
+REVOKE EXECUTE ON FUNCTION plat._backup_tables() FROM dinecore_app;
 
 -- STABLE on purpose: all tables are read from the calling statement's snapshot.
 CREATE OR REPLACE FUNCTION plat._backup_doc(p_tenant_id uuid) RETURNS text
@@ -20,17 +40,7 @@ DECLARE t record; v json; parts text[] := '{}'; v_tenant record;
 BEGIN
     SELECT x.name, p.code AS plan INTO v_tenant FROM core.tenants x JOIN core.subscription_plans p ON p.id = x.plan_id WHERE x.id = p_tenant_id;
     IF NOT FOUND THEN RAISE EXCEPTION 'Restaurant not found' USING ERRCODE = 'DC404'; END IF;
-    FOR t IN
-        SELECT c.relname::text AS name,
-               CASE WHEN c.relname = 'tenants' THEN 'id = $1'
-                    WHEN c.relname IN ('order_counters', 'bill_counters') THEN 'branch_id IN (SELECT id FROM core.branches WHERE tenant_id = $1)'
-                    ELSE 'tenant_id = $1' END AS filter
-          FROM pg_class c
-         WHERE c.relnamespace = 'core'::regnamespace AND c.relkind = 'r'
-           AND c.relname NOT IN ('refresh_tokens', 'outbox_events', 'tenant_backups', 'platform_notices')
-           AND (c.relname IN ('tenants', 'order_counters', 'bill_counters')
-                OR EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped))
-         ORDER BY c.relname
+    FOR t IN SELECT * FROM plat._backup_tables()
     LOOP
         EXECUTE format('SELECT json_agg(row_to_json(x.*)) FROM core.%I x WHERE %s', t.name, t.filter) INTO v USING p_tenant_id;
         IF v IS NOT NULL THEN parts := parts || (to_json(t.name)::text || ':' || v::text); END IF;

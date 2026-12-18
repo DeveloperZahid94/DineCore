@@ -3,6 +3,7 @@ import { Server, type Namespace } from 'socket.io';
 import type { Logger } from 'pino';
 import { z } from 'zod';
 import { hashToken, type TokenService } from '../../common/security/tokens';
+import type { SessionGuard } from '../../common/security/session-guard';
 import type { Database } from '../database/db';
 
 export interface OutboxEvent {
@@ -19,6 +20,8 @@ const GUEST_TOPICS = new Set([
   'order.created', 'order.updated', 'order.ready', 'order.served', 'order.cancelled',
   'service.request.updated', 'bill.generated', 'payment.recorded', 'payment.reversed', 'table.session.closed',
   'table.session.moved', 'table.session.merged', 'order.moved',
+  // Scan to pay: someone at the table said "I've paid"; staff confirmed or rejected it.
+  'payment.claimed', 'payment.claim.decided',
   // First name of the guest's waiter only (no staff ids).
   'waiter.assigned',
 ]);
@@ -42,6 +45,7 @@ export class Realtime {
     private readonly tokens: TokenService,
     private readonly db: Database,
     private readonly logger: Logger,
+    private readonly sessions?: SessionGuard,
   ) {
     this.io = new Server(http, {
       path: '/realtime',
@@ -60,6 +64,7 @@ export class Realtime {
       try {
         const auth = await this.tokens.verifyAccessToken(String(socket.handshake.auth?.['token'] ?? ''));
         if (auth.mustChangePassword) throw new Error('password change required');
+        if (!auth.sessionId || (this.sessions && (await this.sessions.state(auth.sessionId)) !== 'active')) throw new Error('session ended');
         socket.data['auth'] = auth;
         // Disconnect when the access token expires; the client reconnects with a fresh one.
         const ms = auth.expiresAt * 1000 - Date.now();
@@ -71,6 +76,9 @@ export class Realtime {
       }
     });
     this.staff.on('connection', (socket) => {
+      // Its own room, so "you were signed out" reaches exactly this sign-in.
+      const sessionId = socket.data['auth']?.sessionId;
+      if (sessionId) socket.join(`sid:${sessionId}`);
       socket.on('join', (raw: unknown, ack?: (r: { ok: boolean }) => void) => {
         const parsed = joinSchema.safeParse(raw);
         const auth = socket.data['auth'];
@@ -110,6 +118,16 @@ export class Realtime {
   }
 
   publish(e: OutboxEvent) {
+    // A sign-in ended in the database: refuse its tokens here, tell its screens, close their sockets.
+    if (e.topic === 'auth.session_ended') {
+      const sid = e.payload['sid'];
+      const reason = String(e.payload['reason'] ?? 'ended');
+      if (typeof sid !== 'string') return;
+      this.sessions?.ended(sid, reason);
+      this.staff.to(`sid:${sid}`).emit('event', { topic: 'session.ended', payload: { sessionId: sid, reason }, at: Date.now() });
+      this.staff.in(`sid:${sid}`).disconnectSockets(true);
+      return;
+    }
     const message = { topic: e.topic, payload: e.payload, at: Date.now() };
     if (e.branch_id) this.staff.to(`branch:${e.branch_id}`).emit('event', message);
     if (e.session_id && GUEST_TOPICS.has(e.topic)) this.guest.to(`session:${e.session_id}`).emit('event', message);

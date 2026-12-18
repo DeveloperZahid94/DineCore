@@ -10,6 +10,8 @@
 
   @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
 
+  <dc-pay-claims (changed)="load()" />
+
   <div class="layout" [class.has-selection]="!!selected()">
     <!-- 1. Queue -->
     <aside class="queue" aria-label="Tables to settle">
@@ -103,7 +105,7 @@
               <ul class="payments">
                 @for (p of b.payments; track p.id) {
                   <li [class.reversed]="p.status === 'reversed'">
-                    <span>Cash {{ minor(p.amount) | money: b.currency : b.locale }}@if (p.partNo) { · part {{ p.partNo }} } · {{ time(p.recordedAt) }} · {{ p.recordedBy }}</span>
+                    <span>{{ p.account ?? 'Cash' }} {{ minor(p.amount) | money: b.currency : b.locale }}@if (p.partNo) { · part {{ p.partNo }} } · {{ time(p.recordedAt) }} · {{ p.recordedBy }}</span>
                     @if (p.status === 'reversed') {
                       <span class="dc-badge dc-badge--danger" [attr.title]="p.reversalReason">Reversed</span>
                     } @else if (auth.can('payment.reverse')) {
@@ -219,25 +221,32 @@
                 <strong>{{ remainingMinor() | money: b.currency : b.locale }}</strong>
                 @if (part()) { <small class="dc-faint">of {{ minor(b.remaining) | money: b.currency : b.locale }} left on the bill</small> }
               </div>
+              <dc-account-select label="Received into" purpose="receive" [(value)]="accountId" />
               <div class="dc-form-grid">
                 <label class="dc-field"><span>Amount</span>
                   <input class="dc-input money" inputmode="decimal" name="amount" [ngModel]="amount()" (ngModelChange)="amount.set($event)" autocomplete="off" />
                 </label>
-                <label class="dc-field"><span>Cash received</span>
-                  <input class="dc-input money" inputmode="decimal" name="tendered" [ngModel]="tendered()" (ngModelChange)="tendered.set($event)" autocomplete="off" placeholder="0" />
-                </label>
-              </div>
-              <div class="quick" role="group" aria-label="Quick cash">
-                @for (v of quick(); track v; let first = $first) {
-                  <button type="button" class="dc-btn dc-btn--sm" (click)="setTendered(v)">{{ first ? 'Exact' : (v | money: b.currency : b.locale) }}</button>
+                @if (isCash()) {
+                  <label class="dc-field"><span>Cash received</span>
+                    <input class="dc-input money" inputmode="decimal" name="tendered" [ngModel]="tendered()" (ngModelChange)="tendered.set($event)" autocomplete="off" placeholder="0" />
+                  </label>
                 }
-                <button type="button" class="dc-btn dc-btn--sm" (click)="addNote(500000)">+ {{ 500000 | money: b.currency : b.locale }}</button>
               </div>
+              @if (isCash()) {
+                <div class="quick" role="group" aria-label="Quick cash">
+                  @for (v of quick(); track v; let first = $first) {
+                    <button type="button" class="dc-btn dc-btn--sm" (click)="setTendered(v)">{{ first ? 'Exact' : (v | money: b.currency : b.locale) }}</button>
+                  }
+                  <button type="button" class="dc-btn dc-btn--sm" (click)="addNote(500000)">+ {{ 500000 | money: b.currency : b.locale }}</button>
+                </div>
+              }
               @if (payError()) { <p class="dc-error err">{{ payError() }}</p> }
-              <div class="change-row">
-                <span>Change</span>
-                <strong>{{ changeMinor() !== null ? (changeMinor() | money: b.currency : b.locale) : '—' }}</strong>
-              </div>
+              @if (isCash()) {
+                <div class="change-row">
+                  <span>Change</span>
+                  <strong>{{ changeMinor() !== null ? (changeMinor() | money: b.currency : b.locale) : '—' }}</strong>
+                </div>
+              }
               <button type="submit" class="dc-btn dc-btn--primary dc-btn--lg dc-btn--block" [disabled]="!canPay() || paying()">
                 <dc-icon name="wallet" [size]="18" />{{ paying() ? 'Recording…' : part() ? 'Take ' + part()!.label + '’s payment' : 'Take payment' }}
               </button>

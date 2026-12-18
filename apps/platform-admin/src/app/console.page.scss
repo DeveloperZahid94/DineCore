@@ -2,7 +2,7 @@
   position: sticky; top: 0; z-index: 20;
   min-height: 64px;
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 12px var(--dc-gutter); background: rgb(12 11 10 / 0.9); backdrop-filter: var(--dc-blur);
+  padding: 12px var(--dc-gutter); background: var(--dc-chrome); backdrop-filter: var(--dc-blur);
   border-bottom: 1px solid var(--dc-border);
 }
 .brand { display: flex; align-items: center; gap: 10px; }

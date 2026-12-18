@@ -21,6 +21,8 @@ DROP FUNCTION IF EXISTS app.branch_list(boolean);
 DROP FUNCTION IF EXISTS app.branch_get(uuid);
 DROP FUNCTION IF EXISTS app.tenant_get();
 DROP FUNCTION IF EXISTS app.tenant_update(int, text, text, text, text, text);
+DROP FUNCTION IF EXISTS app.tenant_update(int, text, text, text, text, text, text);
+DROP FUNCTION IF EXISTS app.tenant_update(int, text, text, text, text, text, text, text);   -- look moved to the platform
 
 -- -----------------------------------------------------------------------------
 -- Current user profile
@@ -50,7 +52,8 @@ RETURNS TABLE (
     id uuid, name text, slug text, status text, currency text, locale text,
     logo_url text, brand_color text, plan_code text, plan_name text,
     plan_expires_at timestamptz, max_branches int, max_tables int, max_staff int, version int, tagline text,
-    plan_state text, used_branches int, used_tables int, used_staff int
+    plan_state text, used_branches int, used_tables int, used_staff int,
+    theme text                      -- restaurant theme id (Settings → Restaurant); NULL = the default
 )
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -60,18 +63,20 @@ AS $$
            t.plan_expires_at, p.max_branches, p.max_tables, p.max_staff, t.version, t.settings->>'tagline', core.plan_state(t),
            (SELECT count(*)::int FROM core.branches WHERE archived_at IS NULL),
            (SELECT count(*)::int FROM core.tables WHERE archived_at IS NULL),
-           (SELECT count(*)::int FROM core.users WHERE archived_at IS NULL)
+           (SELECT count(*)::int FROM core.users WHERE archived_at IS NULL),
+           t.settings->>'theme'
     FROM core.tenants t
     JOIN core.subscription_plans p ON p.id = t.plan_id
     WHERE t.id = core.require_tenant()
 $$;
 
+-- The restaurant's own profile. Its look (theme and accent colour) is chosen by the
+-- platform (plat.tenant_theme_set, R__70), not here.
 CREATE OR REPLACE FUNCTION app.tenant_update(
     p_version     int,
     p_name        text,
     p_currency    text,
     p_locale      text,
-    p_brand_color text,
     p_logo_url    text,
     p_tagline     text DEFAULT NULL
 )
@@ -86,8 +91,7 @@ BEGIN
     PERFORM core.assert_permission('tenant.manage');
 
     UPDATE core.tenants
-       SET name = trim(p_name), currency = upper(p_currency), locale = p_locale,
-           brand_color = p_brand_color, logo_url = p_logo_url,
+       SET name = trim(p_name), currency = upper(p_currency), locale = p_locale, logo_url = p_logo_url,
            settings = settings || jsonb_build_object('tagline', nullif(trim(p_tagline), ''))
      WHERE id = core.ctx_tenant_id() AND version = p_version
     RETURNING version INTO v_version;
@@ -317,6 +321,117 @@ BEGIN
     PERFORM core.audit('branch.settings_updated', 'branch', p_id,
         jsonb_build_object('taxRate', p_tax_rate, 'serviceChargeRate', p_service_charge_rate,
                            'taxInclusive', p_tax_inclusive, 'requireConfirmation', p_require_order_confirmation), p_id);
+    RETURN v_version;
+END $$;
+
+-- -----------------------------------------------------------------------------
+-- Sign-in rules (V033), kept in tenants.settings:
+--   idleMinutes  sign out a screen after this many minutes without use (NULL = never)
+--   oneDevice    one device at a time per person (default on)
+-- Apps pick up a change at their next token refresh (within 15 minutes).
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION app.security_settings_get()
+RETURNS TABLE (idle_minutes int, one_device boolean, version int)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+BEGIN
+    PERFORM core.assert_permission('tenant.manage');
+    RETURN QUERY
+    SELECT core.idle_minutes(t.settings), core.one_device(t.settings), t.version
+    FROM core.tenants t
+    WHERE t.id = core.require_tenant();
+END $$;
+
+CREATE OR REPLACE FUNCTION app.security_settings_update(p_version int, p_idle_minutes int, p_one_device boolean)
+RETURNS int                         -- new version
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+    v_version int;
+BEGIN
+    PERFORM core.assert_permission('tenant.manage');
+    IF p_idle_minutes IS NOT NULL AND p_idle_minutes NOT BETWEEN 2 AND 720 THEN
+        RAISE EXCEPTION 'Choose between 2 minutes and 12 hours, or never' USING ERRCODE = 'DC400';
+    END IF;
+    IF p_one_device IS NULL THEN
+        RAISE EXCEPTION 'Say whether one device at a time applies' USING ERRCODE = 'DC400';
+    END IF;
+
+    UPDATE core.tenants
+       SET settings = (settings - 'idleMinutes')
+                      || jsonb_build_object('oneDevice', p_one_device)
+                      || CASE WHEN p_idle_minutes IS NULL THEN '{}'::jsonb
+                              ELSE jsonb_build_object('idleMinutes', p_idle_minutes) END
+     WHERE id = core.require_tenant() AND version = p_version
+    RETURNING version INTO v_version;
+    IF v_version IS NULL THEN
+        RAISE EXCEPTION 'The restaurant was changed by someone else. Reload and try again.'
+              USING ERRCODE = 'DC409', HINT = 'version_conflict';
+    END IF;
+
+    PERFORM core.audit('tenant.security_updated', 'tenant', core.ctx_tenant_id(),
+                       jsonb_build_object('idleMinutes', p_idle_minutes, 'oneDevice', p_one_device));
+    RETURN v_version;
+END $$;
+
+-- -----------------------------------------------------------------------------
+-- Ordering only at the restaurant (V034), per branch: where the branch is, how far
+-- counts as "here", and what happens to a phone that cannot share its location.
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION app.branch_location_get(p_branch_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE v_b core.branches%ROWTYPE;
+BEGIN
+    PERFORM core.assert_permission('branch.manage');
+    PERFORM core.assert_branch(p_branch_id);
+    SELECT * INTO v_b FROM core.branches WHERE id = p_branch_id;
+    RETURN jsonb_build_object('mode', v_b.geo_mode, 'lat', v_b.geo_lat, 'lng', v_b.geo_lng,
+                              'radiusM', v_b.geo_radius_m, 'version', v_b.version);
+END $$;
+
+CREATE OR REPLACE FUNCTION app.branch_location_save(p_branch_id uuid, p_version int, p_mode text,
+                                                    p_lat numeric, p_lng numeric, p_radius_m int)
+RETURNS int                         -- new version
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE v_version int;
+BEGIN
+    PERFORM core.assert_permission('branch.manage');
+    PERFORM core.assert_branch(p_branch_id);
+    IF p_mode NOT IN ('off', 'confirm', 'strict') THEN
+        RAISE EXCEPTION 'Unknown setting' USING ERRCODE = 'DC400', HINT = 'mode';
+    END IF;
+    IF p_mode <> 'off' AND (p_lat IS NULL OR p_lng IS NULL) THEN
+        RAISE EXCEPTION 'Set the restaurant''s location first' USING ERRCODE = 'DC400', HINT = 'location_missing';
+    END IF;
+    IF (p_lat IS NULL) <> (p_lng IS NULL) OR p_lat NOT BETWEEN -90 AND 90 OR p_lng NOT BETWEEN -180 AND 180
+       OR (p_lat = 0 AND p_lng = 0) THEN
+        RAISE EXCEPTION 'That location is not valid' USING ERRCODE = 'DC400', HINT = 'location_invalid';
+    END IF;
+    IF p_radius_m IS NULL OR p_radius_m NOT BETWEEN 30 AND 2000 THEN
+        RAISE EXCEPTION 'Choose a distance between 30 m and 2 km' USING ERRCODE = 'DC400', HINT = 'radius';
+    END IF;
+
+    UPDATE core.branches
+       SET geo_mode = p_mode, geo_lat = round(p_lat, 6), geo_lng = round(p_lng, 6), geo_radius_m = p_radius_m
+     WHERE id = p_branch_id AND version = p_version
+    RETURNING version INTO v_version;
+    IF v_version IS NULL THEN
+        RAISE EXCEPTION 'This branch was changed by someone else. Reload and try again.'
+              USING ERRCODE = 'DC409', HINT = 'version_conflict';
+    END IF;
+    PERFORM core.audit('branch.location_updated', 'branch', p_branch_id,
+                       jsonb_build_object('mode', p_mode, 'radiusM', p_radius_m), p_branch_id);
     RETURN v_version;
 END $$;
 

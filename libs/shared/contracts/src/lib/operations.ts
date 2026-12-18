@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { emailSchema, passwordSchema } from './auth';
 import { allergenSchema } from './menu';
+import { restaurantThemeSchema } from './themes';
 
 const name = (max = 100) => z.string().trim().min(1).max(max);
 const money = z.string().trim().regex(/^\d{1,10}(\.\d{1,2})?$/, 'Enter an amount like 1250 or 1250.50');
@@ -16,8 +17,20 @@ export const staffInviteSchema = z.object({
   branchIds: z.array(z.uuid()).max(100).default([]),
   /** Tables they serve at once; null = role default (waiters 4, others none). */
   maxTables: z.number().int().min(0).max(50).nullish(),
+  /** invite: they choose a password from an emailed link. password: active now on a temporary password. */
+  access: z.enum(['invite', 'password']).default('invite'),
+  /** With access 'password': also email the temporary password to them. */
+  sendEmail: z.boolean().default(false),
 });
 export type StaffInvite = z.infer<typeof staffInviteSchema>;
+
+/** Shown once after a temporary password is set; the person must change it at sign-in. */
+export interface TemporaryCredentials {
+  email: string;
+  tempPassword: string;
+  expiresAt: string;
+  loginUrl: string;
+}
 
 export const staffUpdateSchema = z.object({
   version,
@@ -39,9 +52,16 @@ export const tenantUpdateSchema = z.object({
   name: name(120),
   currency: z.string().regex(/^[A-Z]{3}$/),
   locale: z.string().min(2).max(20),
-  brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullish(),
   logoUrl: z.string().max(500).nullish(),
   tagline: z.string().trim().max(120).nullish(),
+  // The look (theme, accent colour) is the platform's to choose: tenantThemeSchema.
+});
+
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Use a colour like #ff7a2f');
+/** A restaurant's look, set by the platform admin: a theme and, optionally, its own accent colour. */
+export const tenantThemeSchema = z.object({
+  theme: restaurantThemeSchema,
+  brandColor: hexColor.nullable().default(null),
 });
 
 export const branchSettingsSchema = z.object({
@@ -98,11 +118,39 @@ export const tableCreateSchema = z.object({
   splitBill: z.boolean().default(false),
   /** Guests at this table may play small games while they wait. */
   games: z.boolean().default(false),
+  /** Guests at this table may pay online by scanning the restaurant's payment QR (a cashier confirms it). */
+  onlinePay: z.boolean().default(false),
 });
 export const tableUpdateSchema = tableCreateSchema.extend({
-  version, isActive: z.boolean(), splitBill: z.boolean().optional(), games: z.boolean().optional(),
+  version, isActive: z.boolean(), splitBill: z.boolean().optional(), games: z.boolean().optional(), onlinePay: z.boolean().optional(),
 });
 export const tablesGamesSchema = z.object({ allowed: z.boolean() });
+export const tablesOnlinePaySchema = z.object({ allowed: z.boolean() });
+
+// ---------------------------------------------------------------- online payment (scan to pay)
+/** A way guests may pay online: what they see, where to pay, and the account the money lands in. */
+export const payOptionSchema = z.object({
+  version: version.optional(),
+  label: z.string().trim().min(1, 'Name it, e.g. Google Pay or JazzCash').max(40),
+  accountId: z.uuid('Choose the account the money goes into'),
+  branchId: z.uuid().nullish(),
+  accountTitle: z.string().trim().max(80).nullish(),
+  accountNumber: z.string().trim().max(60).nullish(),
+  qrUrl: z.string().max(500).nullish(),
+  instructions: z.string().trim().max(300).nullish(),
+  sortOrder: z.number().int().min(0).max(999).optional(),
+  isActive: z.boolean().optional(),
+});
+export type PayOptionInput = z.infer<typeof payOptionSchema>;
+/** "I've paid": the amount is worked out by the server. partId: one share of a split bill. */
+export const guestPayClaimSchema = z.object({
+  optionId: z.uuid(),
+  partId: z.uuid().nullish(),
+  reference: z.string().trim().max(60).nullish(),
+});
+export const payClaimRejectSchema = z.object({ reason: z.string().trim().min(3, 'Tell the guest why').max(200) });
+export const PAY_CLAIM_STATUSES = ['pending', 'confirmed', 'rejected', 'withdrawn'] as const;
+export type PayClaimStatus = (typeof PAY_CLAIM_STATUSES)[number];
 
 /** Floor plan: positions are percent of the area's canvas. */
 export const TABLE_SHAPES = ['square', 'round', 'rect'] as const;
@@ -327,7 +375,9 @@ export const guestReviewSchema = z.object({
 });
 
 // ---------------------------------------------------------------- billing
-export const paymentSchema = z.object({ amount: money, tendered: money });
+/** accountId: where the money went (cash drawer, bank, card machine, wallet); omitted = the branch's cash drawer.
+ *  tendered matters only for cash (change is worked out from it). */
+export const paymentSchema = z.object({ amount: money, tendered: money.optional(), accountId: z.uuid().optional() });
 
 // ---------------------------------------------------------------- paged lists
 const pageParams = {
@@ -372,7 +422,30 @@ export const reportRangeSchema = z.object({
 });
 
 // ---------------------------------------------------------------- public (guest)
-export const joinSessionSchema = z.object({ qrToken: z.string().regex(/^[A-Za-z0-9_-]{32,64}$/) });
+/** A phone's position from the browser (metres of accuracy). Used once; never stored. */
+export const guestPositionSchema = z.object({
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  accuracy: z.number().min(0).max(100_000),
+});
+export type GuestPosition = z.infer<typeof guestPositionSchema>;
+export const joinSessionSchema = z.object({
+  qrToken: z.string().regex(/^[A-Za-z0-9_-]{32,64}$/),
+  /** Sent when the branch checks that guests are at the restaurant (null: could not get one). */
+  position: guestPositionSchema.nullish(),
+});
+
+/** Ordering only at the restaurant (per branch). */
+export const ORDER_LOCATION_MODES = ['off', 'confirm', 'strict'] as const;
+export type OrderLocationMode = (typeof ORDER_LOCATION_MODES)[number];
+export const branchLocationSchema = z.object({
+  version,
+  mode: z.enum(ORDER_LOCATION_MODES),
+  lat: z.number().min(-90).max(90).nullable(),
+  lng: z.number().min(-180).max(180).nullable(),
+  radiusM: z.number().int().min(30).max(2000),
+});
+export type BranchLocation = z.infer<typeof branchLocationSchema>;
 export const guestRequestSchema = z.object({
   kind: z.enum(['waiter', 'bill', 'water', 'cutlery']),
   note: z.string().trim().max(200).nullish(),
@@ -391,7 +464,7 @@ export const billSplitSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('custom'), amounts: z.array(money).min(2).max(20) }),
 ]);
 /** Paying one person's share. Amount omitted = everything that part still owes. */
-export const partPaymentSchema = z.object({ amount: money.optional(), tendered: money });
+export const partPaymentSchema = z.object({ amount: money.optional(), tendered: money.optional(), accountId: z.uuid().optional() });
 export const conciergeSchema = z.object({ question: z.string().trim().min(2).max(300) });
 
 // ---------------------------------------------------------------- platform
@@ -409,6 +482,10 @@ export const sqlRunSchema = z.object(sqlStatement);
 /** Writes need the number of rows shown in the preview and the admin's password again. */
 export const sqlExecuteSchema = z.object({ ...sqlStatement, expectedRows: z.number().int().min(1).max(5000), password: z.string().min(1).max(128) });
 export const passwordConfirmSchema = z.object({ password: z.string().min(1).max(128) });
+/** Deleting a restaurant: its name typed again, and the admin's password. */
+export const tenantDeleteStartSchema = z.object({ confirmName: z.string().trim().min(1).max(120), password: z.string().min(1).max(128) });
+/** The SHA-256 of the backup file as the browser received it. */
+export const tenantDeleteFinishSchema = z.object({ sha256: z.string().regex(/^[0-9a-f]{64}$/) });
 export const backupSettingsSchema = z.object({
   enabled: z.boolean(),
   everyHours: z.number().int().min(6).max(720),
@@ -477,6 +554,9 @@ export const tenantCreateSchema = z.object({
   billingCycle: billingCycle.default('monthly'),
   billingEmail: optionalEmail,
   sendEmail: z.boolean().default(true),
+  /** Its look from the start (changeable later on its page). */
+  theme: restaurantThemeSchema.default('ember'),
+  brandColor: hexColor.nullish(),
 });
 export type TenantCreate = z.infer<typeof tenantCreateSchema>;
 
@@ -551,22 +631,27 @@ export const expenseCreateSchema = z.object({
   ...expenseFields,
   paidNow: optionalMoney,
   method: expenseMethodSchema.default('cash'),
+  /** The account the money left; omitted = the branch's account of `method`. */
+  accountId: z.uuid().optional(),
   fromAdvance: optionalMoney,
 });
 export const expenseUpdateSchema = z.object({ ...expenseFields, version: z.number().int().min(1) });
 export const expensePaySchema = z.object({
   amount: money,
-  method: z.enum(['cash', 'bank', 'card', 'wallet', 'advance']),
+  /** 'advance' = from the supplier's advance (no account). Otherwise give accountId (or, older apps, a method). */
+  method: z.enum(['cash', 'bank', 'card', 'wallet', 'advance']).optional(),
+  accountId: z.uuid().optional(),
   paidOn: isoDay.optional(),
   note: z.string().trim().max(200).nullish(),
-});
+}).refine((b) => b.method || b.accountId, { message: 'Choose the account it was paid from', path: ['accountId'] });
 export const supplierAdvanceSchema = z.object({
   supplierId: z.uuid(),
   amount: money,
-  method: expenseMethodSchema,
+  method: expenseMethodSchema.optional(),
+  accountId: z.uuid().optional(),
   paidOn: isoDay.optional(),
   note: z.string().trim().max(200).nullish(),
-});
+}).refine((b) => b.method || b.accountId, { message: 'Choose the account it was paid from', path: ['accountId'] });
 export const supplierSaveSchema = z.object({
   name: z.string().trim().min(1, 'Enter the supplier name').max(120),
   phone: z.string().trim().max(30).nullish(),
@@ -620,12 +705,15 @@ export const payAdjustmentSchema = z.object({
   amount: money,
   note: z.string().trim().max(200).nullish(),
   method: z.enum(['cash', 'bank', 'card', 'wallet']).nullish(),
+  /** Advances only: the account the money left. */
+  accountId: z.uuid().optional(),
 });
 export const payrollPaySchema = z.object({
   version: z.number().int().min(1),
-  method: z.enum(['cash', 'bank', 'card', 'wallet']),
+  method: z.enum(['cash', 'bank', 'card', 'wallet']).optional(),
+  accountId: z.uuid().optional(),
   paidOn: z.iso.date().optional(),
-});
+}).refine((b) => b.method || b.accountId, { message: 'Choose the account salaries were paid from', path: ['accountId'] });
 
 // ---------------------------------------------------------------- leave
 export const leaveKindSchema = z.enum(['paid', 'unpaid', 'sick']);
@@ -656,3 +744,51 @@ export const staffMessageSchema = z.object({
   body: z.string().trim().min(1, 'Write a message').max(1000),
 });
 export const messagesReadSchema = z.object({ ids: z.array(z.uuid()).min(1).max(200) });
+
+// ---------------------------------------------------------------- money accounts
+export const moneyAccountKindSchema = z.enum(['cash', 'bank', 'card', 'wallet']);
+export type MoneyAccountKind = z.infer<typeof moneyAccountKindSchema>;
+export const moneyAccountSaveSchema = z.object({
+  name: z.string().trim().min(1, 'Give the account a name').max(60),
+  kind: moneyAccountKindSchema,
+  /** null = every branch uses it (e.g. one bank account). */
+  branchId: z.uuid().nullish(),
+  number: z.string().trim().max(60).nullish(),
+  openingBalance: z.union([z.string().trim().regex(/^-?\d{1,10}(\.\d{1,2})?$/, 'Enter an amount like 25000 or -1500.50'), z.literal('')]).optional(),
+  openingDate: z.iso.date().optional(),
+  version: z.number().int().min(1).optional(),
+});
+export const accountTransferSchema = z.object({
+  fromAccountId: z.uuid(),
+  toAccountId: z.uuid(),
+  amount: money,
+  date: z.iso.date().optional(),
+  note: z.string().trim().max(200).nullish(),
+}).refine((b) => b.fromAccountId !== b.toAccountId, { message: 'Choose two different accounts', path: ['toAccountId'] });
+export interface MoneyAccount {
+  id: string; name: string; kind: MoneyAccountKind; branchId: string | null; branchName: string | null; number: string | null;
+  openingBalance: string; openingDate: string; archived: boolean; version: number;
+  /** Only for owners and report readers. */
+  balance: string | null;
+}
+export const MONEY_ACCOUNT_KIND_LABEL: Record<MoneyAccountKind, string> = { cash: 'Cash', bank: 'Bank', card: 'Card machine', wallet: 'Mobile wallet' };
+
+/** A way guests may pay online (Settings → Online payment). */
+export interface PayOption {
+  id: string; branchId: string | null; branchName: string | null;
+  accountId: string; accountName: string; accountKind: MoneyAccountKind; accountClosed: boolean;
+  label: string; accountTitle: string | null; accountNumber: string | null; qrUrl: string | null; instructions: string | null;
+  sortOrder: number; isActive: boolean; archived: boolean; version: number;
+}
+/** What a guest sees of a payment option. */
+export interface GuestPayOption { id: string; label: string; accountTitle: string | null; accountNumber: string | null; qrUrl: string | null; instructions: string | null }
+/** "I've paid": pending until staff confirm or reject it. */
+export interface PayClaim {
+  id: string; status: PayClaimStatus; amount: string; reference: string | null;
+  optionId: string; optionLabel: string; partId: string | null; partLabel: string | null;
+  rejectReason: string | null; createdAt: string; decidedAt: string | null;
+}
+/** The cashier's view of a claim. */
+export interface StaffPayClaim extends PayClaim {
+  billId: string; billNumber: string; sessionId: string; tableLabel: string; accountName: string; decidedBy: string | null;
+}

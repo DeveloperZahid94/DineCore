@@ -10,7 +10,9 @@ export const appRoutes: Route[] = [
   { path: 'invite', title: 'Join your team · DineCore', loadComponent: () => import('./auth/invite.page').then((m) => m.InvitePage) },
   {
     path: '',
+    // Checked again on every move between pages, not only on entering the app.
     canActivate: [authGuard],
+    canActivateChild: [authGuard],
     loadComponent: () => import('./shell/shell.component').then((m) => m.ShellComponent),
     children: [
       { path: '', pathMatch: 'full', canActivate: [homeRedirectGuard], children: [] },
@@ -127,7 +129,8 @@ export const appRoutes: Route[] = [
           { path: 'items', title: 'Item sales · Reports', loadComponent: () => import('./pages/reports/books/items.page').then((m) => m.ItemsReportPage) },
           { path: 'tax', title: 'Tax · Reports', loadComponent: () => import('./pages/reports/books/tax.page').then((m) => m.TaxReportPage) },
           { path: 'bills', title: 'Bill register · Reports', loadComponent: () => import('./pages/reports/books/bills.page').then((m) => m.BillsReportPage) },
-          { path: 'cash', title: 'Cash book · Reports', loadComponent: () => import('./pages/reports/books/cash.page').then((m) => m.CashReportPage) },
+          { path: 'accounts', title: 'Accounts · Reports', loadComponent: () => import('./pages/reports/books/accounts.page').then((m) => m.AccountsReportPage) },
+          { path: 'cash', redirectTo: 'accounts' },
           {
             path: 'expenses', title: 'Expenses · Reports', canActivate: [permissionGuard], data: { perms: ['expense.read'] },
             loadComponent: () => import('./pages/reports/books/expenses.page').then((m) => m.ExpensesReportPage),

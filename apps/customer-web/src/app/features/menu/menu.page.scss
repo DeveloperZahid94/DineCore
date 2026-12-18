@@ -19,7 +19,7 @@
     radial-gradient(50vmax 40vmax at 100% 40%, color-mix(in oklab, var(--dc-violet) 8%, transparent), transparent 70%),
     var(--dc-bg);
 }
-main, .ended, .load-state { position: relative; z-index: 1; }
+main, .ended, .locate, .load-state { position: relative; z-index: 1; }
 
 // ------------------------------------------------------------ top bar (frosted glass)
 .topbar {
@@ -184,6 +184,16 @@ main.dc-theme-light { --row-shadow: 0 1px 2px rgb(28 25 23 / 0.06), 0 14px 30px 
 }
 
 // ------------------------------------------------------------ states
+.locate {
+  display: flex; align-items: center; gap: 12px; margin: var(--dc-space-3) var(--dc-gutter) 0; padding: var(--dc-space-3) var(--dc-space-4);
+  border-radius: var(--dc-radius-md); border: 1px solid color-mix(in oklab, var(--dc-warning) 40%, transparent);
+  background: color-mix(in oklab, var(--dc-warning) 10%, var(--dc-bg-raised)); font-size: var(--dc-text-sm); font-weight: 600;
+  color: var(--dc-text);
+  > dc-icon { flex: none; color: var(--dc-warning); }
+  p { flex: 1; margin: 0; }
+  .err { display: block; margin-top: 4px; color: var(--dc-danger); font-weight: 500; }
+  .dc-btn { flex: none; min-height: 44px; }
+}
 .ended {
   margin: var(--dc-space-3) var(--dc-gutter) 0; padding: var(--dc-space-3) var(--dc-space-4);
   border-radius: var(--dc-radius-md); border: 1px solid color-mix(in oklab, var(--dc-info) 35%, transparent);

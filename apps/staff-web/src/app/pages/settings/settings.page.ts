@@ -1,9 +1,14 @@
+import { AccountsSettingsComponent } from './accounts-settings.component';
+import { OnlinePaySettingsComponent } from './online-pay-settings.component';
+import { SecuritySettingsComponent } from './security-settings.component';
+import { OrderLocationSettingsComponent } from './order-location-settings.component';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage, fieldErrors, mediaUrl } from '@dinecore/web-core';
 import { IconComponent, PagesComponent, RevealDirective, SheetComponent, paged } from '@dinecore/ui';
+import { DEFAULT_THEME, type RestaurantThemeId, themeOf } from '@dinecore/contracts';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
 import { TenantInfoService, type TenantInfo } from '../dashboard/shared/tenant-info.service';
 import { WhatsAppSettingsComponent } from './whatsapp-settings.component';
@@ -11,7 +16,7 @@ import { KitchenVoiceSettingsComponent } from './kitchen-voice-settings.componen
 import { TaxSettingsComponent } from './tax-settings.component';
 import { ModulesStore } from '../../core/modules.store';
 
-type Tab = 'restaurant' | 'taxes' | 'whatsapp' | 'branch' | 'billing' | 'kitchen' | 'branches';
+type Tab = 'restaurant' | 'taxes' | 'accounts' | 'online' | 'security' | 'whatsapp' | 'branch' | 'billing' | 'kitchen' | 'branches';
 
 interface BranchFull {
   id: string; name: string; phone: string | null; addressLine: string | null; city: string | null; country: string | null;
@@ -24,7 +29,7 @@ const LOCALES = ['en', 'en-PK', 'en-US', 'en-GB', 'en-AE', 'en-IN', 'ur-PK', 'ar
 
 @Component({
   selector: 'dc-settings-page',
-  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, TaxSettingsComponent, WhatsAppSettingsComponent, KitchenVoiceSettingsComponent, PagesComponent],
+  imports: [FormsModule, SheetComponent, ConfirmComponent, IconComponent, RevealDirective, TaxSettingsComponent, AccountsSettingsComponent, OnlinePaySettingsComponent, SecuritySettingsComponent, OrderLocationSettingsComponent, WhatsAppSettingsComponent, KitchenVoiceSettingsComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './settings.page.html',
   styleUrl: './settings.page.scss',
@@ -49,8 +54,11 @@ export class SettingsPage {
   protected readonly errors = signal<Record<string, string>>({});
 
   protected readonly tenant = signal<TenantInfo | null>(null);
-  protected t = { name: '', currency: 'PKR', locale: 'en', brandColor: '#ff8a3d', logoUrl: '' as string | null, tagline: '' };
-  protected readonly previewColor = signal('#ff8a3d');
+  /** brandColor: the accent over the theme (shown, not edited: the look is set by DineCore). */
+  protected t = { name: '', currency: 'PKR', locale: 'en', brandColor: null as string | null, logoUrl: '' as string | null, tagline: '' };
+  protected readonly theme = signal<RestaurantThemeId>(DEFAULT_THEME);
+  protected readonly themeName = computed(() => themeOf(this.theme()).name);
+  protected readonly previewLight = signal(false);
   protected readonly uploading = signal(false);
 
   protected readonly branch = signal<BranchFull | null>(null);
@@ -79,8 +87,8 @@ export class SettingsPage {
     try {
       const t = await this.tenantInfo.load(true);
       this.tenant.set(t);
-      this.t = { name: t.name, currency: t.currency, locale: t.locale, brandColor: t.brand_color ?? '#ff8a3d', logoUrl: t.logo_url, tagline: t.tagline ?? '' };
-      this.previewColor.set(this.t.brandColor);
+      this.t = { name: t.name, currency: t.currency, locale: t.locale, brandColor: t.brand_color, logoUrl: t.logo_url, tagline: t.tagline ?? '' };
+      this.theme.set(themeOf(t.theme).id);
     } catch (err) {
       this.toast.error(errorMessage(err));
     }
@@ -114,7 +122,7 @@ export class SettingsPage {
     try {
       await firstValueFrom(this.http.put(`${this.api}/api/v1/tenant`, {
         version: t.version, name: this.t.name.trim(), currency: this.t.currency, locale: this.t.locale,
-        brandColor: this.t.brandColor || null, logoUrl: this.t.logoUrl || null, tagline: this.t.tagline.trim() || null,
+        logoUrl: this.t.logoUrl || null, tagline: this.t.tagline.trim() || null,
       }));
       this.toast.success('Restaurant profile saved');
       await this.loadTenant();

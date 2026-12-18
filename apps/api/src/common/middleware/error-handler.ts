@@ -26,6 +26,9 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
       'invalid_json',
       'Request body is not valid JSON',
     );
+  } else if (err?.status === 404 || err?.status === 403) {
+    // express.static: a photo that does not exist (or was deleted with its restaurant), or a dotfile.
+    appError = err.status === 404 ? AppError.notFound('File not found') : new AppError(403, 'forbidden', 'Not allowed');
   } else if (err?.type === 'entity.too.large') {
     appError = new AppError(
       413,

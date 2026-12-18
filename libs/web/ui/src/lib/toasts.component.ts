@@ -27,9 +27,9 @@ import { IconComponent } from './icon.component';
       margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible;
       display: flex; flex-direction: column; gap: 10px; width: min(420px, calc(100vw - 32px)); }
     .toast { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: var(--dc-radius-md);
-      background: rgb(28 25 21 / 0.92); backdrop-filter: var(--dc-blur); border: 1px solid var(--dc-border-strong);
+      background: var(--dc-toast); backdrop-filter: var(--dc-blur); border: 1px solid var(--dc-border-strong);
       box-shadow: var(--dc-shadow-lg); animation: in var(--dc-dur-slow) var(--dc-ease-out); font-size: var(--dc-text-sm); font-weight: 600; }
-    .dot { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; flex: none; color: #0b0a09; background: var(--dc-info); }
+    .dot { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; flex: none; color: var(--dc-bg-raised); background: var(--dc-info); }
     [data-kind='success'] .dot { background: var(--dc-success); }
     [data-kind='error'] .dot { background: var(--dc-danger); }
     .text { flex: 1; }

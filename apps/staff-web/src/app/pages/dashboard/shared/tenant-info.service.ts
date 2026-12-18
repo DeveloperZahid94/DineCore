@@ -13,6 +13,8 @@ export interface TenantInfo {
   locale: string;
   logo_url: string | null;
   brand_color: string | null;
+  /** Restaurant theme id (RESTAURANT_THEMES); null = the default. */
+  theme: string | null;
   tagline?: string | null;
   plan_code: string;
   plan_name: string;

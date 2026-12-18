@@ -35,6 +35,8 @@ export type RegisterRequest = z.infer<typeof registerRequestSchema>;
 export const loginRequestSchema = z.object({
   email: emailSchema,
   password: z.string().min(1).max(128),
+  /** The person confirmed "sign in here instead": their other device is signed out. */
+  replace: z.boolean().optional(),
 });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 
@@ -63,6 +65,10 @@ export const sessionUserSchema = z.object({
   tenantStatus: z.enum(['active', 'suspended', 'closed']),
   /** Signed in with a temporary password: must choose a new one before anything else. */
   mustChangePassword: z.boolean().default(false),
+  /** This sign-in (one per device); realtime "signed out" notices name it. */
+  sessionId: z.uuid().nullable().default(null),
+  /** Sign out after this many minutes without use; null = never. Set by the restaurant. */
+  idleMinutes: z.number().int().positive().nullable().default(null),
 });
 export type SessionUser = z.infer<typeof sessionUserSchema>;
 
@@ -73,3 +79,22 @@ export const sessionResponseSchema = z.object({
   user: sessionUserSchema,
 });
 export type SessionResponse = z.infer<typeof sessionResponseSchema>;
+
+/** Why a sign-in ended, as error codes on 401 responses. */
+export const SESSION_END_CODES = ['session_replaced', 'session_idle', 'session_ended'] as const;
+export type SessionEndCode = (typeof SESSION_END_CODES)[number];
+
+/** Answer to a sign-in while the account is in use elsewhere (409 'session_active'). */
+export interface SessionActiveDetails {
+  device: string;
+  lastSeen: string;
+}
+
+/** Sign-in rules for the restaurant (Settings → Security). */
+export const IDLE_MINUTE_CHOICES = [5, 10, 15, 30, 60, 120, 240] as const;
+export const securitySettingsSchema = z.object({
+  version: z.number().int().nonnegative(),
+  idleMinutes: z.number().int().min(2).max(720).nullable(),
+  oneDevice: z.boolean(),
+});
+export type SecuritySettings = z.infer<typeof securitySettingsSchema>;

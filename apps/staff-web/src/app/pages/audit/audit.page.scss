@@ -16,7 +16,7 @@
 .main { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding-top: 6px; }
 .line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .meta { font-size: var(--dc-text-xs); color: var(--dc-text-faint); overflow-wrap: anywhere; }
-.data { grid-column: 2 / -1; margin: 6px 0 0; padding: 14px; border-radius: var(--dc-radius-sm); background: rgb(0 0 0 / 0.35); border: 1px solid var(--dc-border);
+.data { grid-column: 2 / -1; margin: 6px 0 0; padding: 14px; border-radius: var(--dc-radius-sm); background: var(--dc-track); border: 1px solid var(--dc-border);
   font: 500 var(--dc-text-xs) / 1.6 ui-monospace, 'Cascadia Code', monospace; color: var(--dc-text-muted); overflow-x: auto; white-space: pre-wrap; word-break: break-word;
   animation: dc-rise var(--dc-dur) var(--dc-ease-out); }
 .foot { display: flex; justify-content: center; padding: var(--dc-space-4); }

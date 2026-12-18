@@ -8,7 +8,7 @@
 --   * writes are wrapped in WITH (...), where PostgreSQL accepts no DDL.
 --
 -- After adding a table or column in a migration, touch this file so the views are
--- rebuilt (db/tests/T021 fails until then). Last table added: platform_notices (V030).
+-- rebuilt (db/tests/T021 fails until then). Last change: branch location columns, session_guests.location (V034).
 -- Run as dinecore_owner.
 -- =============================================================================
 \set ON_ERROR_STOP on

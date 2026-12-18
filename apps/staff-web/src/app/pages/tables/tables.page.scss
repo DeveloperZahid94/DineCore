@@ -7,7 +7,7 @@
 .tables { display: grid; gap: var(--dc-space-3); grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); }
 .table {
   display: flex; flex-direction: column; gap: 12px; padding: var(--dc-space-4); border-radius: var(--dc-radius-lg);
-  background: radial-gradient(160px 120px at 0% 0%, rgb(124 184 255 / 0.1), transparent 70%), rgb(0 0 0 / 0.22);
+  background: radial-gradient(160px 120px at 0% 0%, rgb(124 184 255 / 0.1), transparent 70%), var(--dc-track);
   border: 1px solid var(--dc-border); box-shadow: var(--dc-highlight);
   transition: transform var(--dc-dur) var(--dc-ease-out), border-color var(--dc-dur), box-shadow var(--dc-dur);
   &:hover { transform: translateY(-2px); border-color: var(--dc-border-strong); box-shadow: var(--dc-highlight), var(--dc-shadow-md); }
@@ -28,7 +28,7 @@
 .actions { display: flex; justify-content: flex-end; gap: 10px; }
 
 // ---------------------------------------------------------------- print preview
-.print-view { position: fixed; inset: 0; z-index: 70; overflow: auto; background: radial-gradient(900px 500px at 50% 0%, rgb(255 122 47 / 0.14), transparent 60%), #1b1816; }
+.print-view { position: fixed; inset: 0; z-index: 70; overflow: auto; background: radial-gradient(900px 500px at 50% 0%, color-mix(in srgb, var(--dc-brand) 14%, transparent), transparent 60%), #1b1816; }
 .print-bar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
   padding: 16px var(--dc-gutter); background: rgb(12 11 10 / 0.92); backdrop-filter: var(--dc-blur); border-bottom: 1px solid var(--dc-border);
   h2 { display: flex; align-items: center; gap: 10px; font-size: var(--dc-text-xl); } p { font-size: var(--dc-text-sm); } }

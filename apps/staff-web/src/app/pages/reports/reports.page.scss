@@ -10,7 +10,7 @@
   border-color: color-mix(in oklab, var(--dc-brand) 25%, transparent); }
 .label { font-size: 0.7rem; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; color: var(--dc-text-faint); }
 .hero-value { font: 600 min(3.4rem, 12cqi) / 1.05 var(--dc-font-display); white-space: nowrap; letter-spacing: -0.03em; font-variant-numeric: tabular-nums;
-  background: linear-gradient(180deg, #fff 30%, #ffd2b0); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  background: var(--dc-heading-warm); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .value { font: 600 var(--dc-text-xl) / 1.15 var(--dc-font-display); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; margin-top: auto; }
 .hint { font-size: var(--dc-text-xs); color: var(--dc-text-muted); }
 
@@ -21,7 +21,7 @@
 .facts { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
   div { display: flex; flex-direction: column; gap: 2px; } dt { font-size: var(--dc-text-xs); color: var(--dc-text-faint); font-weight: 700; }
   dd { margin: 0; font: 600 var(--dc-text-xl) var(--dc-font-display); font-variant-numeric: tabular-nums; } }
-.facts > div { padding: 12px 14px; border-radius: var(--dc-radius-sm); background: rgb(0 0 0 / 0.2); border: 1px solid var(--dc-border); }
+.facts > div { padding: 12px 14px; border-radius: var(--dc-radius-sm); background: var(--dc-track); border: 1px solid var(--dc-border); }
 .sub { font: 800 var(--dc-text-sm) var(--dc-font-sans); margin: var(--dc-space-5) 0 var(--dc-space-2); letter-spacing: 0; }
 .reasons { list-style: none; margin: 0; padding: 0; li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--dc-border); font-size: var(--dc-text-sm); } }
 .cap { text-transform: capitalize; }

@@ -10,12 +10,12 @@ let uid = 0;
     <svg [attr.viewBox]="'0 0 ' + w + ' ' + h" preserveAspectRatio="none" role="img" [attr.aria-label]="label()">
       <defs>
         <linearGradient [attr.id]="id + 'f'" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="var(--spark-color, #ff7a2f)" stop-opacity="0.45" />
-          <stop offset="100%" stop-color="var(--spark-color, #ff7a2f)" stop-opacity="0" />
+          <stop offset="0%" style="stop-color: var(--spark-color, var(--dc-brand)); stop-opacity: 0.45" />
+          <stop offset="100%" style="stop-color: var(--spark-color, var(--dc-brand)); stop-opacity: 0" />
         </linearGradient>
         <linearGradient [attr.id]="id + 's'" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#ffb547" />
-          <stop offset="100%" stop-color="var(--spark-color, #ff7a2f)" />
+          <stop offset="0%" style="stop-color: var(--dc-brand-soft)" />
+          <stop offset="100%" style="stop-color: var(--spark-color, var(--dc-brand))" />
         </linearGradient>
       </defs>
       <path class="area" [attr.d]="paths().area" [attr.fill]="'url(#' + id + 'f)'" />
@@ -31,9 +31,9 @@ let uid = 0;
     svg { width: 100%; height: 100%; overflow: visible; }
     .area { animation: fade 1.2s ease 0.3s both; }
     .line { fill: none; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1;
-      animation: draw 1.6s cubic-bezier(0.22, 1, 0.36, 1) 0.1s forwards; filter: drop-shadow(0 6px 12px rgb(255 122 47 / 0.55)); vector-effect: non-scaling-stroke; }
-    .dot { fill: #fff; animation: fade 0.4s ease 1.5s both; }
-    .halo { fill: var(--spark-color, #ff7a2f); opacity: 0.35; animation: pulse 2s ease-in-out 1.6s infinite; transform-box: fill-box; transform-origin: center; }
+      animation: draw 1.6s cubic-bezier(0.22, 1, 0.36, 1) 0.1s forwards; filter: drop-shadow(0 6px 12px color-mix(in srgb, var(--dc-brand) 55%, transparent)); vector-effect: non-scaling-stroke; }
+    .dot { fill: var(--dc-text); animation: fade 0.4s ease 1.5s both; }
+    .halo { fill: var(--spark-color, var(--dc-brand)); opacity: 0.35; animation: pulse 2s ease-in-out 1.6s infinite; transform-box: fill-box; transform-origin: center; }
     @keyframes draw { to { stroke-dashoffset: 0; } }
     @keyframes fade { from { opacity: 0; } }
     @keyframes pulse { 50% { transform: scale(1.8); opacity: 0; } }
@@ -76,8 +76,8 @@ export class AreaSparkComponent {
     <svg viewBox="0 0 120 120" role="img" [attr.aria-label]="label() + ': ' + value() + '%'">
       <defs>
         <linearGradient [attr.id]="id" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" [attr.stop-color]="from()" />
-          <stop offset="100%" [attr.stop-color]="to()" />
+          <stop offset="0%" [style.stop-color]="from()" />
+          <stop offset="100%" [style.stop-color]="to()" />
         </linearGradient>
       </defs>
       <circle class="track" cx="60" cy="60" r="50" />
@@ -89,17 +89,18 @@ export class AreaSparkComponent {
   styles: `
     :host { position: relative; display: grid; place-items: center; width: var(--ring-size, 132px); aspect-ratio: 1; }
     svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
-    .track { fill: none; stroke: rgb(255 255 255 / 0.07); stroke-width: 10; }
+    .track { fill: none; stroke: var(--dc-dots); stroke-width: 10; }
     .arc { fill: none; stroke-width: 10; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100;
-      transition: stroke-dashoffset 1.4s cubic-bezier(0.22, 1, 0.36, 1); filter: drop-shadow(0 0 8px var(--ring-glow, rgb(255 122 47 / 0.5))); }
+      transition: stroke-dashoffset 1.4s cubic-bezier(0.22, 1, 0.36, 1); filter: drop-shadow(0 0 8px var(--ring-glow, color-mix(in srgb, var(--dc-brand) 50%, transparent))); }
     .center { position: relative; display: grid; justify-items: center; text-align: center; line-height: 1.1; }
   `,
 })
 export class RingComponent {
   readonly value = input(0);
   readonly label = input('');
-  readonly from = input('#ffb547');
-  readonly to = input('#ff7a2f');
+  /** Gradient ends: any CSS colour, tokens included. */
+  readonly from = input('var(--dc-brand-soft)');
+  readonly to = input('var(--dc-brand)');
   protected readonly id = `ring${++uid}`;
   private readonly mounted = signal(false);
   /** Starts empty, then sweeps to the value (so the arc animates on first paint too). */

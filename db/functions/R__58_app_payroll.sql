@@ -138,8 +138,9 @@ END $$;
 REVOKE EXECUTE ON FUNCTION app._pay_calc(uuid, date) FROM dinecore_app;
 
 -- A "Salaries" expense, paid in full now (advances and paid salaries).
+DROP FUNCTION IF EXISTS app._salary_expense(uuid, date, numeric, text, text, text);
 CREATE OR REPLACE FUNCTION app._salary_expense(p_branch_id uuid, p_day date, p_amount numeric, p_method text,
-                                               p_description text, p_reference text) RETURNS uuid
+                                               p_description text, p_reference text, p_account_id uuid) RETURNS uuid
 LANGUAGE plpgsql VOLATILE
 SET search_path = pg_catalog, pg_temp
 AS $$
@@ -149,10 +150,10 @@ BEGIN
     VALUES (core.ctx_tenant_id(), p_branch_id, app._expense_category('Salaries'), p_day, left(p_description, 300),
             left(p_reference, 60), p_amount, uuidv7(), core.ctx_user_id())
     RETURNING * INTO e;
-    PERFORM app._expense_add_payment(e, p_amount, p_method, p_day, NULL, uuidv7());
+    PERFORM app._expense_add_payment(e, p_amount, p_method, p_day, NULL, uuidv7(), p_account_id);
     RETURN e.id;
 END $$;
-REVOKE EXECUTE ON FUNCTION app._salary_expense(uuid, date, numeric, text, text, text) FROM dinecore_app;
+REVOKE EXECUTE ON FUNCTION app._salary_expense(uuid, date, numeric, text, text, text, uuid) FROM dinecore_app;
 
 -- ---------------------------------------------------------------- pay settings
 
@@ -237,8 +238,9 @@ END $$;
 
 -- Bonus / deduction / salary advance for a month. An advance is paid out now
 -- (recorded as a Salaries expense) and taken off that month's pay.
+DROP FUNCTION IF EXISTS app.pay_adjustment_add(uuid, date, text, text, text, text, uuid);
 CREATE OR REPLACE FUNCTION app.pay_adjustment_add(p_user_id uuid, p_period date, p_kind text, p_amount text, p_note text,
-                                                  p_method text, p_key uuid)
+                                                  p_method text, p_key uuid, p_account_id uuid DEFAULT NULL)
 RETURNS uuid
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -264,12 +266,12 @@ BEGIN
     v_amount := app._expense_money(p_amount, 'the amount');
     IF v_amount <= 0 THEN RAISE EXCEPTION 'Enter an amount above zero' USING ERRCODE = 'DC400', HINT = 'bad_amount'; END IF;
     IF p_kind = 'advance' THEN
-        IF p_method IS NULL OR p_method NOT IN ('cash', 'bank', 'card', 'wallet') THEN
-            RAISE EXCEPTION 'Choose how the advance was paid' USING ERRCODE = 'DC400', HINT = 'bad_method';
+        IF p_account_id IS NULL AND (p_method IS NULL OR p_method NOT IN ('cash', 'bank', 'card', 'wallet')) THEN
+            RAISE EXCEPTION 'Choose the account the advance was paid from' USING ERRCODE = 'DC400', HINT = 'bad_method';
         END IF;
         SELECT full_name INTO v_name FROM core.users WHERE id = p_user_id;
         v_exp := app._salary_expense(p.branch_id, app._branch_today(p.branch_id), v_amount, p_method,
-            'Salary advance — ' || v_name || ' (' || app._month_label(p_period) || ')', 'ADV-' || to_char(p_period, 'YYYY-MM'));
+            'Salary advance — ' || v_name || ' (' || app._month_label(p_period) || ')', 'ADV-' || to_char(p_period, 'YYYY-MM'), p_account_id);
     END IF;
     INSERT INTO core.pay_adjustments (tenant_id, branch_id, user_id, period, kind, amount, note, expense_id, idempotency_key, created_by)
     VALUES (core.ctx_tenant_id(), p.branch_id, p_user_id, p_period, p_kind, v_amount, nullif(btrim(p_note), ''), v_exp, p_key, core.ctx_user_id())
@@ -347,6 +349,7 @@ BEGIN
         'monthEnded', p_period < date_trunc('month', app._branch_today(p_branch_id))::date,
         'run', CASE WHEN r.id IS NULL THEN NULL ELSE jsonb_build_object(
             'id', r.id, 'version', r.version, 'approvedAt', r.approved_at, 'paidAt', r.paid_at, 'paidOn', r.paid_on, 'method', r.pay_method,
+            'account', (SELECT name FROM core.money_accounts WHERE id = r.account_id),
             'approvedBy', (SELECT full_name FROM core.users WHERE id = r.approved_by),
             'paidBy', (SELECT full_name FROM core.users WHERE id = r.paid_by)) END,
         'people', v_rows,
@@ -420,12 +423,13 @@ BEGIN
 END $$;
 
 -- Pay: record each net amount as a Salaries expense, paid now.
-CREATE OR REPLACE FUNCTION app.payroll_pay(p_run_id uuid, p_version int, p_method text, p_paid_on date)
+DROP FUNCTION IF EXISTS app.payroll_pay(uuid, int, text, date);
+CREATE OR REPLACE FUNCTION app.payroll_pay(p_run_id uuid, p_version int, p_method text, p_paid_on date, p_account_id uuid DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-DECLARE r core.pay_runs; s record; v_day date; v_exp uuid;
+DECLARE r core.pay_runs; s record; v_day date; v_exp uuid; v_acc core.money_accounts;
 BEGIN
     PERFORM core.assert_permission('payroll.manage');
     SELECT * INTO r FROM core.pay_runs WHERE id = p_run_id FOR UPDATE;
@@ -435,21 +439,22 @@ BEGIN
     IF r.version <> p_version THEN
         RAISE EXCEPTION 'This payroll was changed by someone else. Reload and try again.' USING ERRCODE = 'DC409', HINT = 'version_conflict';
     END IF;
-    IF p_method IS NULL OR p_method NOT IN ('cash', 'bank', 'card', 'wallet') THEN
+    IF p_account_id IS NULL AND (p_method IS NULL OR p_method NOT IN ('cash', 'bank', 'card', 'wallet')) THEN
         RAISE EXCEPTION 'Choose how salaries were paid' USING ERRCODE = 'DC400', HINT = 'bad_method';
     END IF;
+    v_acc := app._account_for(p_account_id, r.branch_id, p_method);
     v_day := coalesce(p_paid_on, app._branch_today(r.branch_id));
     PERFORM app._check_expense_day(v_day, r.branch_id);
     FOR s IN SELECT ps.id, ps.net, u.full_name FROM core.pay_slips ps JOIN core.users u ON u.id = ps.user_id
               WHERE ps.run_id = r.id AND ps.net > 0 LOOP
-        v_exp := app._salary_expense(r.branch_id, v_day, s.net, p_method,
-            'Salary ' || app._month_label(r.period) || ' — ' || s.full_name, 'PAY-' || to_char(r.period, 'YYYY-MM'));
+        v_exp := app._salary_expense(r.branch_id, v_day, s.net, v_acc.kind,
+            'Salary ' || app._month_label(r.period) || ' — ' || s.full_name, 'PAY-' || to_char(r.period, 'YYYY-MM'), v_acc.id);
         UPDATE core.pay_slips SET expense_id = v_exp WHERE id = s.id;
     END LOOP;
-    UPDATE core.pay_runs SET status = 'paid', paid_by = core.ctx_user_id(), paid_at = now(), pay_method = p_method, paid_on = v_day
+    UPDATE core.pay_runs SET status = 'paid', paid_by = core.ctx_user_id(), paid_at = now(), pay_method = v_acc.kind, account_id = v_acc.id, paid_on = v_day
      WHERE id = r.id;
     PERFORM core.audit('payroll.paid', 'branch', r.branch_id,
-        jsonb_build_object('period', r.period, 'method', p_method,
+        jsonb_build_object('period', r.period, 'method', v_acc.kind, 'account', v_acc.name,
                            'people', (SELECT count(*) FROM core.pay_slips WHERE run_id = r.id AND net > 0)), r.branch_id);
     RETURN app.payroll(r.branch_id, r.period);
 END $$;
@@ -471,6 +476,7 @@ BEGIN
         'locale', (SELECT locale FROM core.tenants WHERE id = core.ctx_tenant_id()),
         'branch', (SELECT name FROM core.branches WHERE id = r.branch_id),
         'period', r.period, 'label', app._month_label(r.period), 'status', r.status, 'paidOn', r.paid_on, 'method', r.pay_method,
+            'account', (SELECT name FROM core.money_accounts WHERE id = r.account_id),
         'name', (SELECT full_name FROM core.users WHERE id = s.user_id),
         'roleName', (SELECT ro.name FROM core.users u JOIN core.roles ro ON ro.code = u.role_code WHERE u.id = s.user_id),
         'payType', s.pay_type, 'rate', s.rate::text, 'days', s.days, 'hours', s.hours, 'overtimeHours', s.overtime_hours,

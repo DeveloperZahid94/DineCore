@@ -53,7 +53,7 @@ export function expensesRoutes(db: Database) {
     const key = idempotencyKey(req);
     const b = req.body;
     const doc = await db.tenant(T(req), (q) =>
-      call<{ duplicate: boolean }>(q, 'app.expense_pay', [idParam(req), b.amount, b.method, b.paidOn ?? null, b.note ?? null, key]),
+      call<{ duplicate: boolean }>(q, 'app.expense_pay', [idParam(req), b.amount, b.method ?? null, b.paidOn ?? null, b.note ?? null, key, b.accountId ?? null]),
     );
     res.status(doc.duplicate ? 200 : 201).json(doc);
   });
@@ -96,7 +96,7 @@ export function expensesRoutes(db: Database) {
     const key = idempotencyKey(req);
     const b = req.body;
     res.status(201).json(await db.tenant(T(req), (q) => call(q, 'app.supplier_advance', [
-      idParam(req), b.supplierId, b.amount, b.method, b.paidOn ?? null, b.note ?? null, key,
+      idParam(req), b.supplierId, b.amount, b.method ?? null, b.paidOn ?? null, b.note ?? null, key, b.accountId ?? null,
     ])));
   });
 

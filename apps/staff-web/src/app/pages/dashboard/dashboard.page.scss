@@ -24,10 +24,10 @@ h1 { font-size: var(--dc-text-hero) !important; line-height: 1.02; }
 }
 .hero-top { display: flex; align-items: center; gap: 12px; .label { flex: 1; } }
 .hero-value { font: 600 clamp(2.6rem, 1.8rem + 3.6vw, 4.4rem) / 1 var(--dc-font-display); letter-spacing: -0.03em; font-variant-numeric: tabular-nums;
-  background: linear-gradient(180deg, #fff 30%, #ffd2b0); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  background: var(--dc-heading-warm); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .hero-chips { display: flex; flex-wrap: wrap; gap: 8px;
   span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: var(--dc-text-xs); font-weight: 700;
-    background: rgb(0 0 0 / 0.3); border: 1px solid var(--dc-border); color: var(--dc-text-muted); backdrop-filter: blur(8px); } }
+    background: var(--dc-track); border: 1px solid var(--dc-border); color: var(--dc-text-muted); backdrop-filter: blur(8px); } }
 .hero-spark { position: absolute; left: 0; right: 0; bottom: 0; height: 46%; z-index: 0; opacity: 0.95; }
 
 // ---- kitchen pulse

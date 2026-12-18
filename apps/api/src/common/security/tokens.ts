@@ -27,6 +27,8 @@ export interface AuthContext {
   branchIds: readonly string[];
   /** Signed in with a temporary password: only /auth/change-password is allowed. */
   mustChangePassword: boolean;
+  /** The sign-in this token belongs to (absent on tokens issued before V033). */
+  sessionId?: string;
   /** Epoch seconds. */
   expiresAt: number;
 }
@@ -34,6 +36,8 @@ export interface AuthContext {
 export interface PlatformAuth {
   adminId: string;
   email: string;
+  /** The sign-in (refresh-token family) behind the token: checked on every request. */
+  sessionId: string;
   expiresAt: number;
 }
 
@@ -61,6 +65,7 @@ export class TokenService {
       allb: user.allBranches,
       br: user.branchIds,
       ...(user.mustChangePassword ? { pwc: true } : {}),
+      ...(user.sessionId ? { sid: user.sessionId } : {}),
     })
       .setProtectedHeader({ alg: ALG, typ: 'JWT' })
       .setSubject(user.id)
@@ -88,13 +93,14 @@ export class TokenService {
       allBranches: payload['allb'] === true,
       branchIds: (payload['br'] as string[]) ?? [],
       mustChangePassword: payload['pwc'] === true,
+      ...(typeof payload['sid'] === 'string' ? { sessionId: payload['sid'] } : {}),
       expiresAt: payload.exp ?? 0,
     };
   }
 
   /** Platform-admin tokens use a different audience: they can never be used as staff tokens (or vice versa). */
-  signPlatformToken(admin: { id: string; email: string }): Promise<string> {
-    return new SignJWT({ email: admin.email })
+  signPlatformToken(admin: { id: string; email: string; sessionId: string }): Promise<string> {
+    return new SignJWT({ email: admin.email, sid: admin.sessionId })
       .setProtectedHeader({ alg: ALG, typ: 'JWT' })
       .setSubject(admin.id)
       .setIssuer(ISSUER)
@@ -110,8 +116,9 @@ export class TokenService {
       audience: PLATFORM_AUDIENCE,
       algorithms: [ALG],
     });
-    if (typeof payload.sub !== 'string') throw new Error('Malformed token');
-    return { adminId: payload.sub, email: String(payload['email']), expiresAt: payload.exp ?? 0 };
+    // A token without its sign-in cannot be checked against sign-out: refused.
+    if (typeof payload.sub !== 'string' || typeof payload['sid'] !== 'string') throw new Error('Malformed token');
+    return { adminId: payload.sub, email: String(payload['email']), sessionId: payload['sid'], expiresAt: payload.exp ?? 0 };
   }
 }
 

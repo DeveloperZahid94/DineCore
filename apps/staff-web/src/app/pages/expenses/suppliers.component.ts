@@ -1,3 +1,4 @@
+import { AccountSelectComponent } from '../../core/account-select.component';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -12,7 +13,7 @@ import { METHODS, cleanAmount, methodLabel, type PayMethod, type Supplier, type 
 /** Suppliers with what is owed to them and the advance held, their statement, and advances. */
 @Component({
   selector: 'dc-suppliers',
-  imports: [FormsModule, IconComponent, MoneyPipe, SheetComponent, PagesComponent],
+  imports: [AccountSelectComponent, FormsModule, IconComponent, MoneyPipe, SheetComponent, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './suppliers.component.html',
   styleUrl: './suppliers.component.scss',
@@ -62,6 +63,8 @@ export class SuppliersComponent {
   protected readonly history = paged(() => this.ledger()?.entries, () => this.ledgerFor());
   protected readonly advAmount = signal('');
   protected readonly advMethod = signal<PayMethod>('cash');
+  /** The account the advance was paid from. */
+  protected readonly advAccount = signal('');
   protected readonly advNote = signal('');
   protected readonly advOpen = signal(false);
   protected readonly advBusy = signal(false);
@@ -159,7 +162,7 @@ export class SuppliersComponent {
     const s = this.ledgerFor();
     const amount = cleanAmount(this.advAmount());
     if (!s || !amount || !toMinor(amount) || this.advBusy()) return;
-    const body = { supplierId: s.id, amount, method: this.advMethod(), note: this.advNote().trim() || null };
+    const body = { supplierId: s.id, amount, accountId: this.advAccount() || undefined, method: this.advAccount() ? undefined : this.advMethod(), note: this.advNote().trim() || null };
     const sig = JSON.stringify(body);
     if (!this.advKey || this.advKey.sig !== sig) this.advKey = { key: newIdempotencyKey(), sig };
     this.advBusy.set(true);

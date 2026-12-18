@@ -175,8 +175,8 @@ BEGIN
            must_change_password = true, password_expires_at = p_expires_at,
            failed_login_count = 0, locked_until = NULL
      WHERE id = p_user_id;
-    UPDATE core.refresh_tokens SET revoked_at = now(), revoked_reason = 'password_reset_by_platform'
-     WHERE user_id = p_user_id AND revoked_at IS NULL;
+    -- Signed out everywhere, and open screens are told at once (V033).
+    PERFORM core.end_sessions(p_user_id, 'password_reset');
 
     PERFORM plat._audit_entity('platform.user_password_reset', v_u.tenant_id, 'user', v_u.id,
                                jsonb_build_object('email', v_u.email));
