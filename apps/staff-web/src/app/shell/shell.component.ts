@@ -60,7 +60,7 @@ export class ShellComponent {
 
   private readonly modules = inject(ModulesStore);
   protected readonly visible = computed(() =>
-    NAV.filter((n) => this.modules.has(n.module) && (!n.perms.length || this.auth.canAny(...n.perms))));
+    NAV.filter((n) => this.modules.has(n.module) && (!n.perms.length || this.auth.canAny(...n.perms)) && this.auth.canOpenPage(n.page)));
   protected readonly groups = computed(() =>
     (['Operations', 'Setup', 'Insights'] as const)
       .map((g) => ({ name: g, items: this.visible().filter((n) => n.group === g) }))

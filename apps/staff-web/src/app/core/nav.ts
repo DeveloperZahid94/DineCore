@@ -1,4 +1,5 @@
 import type { IconName } from '@dinecore/ui';
+import { STAFF_PAGES, type StaffPage } from '@dinecore/contracts';
 import type { ModuleCode } from './modules.store';
 
 export interface NavItem {
@@ -10,9 +11,11 @@ export interface NavItem {
   hint: string;
   /** Optional module (plan) the page belongs to; hidden when the plan leaves it out. */
   module?: ModuleCode;
+  /** The page a manager gives or withholds (STAFF_PAGES); none = always there. */
+  page?: StaffPage;
 }
 
-export const NAV: NavItem[] = [
+const ITEMS: NavItem[] = [
   { path: '/dashboard', label: 'Dashboard', icon: 'dashboard', perms: ['report.read'], group: 'Operations', hint: 'Today at a glance', module: 'reports' },
   { path: '/orders', label: 'Orders', icon: 'orders', perms: ['order.read'], group: 'Operations', hint: 'Every order, live' },
   { path: '/kitchen', label: 'Kitchen', icon: 'chef', perms: ['kitchen.operate'], group: 'Operations', hint: 'Kitchen display' },
@@ -30,3 +33,11 @@ export const NAV: NavItem[] = [
   // Everyone (no permission needed).
   { path: '/me', label: 'My dashboard', icon: 'gauge', perms: [], group: 'Insights', hint: 'Your day, rewards, leave, payslips & messages' },
 ];
+
+/** Every menu entry, with the page code that gives or withholds it. */
+export const NAV: NavItem[] = ITEMS.map((n) => ({ ...n, page: STAFF_PAGES.find((p) => p.path === n.path)?.code }));
+
+/** The page code for a URL ("/reports/sales" → reports), if it is one a manager controls. */
+export const pageForUrl = (url: string): StaffPage | undefined =>
+  STAFF_PAGES.find((p) => url === p.path || url.startsWith(p.path + '/') || url.startsWith(p.path + '?'))?.code;
+

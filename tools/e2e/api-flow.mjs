@@ -519,6 +519,44 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
   const again = await http('POST', '/auth/login', { body: { email, password: reset.body.credentials.tempPassword } });
   ok(again.status === 200 && again.body.user.mustChangePassword === true, 'the new temporary password works and must be changed');
 
+  // ---- pages and planned shift (V038): pages narrow the role, enforced by the database
+  {
+    const pemail = `pages-${run}@e2e.test`;
+    const pm = await http('POST', '/staff', { token: owner, body: { email: pemail, fullName: 'Pia Manager', role: 'branch_manager', branchIds: [branchId],
+      access: 'password', pages: ['kitchen', 'orders', 'expenses'], shift: { code: 'night', starts: '20:00', ends: '04:00' } } });
+    const row = (await http('GET', '/staff', { token: owner })).body.items.find((x) => x.id === pm.body.id);
+    ok(pm.status === 201 && JSON.stringify(row?.pages) === '["expenses","kitchen","orders"]' && row?.shift?.code === 'night' && row?.shift?.ends === '04:00',
+      'a manager is added with two pages and a night shift', row);
+    const pin = await http('POST', '/auth/login', { body: { email: pemail, password: pm.body.credentials.tempPassword } });
+    const pcp = await http('POST', '/auth/change-password', { token: pin.body.accessToken, headers: { Origin: ORIGIN, 'X-Dinecore-Client': '1' },
+      body: { currentPassword: pm.body.credentials.tempPassword, newPassword: 'pia-own-password-1' } });
+    const pt2 = pcp.body.accessToken, pu = pcp.body.user;
+    ok(JSON.stringify(pu.pages) === '["expenses","kitchen","orders"]' && pu.permissions.includes('kitchen.operate') && !pu.permissions.includes('report.read')
+      && !pu.permissions.includes('staff.manage'), 'their sign-in carries only what those pages need', pu.permissions);
+    const spent = `/expenses?from=2026-01-01&to=2026-12-31`;
+    ok((await http('GET', `/branches/${branchId}/orders`, { token: pt2 })).status === 200 && (await http('GET', spent, { token: pt2 })).status === 200,
+      'the Orders and Expenses pages work for them');
+    ok((await http('GET', `/branches/${branchId}/dashboard`, { token: pt2 })).status === 403 && (await http('GET', '/staff', { token: pt2 })).status === 403,
+      'pages not given are refused by the API, though the role has them');
+    ok((await http('PUT', `/staff/${pm.body.id}`, { token: owner, body: { version: row.version, fullName: 'Pia Manager', role: 'branch_manager', branchIds: [branchId],
+      status: 'active', pages: ['orders'] } })).status === 400, 'pages and shift are saved together');
+    const fresh = (await http('GET', '/staff', { token: owner })).body.items.find((x) => x.id === pm.body.id);
+    const upd = await http('PUT', `/staff/${pm.body.id}`, { token: owner, body: { version: fresh.version, fullName: 'Pia Manager', role: 'branch_manager',
+      branchIds: [branchId], status: 'active', pages: ['orders', 'dashboard'], shift: null } });
+    ok(upd.status === 200, 'the owner changes their pages and clears the shift', upd.body);
+    const kb = await http('GET', spent, { token: pt2 });
+    ok(kb.status === 403, 'a page taken away (Expenses) stops working at once: the database checks it live', kb.status);
+    const pin2 = await http('POST', '/auth/login', { body: { email: pemail, password: 'pia-own-password-1', replace: true } });
+    ok(JSON.stringify(pin2.body.user?.pages) === '["dashboard","orders"]'
+      && (await http('GET', `/branches/${branchId}/dashboard`, { token: pin2.body.accessToken })).status === 200,
+      'a page given works from their next sign-in or token refresh');
+    ok((await http('POST', '/staff', { token: owner, body: { email: `bad-${run}@e2e.test`, fullName: 'Bad', role: 'waiter', branchIds: [branchId], pages: ['root'] } })).status === 400
+      && (await http('POST', '/staff', { token: owner, body: { email: `bad2-${run}@e2e.test`, fullName: 'Bad', role: 'waiter', branchIds: [branchId],
+        shift: { code: 'night', starts: '20:00', ends: '20:00' } } })).status === 400, 'unknown pages and a zero-length shift are refused');
+    ok((await http('PUT', `/staff/${pm.body.id}`, { token: b, body: { version: 99, fullName: 'X', role: 'waiter', branchIds: [], status: 'active', pages: [], shift: null } })).status === 404,
+      'another restaurant cannot change them');
+  }
+
   const invited = await http('POST', '/staff', { token: owner, body: { email: `late-${run}@e2e.test`, fullName: 'Late Joiner', role: 'waiter', branchIds: [branchId] } });
   const act = await http('POST', `/staff/${invited.body.id}/reset-password`, { token: owner, body: { sendEmail: false } });
   ok(act.status === 200 && (await http('GET', '/staff', { token: owner })).body.items.find((x) => x.id === invited.body.id)?.status === 'active',

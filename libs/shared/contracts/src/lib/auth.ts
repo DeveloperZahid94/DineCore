@@ -69,6 +69,8 @@ export const sessionUserSchema = z.object({
   sessionId: z.uuid().nullable().default(null),
   /** Sign out after this many minutes without use; null = never. Set by the restaurant. */
   idleMinutes: z.number().int().positive().nullable().default(null),
+  /** Menu pages chosen for them (STAFF_PAGES codes); null = all their role allows. */
+  pages: z.array(z.string()).nullable().default(null),
 });
 export type SessionUser = z.infer<typeof sessionUserSchema>;
 

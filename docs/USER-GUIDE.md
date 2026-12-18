@@ -250,6 +250,8 @@ The financial year starts in July for PKR and BDT, in April for INR and GBP, and
 6. **Staff:** choose **Add staff**, then how the person gets in:
    - **Email an invitation:** they open the link and choose their own password. Invitation emails appear at http://localhost:8026; in development the link is also shown on screen.
    - **Give a temporary password now:** they can sign in straight away. The password is shown once, with buttons to copy it or copy a ready-made message. Tick **Also email it to them** to send it as well. They must choose their own password the first time they sign in. The temporary password stops working after 3 days.
+   - **Pages they can open:** a new person starts with **My dashboard** only. Tick the pages they need, for example **Kitchen** for a chef, or **Floor** and **Orders** for a waiter. **All this role can use** ticks everything at once. Pages the role can't use are greyed out: the role is the limit, and pages narrow it. DineCore enforces this on the server, not only in the menu. Taking a page away works at once. A page you add shows in their menu from their next sign-in, or within about 15 minutes. People added before this option keep everything their role allows until you change their pages.
+   - **Shift:** pick **Morning**, **Afternoon**, **Evening**, **Night**, **Day**, **Day & night** or **Custom**. Each one suggests times you can change. An end earlier than the start runs past midnight. The shift shows on the staff list. Clocking in and out still happens with **Start shift**.
 
 Your new restaurant starts on a 30-day trial plan (1 branch, 15 tables, 10 staff). The platform admin can change plans.
 

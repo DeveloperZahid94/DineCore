@@ -56,6 +56,8 @@
                 <span class="dc-badge">{{ s.roleName }}</span>
                 @if (s.onShift) { <span class="dc-badge dc-badge--brand on-shift"><span class="dot" aria-hidden="true"></span>On shift</span> }
                 @if (s.capacity) { <span class="dc-faint tables-at-once"><dc-icon name="grid" [size]="12" />{{ s.capacity }} table{{ s.capacity === 1 ? '' : 's' }} at once</span> }
+                @if (s.shift) { <span class="dc-faint shift-time"><dc-icon name="hourglass" [size]="12" />{{ shiftLabel(s.shift) }}</span> }
+                @if (s.role !== 'owner') { <span class="dc-faint pages-line" [title]="'Pages: ' + pageSummary(s)">Pages: {{ pageSummary(s) }}</span> }
                 <span class="dc-faint branches">
                   @if (!s.branchIds.length) { All branches } @else {
                     @for (b of s.branchIds; track b; let last = $last) { {{ branchName().get(b) ?? 'Other branch' }}{{ last ? '' : ', ' }} }
@@ -155,12 +157,45 @@
                    [placeholder]="'Default: ' + roleDefaultTables(draft.role)" [(ngModel)]="draft.maxTables" />
             <small>How many tables they serve at the same time while on shift. Empty = role default ({{ roleDefaultTables(draft.role) ? roleDefaultTables(draft.role) + ' for waiters' : 'no tables for this role' }}); 0 = never given tables.</small>
           </label>
+          <fieldset class="page-pick">
+            <legend>Pages they can open</legend>
+            <p class="dc-faint hint">My dashboard is always there. Tick the rest. A page their role can’t use stays off.</p>
+            <div class="chips">
+              <label class="chip always"><input type="checkbox" checked disabled /><dc-icon name="gauge" [size]="15" />My dashboard</label>
+              @for (n of pageChoices(); track n.path) {
+                <label class="chip" [class.off]="!roleAllows(draft.role, n.page)" [title]="roleAllows(draft.role, n.page) ? n.hint : 'Not with this role'">
+                  <input type="checkbox" [checked]="hasPage(n.page) && roleAllows(draft.role, n.page)" [disabled]="!roleAllows(draft.role, n.page)"
+                         (change)="togglePage(n.page)" /><dc-icon [name]="n.icon" [size]="15" />{{ n.label }}</label>
+              }
+            </div>
+            <div class="page-all">
+              <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="allPages(true)">All this role can use</button>
+              <button type="button" class="dc-btn dc-btn--ghost dc-btn--sm" (click)="allPages(false)">None</button>
+            </div>
+          </fieldset>
           @if (e !== 'new' && e.status !== 'invited') {
             <label class="dc-check"><input type="checkbox" name="status" [ngModel]="draft.status === 'active'" (ngModelChange)="draft.status = $event ? 'active' : 'disabled'" /> Can sign in</label>
           }
         } @else {
-          <p class="dc-faint">You can’t change your own role or branches. Ask another owner or admin.</p>
+          <p class="dc-faint">You can’t change your own role, branches or pages. Ask another owner or admin.</p>
         }
+        <fieldset class="shift-pick">
+          <legend>Shift</legend>
+          <label class="dc-field"><span class="dc-sr-only">Shift</span>
+            <select class="dc-select" name="shiftCode" [ngModel]="draft.shiftCode" (ngModelChange)="pickShift($event)">
+              <option value="">Not set</option>
+              @for (x of shifts; track x.code) { <option [value]="x.code">{{ x.label }}{{ x.code === 'custom' ? '' : ' (' + x.starts + '–' + x.ends + ')' }}</option> }
+            </select>
+          </label>
+          @if (draft.shiftCode) {
+            <div class="times">
+              <label class="dc-field"><span>Starts</span><input class="dc-input" type="time" name="shiftStarts" required [(ngModel)]="draft.shiftStarts" /></label>
+              <label class="dc-field"><span>Ends</span><input class="dc-input" type="time" name="shiftEnds" required [(ngModel)]="draft.shiftEnds" /></label>
+            </div>
+            <small class="dc-faint">An end earlier than the start runs past midnight.</small>
+          }
+          @if (errors()['shift.ends'] || errors()['shift']) { <span class="dc-error">{{ errors()['shift.ends'] || errors()['shift'] }}</span> }
+        </fieldset>
         <div class="actions"><button type="button" class="dc-btn" (click)="editing.set(null)">Cancel</button>
           <button type="submit" class="dc-btn dc-btn--primary" [disabled]="saving()"><dc-icon [name]="e === 'new' ? 'send' : 'save'" [size]="16" />{{ saving() ? 'Saving…' : e !== 'new' ? 'Save' : draft.access === 'password' ? 'Create sign-in' : 'Send invitation' }}</button></div>
       </form>

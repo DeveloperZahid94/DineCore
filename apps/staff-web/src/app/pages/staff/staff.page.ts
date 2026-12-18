@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
-import { staffInviteSchema, type TemporaryCredentials } from '@dinecore/contracts';
+import { SHIFTS, shiftLabel, staffInviteSchema, type ShiftCode, type StaffPage as PageCode, type StaffShift, type TemporaryCredentials } from '@dinecore/contracts';
 import { IconComponent, PagerComponent, RevealDirective, SheetComponent, PAGE_SIZE } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, ToastService, errorCode, errorMessage, fieldErrors } from '@dinecore/web-core';
 import { ConfirmComponent } from '../dashboard/shared/confirm.component';
@@ -11,6 +11,8 @@ import { StaffShiftsComponent } from './staff-shifts.component';
 import { StaffPerformanceComponent } from './staff-performance.component';
 import { StaffMessagesComponent } from './staff-messages.component';
 import { StaffCredentialsComponent } from './staff-credentials.component';
+import { NAV } from '../../core/nav';
+import { ModulesStore } from '../../core/modules.store';
 
 interface StaffMember {
   id: string; email: string; fullName: string; phone: string | null; role: string; roleName: string; rank: number;
@@ -19,6 +21,9 @@ interface StaffMember {
   maxTables: number | null; capacity: number; onShift: boolean;
   /** Signs in with a temporary password and must choose their own. */
   temporaryPassword?: boolean;
+  /** Pages they can open (null = all their role allows) and their planned shift. */
+  pages: PageCode[] | null;
+  shift: StaffShift | null;
 }
 interface Issued { name: string; credentials: TemporaryCredentials; emailed: boolean }
 interface IssuedResponse { id: string; credentials: TemporaryCredentials; emailed: boolean }
@@ -27,6 +32,7 @@ interface Role { code: string; name: string; description: string; rank: number; 
 interface Draft {
   email: string; fullName: string; phone: string; role: string; branchIds: string[]; status: 'active' | 'disabled'; maxTables: string;
   access: 'invite' | 'password'; sendEmail: boolean;
+  pages: PageCode[]; shiftCode: ShiftCode | ''; shiftStarts: string; shiftEnds: string;
 }
 
 @Component({
@@ -42,7 +48,12 @@ export class StaffPage {
   protected readonly auth = inject(AuthStore);
   protected readonly branches = inject(BranchStore);
   private readonly toast = inject(ToastService);
+  private readonly modules = inject(ModulesStore);
   protected readonly relativeTime = relativeTime;
+  protected readonly shifts = SHIFTS;
+  protected readonly shiftLabel = shiftLabel;
+  /** Pages a manager can give, in menu order (those the restaurant's plan includes). */
+  protected readonly pageChoices = computed(() => NAV.filter((n) => n.page && this.modules.has(n.module)));
 
   protected readonly staff = signal<StaffMember[] | null>(null);
   protected readonly roles = signal<Role[]>([]);
@@ -103,7 +114,9 @@ export class StaffPage {
 
   private blank(): Draft {
     const current = this.branches.currentId();
-    return { email: '', fullName: '', phone: '', role: 'waiter', branchIds: current ? [current] : [], status: 'active', maxTables: '', access: 'invite', sendEmail: false };
+    return { email: '', fullName: '', phone: '', role: 'waiter', branchIds: current ? [current] : [], status: 'active', maxTables: '', access: 'invite', sendEmail: false,
+             // New people start with "My dashboard" only; the manager gives the rest.
+             pages: [], shiftCode: '', shiftStarts: '', shiftEnds: '' };
   }
 
   async load() {
@@ -138,9 +151,61 @@ export class StaffPage {
     this.draft = s === 'new'
       ? this.blank()
       : { email: s.email, fullName: s.fullName, phone: s.phone ?? '', role: s.role, branchIds: [...s.branchIds], status: s.status === 'disabled' ? 'disabled' : 'active',
-          maxTables: s.maxTables == null ? '' : String(s.maxTables), access: 'invite', sendEmail: false };
+          maxTables: s.maxTables == null ? '' : String(s.maxTables), access: 'invite', sendEmail: false,
+          // Chosen before pages existed (null): show everything the role allows, ticked.
+          pages: s.pages ? [...s.pages] : this.rolePages(s.role),
+          shiftCode: s.shift?.code ?? '', shiftStarts: s.shift?.starts ?? '', shiftEnds: s.shift?.ends ?? '' };
     if (s === 'new' && !this.assignable().some((r) => r.code === this.draft.role)) this.draft.role = this.assignable().at(-1)?.code ?? '';
     this.editing.set(s);
+  }
+
+  /** Can this role use the page at all? (Pages only narrow the role.) */
+  protected roleAllows(role: string, page: PageCode | undefined): boolean {
+    const n = NAV.find((x) => x.page === page);
+    const perms = this.roles().find((r) => r.code === role)?.permissions ?? [];
+    return !!n && (!n.perms.length || n.perms.some((p) => perms.includes(p)));
+  }
+
+  private rolePages(role: string): PageCode[] {
+    return this.pageChoices().filter((n) => this.roleAllows(role, n.page)).map((n) => n.page as PageCode);
+  }
+
+  protected hasPage(page: PageCode | undefined) {
+    return !!page && this.draft.pages.includes(page);
+  }
+
+  protected togglePage(page: PageCode | undefined) {
+    if (!page) return;
+    const i = this.draft.pages.indexOf(page);
+    if (i >= 0) this.draft.pages.splice(i, 1);
+    else this.draft.pages.push(page);
+  }
+
+  protected allPages(on: boolean) {
+    this.draft.pages = on ? this.rolePages(this.draft.role) : [];
+  }
+
+  /** Picking a shift suggests its usual times; the manager can change them. */
+  protected pickShift(code: ShiftCode | '') {
+    this.draft.shiftCode = code;
+    const preset = SHIFTS.find((x) => x.code === code);
+    this.draft.shiftStarts = preset?.starts ?? '';
+    this.draft.shiftEnds = preset?.ends ?? '';
+  }
+
+  /** What is saved: pages the role can use (others never count), and the shift or null. */
+  private access(role: string): { pages: PageCode[]; shift: StaffShift | null } {
+    const d = this.draft;
+    return {
+      pages: d.pages.filter((p) => this.roleAllows(role, p)),
+      shift: d.shiftCode ? { code: d.shiftCode, starts: d.shiftStarts, ends: d.shiftEnds } : null,
+    };
+  }
+
+  protected pageSummary(s: StaffMember): string {
+    if (!s.pages) return 'All pages for this role';
+    const names = s.pages.map((p) => NAV.find((n) => n.page === p)?.label ?? p);
+    return names.length ? names.join(', ') : 'My dashboard only';
   }
 
   protected toggleBranch(id: string) {
@@ -168,7 +233,8 @@ export class StaffPage {
     try {
       if (target === 'new') {
         const parsed = staffInviteSchema.safeParse({ email: this.draft.email, fullName: this.draft.fullName, role: this.draft.role, branchIds: this.draft.branchIds,
-          maxTables: this.maxTables(), access: this.draft.access, sendEmail: this.draft.access === 'password' && this.draft.sendEmail });
+          maxTables: this.maxTables(), access: this.draft.access, sendEmail: this.draft.access === 'password' && this.draft.sendEmail,
+          ...this.access(this.draft.role) });
         if (!parsed.success) {
           this.errors.set(Object.fromEntries(parsed.error.issues.map((i) => [i.path.join('.'), i.message])));
           return;
@@ -192,6 +258,8 @@ export class StaffPage {
           branchIds: target.isSelf ? target.branchIds : this.draft.branchIds,
           status: target.isSelf ? (target.status === 'disabled' ? 'disabled' : 'active') : this.draft.status,
           maxTables: this.maxTables(),
+          // Your own pages are not yours to change (the database keeps them); your shift is.
+          ...(target.isSelf ? { pages: target.pages, shift: this.access(target.role).shift } : this.access(this.draft.role)),
         }));
         this.toast.success('Saved');
         this.editing.set(null);

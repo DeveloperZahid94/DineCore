@@ -16,6 +16,7 @@ import {
   menuItemUpdateSchema,
   staffInviteSchema,
   staffUpdateSchema,
+  type StaffShift,
   stationSchema,
   stationUpdateSchema,
   tableCreateSchema,
@@ -163,6 +164,10 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     return { id: who.userId, credentials: { email: who.email, tempPassword, expiresAt: expiresAt.toISOString(), loginUrl }, emailed };
   };
 
+  // Pages they can open and their planned shift (V038, app.staff_set_access).
+  const setAccess = (q: Parameters<typeof call>[0], userId: string, pages: string[] | null, shift: StaffShift | null) =>
+    call<number>(q, 'app.staff_set_access', [userId, pages, shift?.code ?? null, shift?.starts ?? null, shift?.ends ?? null]);
+
   r.post('/staff', requirePermission('staff.manage'), validateBody(staffInviteSchema), async (req, res) => {
     const b = req.body;
     if (b.access === 'password') {
@@ -170,6 +175,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
         db.tenant(T(req), async (q) => {
           const r = await call<StaffNotice>(q, 'app.staff_create', [b.email, b.fullName, b.role, b.branchIds, hash, expiresAt]);
           if (b.maxTables != null) await call(q, 'app.staff_set_capacity', [r.userId, b.maxTables]);
+          await setAccess(q, r.userId, b.pages, b.shift ?? null);
           return r;
         }),
       );
@@ -183,6 +189,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
         b.email, b.fullName, b.role, b.branchIds, invite.hash, new Date(Date.now() + INVITE_TTL_MS),
       ]);
       if (b.maxTables != null) await call(q, 'app.staff_set_capacity', [r.userId, b.maxTables]);
+      await setAccess(q, r.userId, b.pages, b.shift ?? null);
       return r;
     });
     const url = `${staffAppUrl}/invite?token=${invite.token}`;
@@ -219,8 +226,9 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     const b = req.body;
     const v = await db.tenant(T(req), async (q) => {
       const version = await call<number>(q, 'app.staff_update', [idParam(req), b.version, b.fullName, b.phone ?? null, b.role, b.branchIds, b.status]);
-      // The table limit is its own step (same transaction); it returns the latest version.
-      return b.maxTables !== undefined ? call<number>(q, 'app.staff_set_capacity', [idParam(req), b.maxTables]) : version;
+      // The table limit, and the pages and shift, are their own steps (same transaction); each returns the latest version.
+      const latest = b.maxTables !== undefined ? await call<number>(q, 'app.staff_set_capacity', [idParam(req), b.maxTables]) : version;
+      return b.pages !== undefined ? setAccess(q, idParam(req), b.pages, b.shift ?? null) : latest;
     });
     res.json({ version: v });
   });

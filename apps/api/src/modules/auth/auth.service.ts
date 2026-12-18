@@ -37,6 +37,7 @@ interface ClaimsRow {
   must_change_password: boolean | null;
   session_id: string | null;
   idle_minutes: number | null;
+  pages: string[] | null;
 }
 
 const toSessionUser = (r: ClaimsRow): SessionUser =>
@@ -54,6 +55,7 @@ const toSessionUser = (r: ClaimsRow): SessionUser =>
     mustChangePassword: r.must_change_password === true,
     sessionId: r.session_id ?? null,
     idleMinutes: r.idle_minutes ?? null,
+    pages: r.pages ?? null,
   });
 
 /** 409 naming the other device (only ever sent after the right password). */

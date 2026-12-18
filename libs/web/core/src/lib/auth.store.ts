@@ -56,6 +56,15 @@ export class AuthStore {
     return permissions.some((p) => this.can(p));
   }
 
+  /**
+   * May this person open the menu page (a STAFF_PAGES code)? Managers choose the pages;
+   * null = all their role allows. Pages without a code ("My dashboard") are always open.
+   */
+  canOpenPage(page: string | undefined): boolean {
+    const pages = this.user()?.pages;
+    return !page || pages == null || pages.includes(page);
+  }
+
   /** Called once at startup: restores a session from the refresh cookie if there is one. */
   async init(): Promise<void> {
     await this.refresh();

@@ -124,7 +124,11 @@ BEGIN
                    'isSelf', u.id = core.ctx_user_id(),
                    'temporaryPassword', u.must_change_password,
                    'maxTables', u.max_tables, 'capacity', core.waiter_capacity(u.role_code, u.max_tables),
-                   'onShift', EXISTS (SELECT 1 FROM core.staff_shifts sh WHERE sh.user_id = u.id AND sh.ended_at IS NULL))
+                   'onShift', EXISTS (SELECT 1 FROM core.staff_shifts sh WHERE sh.user_id = u.id AND sh.ended_at IS NULL),
+                   -- V038: pages they can open (null = all their role allows) and their planned shift.
+                   'pages', to_jsonb(u.pages),
+                   'shift', CASE WHEN u.shift_code IS NOT NULL THEN jsonb_build_object(
+                                'code', u.shift_code, 'starts', to_char(u.shift_starts, 'HH24:MI'), 'ends', to_char(u.shift_ends, 'HH24:MI')) END)
                ORDER BY r.rank, u.full_name)
         FROM core.users u JOIN core.roles r ON r.code = u.role_code
         WHERE u.archived_at IS NULL
@@ -378,6 +382,61 @@ BEGIN
     END IF;
     PERFORM core.audit('staff.updated', 'user', p_user_id,
                        jsonb_build_object('role', p_role, 'status', p_status, 'branches', p_branch_ids));
+    RETURN v_version;
+END $$;
+
+-- Which pages someone can open and the shift they normally work (V038). Its own step
+-- after staff_create / staff_invite / staff_update, in the same transaction (like
+-- staff_set_capacity); returns the record's latest version.
+--   p_pages  page codes (core.page_allows); NULL = everything their role allows.
+--            Pages never add to the role: the role stays the ceiling.
+--   p_shift_code NULL clears the shift; otherwise its start and end are required
+--            (an end before the start runs past midnight).
+-- Your own pages cannot be changed here (only your shift).
+CREATE OR REPLACE FUNCTION app.staff_set_access(
+    p_user_id      uuid,
+    p_pages        text[],
+    p_shift_code   text,
+    p_shift_starts time,
+    p_shift_ends   time
+)
+RETURNS int
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE v_user core.users; v_pages text[]; v_version int;
+BEGIN
+    PERFORM core.assert_permission('staff.manage');
+    IF p_user_id = core.ctx_user_id() THEN
+        SELECT * INTO v_user FROM core.users WHERE id = p_user_id;
+        v_pages := v_user.pages;
+    ELSE
+        v_user := app._assert_can_manage_user(p_user_id);
+        IF p_pages IS NOT NULL THEN
+            IF EXISTS (SELECT 1 FROM unnest(p_pages) p WHERE NOT (p = ANY (ARRAY['dashboard', 'orders', 'kitchen', 'floor', 'cashier', 'bills',
+                         'expenses', 'menu', 'tables', 'staff', 'payroll', 'settings', 'reports', 'audit']))) THEN
+                RAISE EXCEPTION 'Unknown page' USING ERRCODE = 'DC400', HINT = 'pages';
+            END IF;
+            SELECT coalesce(array_agg(DISTINCT p ORDER BY p), '{}') INTO v_pages FROM unnest(p_pages) p;
+        END IF;
+    END IF;
+    IF (p_shift_code IS NULL) <> (p_shift_starts IS NULL) OR (p_shift_code IS NULL) <> (p_shift_ends IS NULL) THEN
+        RAISE EXCEPTION 'A shift needs a start and an end time' USING ERRCODE = 'DC400', HINT = 'shift';
+    END IF;
+    IF p_shift_code IS NOT NULL AND p_shift_code NOT IN ('morning', 'afternoon', 'evening', 'night', 'day', 'day_night', 'custom') THEN
+        RAISE EXCEPTION 'Unknown shift' USING ERRCODE = 'DC400', HINT = 'shift';
+    END IF;
+    IF v_user.pages IS NOT DISTINCT FROM v_pages AND v_user.shift_code IS NOT DISTINCT FROM p_shift_code
+       AND v_user.shift_starts IS NOT DISTINCT FROM p_shift_starts AND v_user.shift_ends IS NOT DISTINCT FROM p_shift_ends THEN
+        RETURN v_user.version;
+    END IF;
+    UPDATE core.users
+       SET pages = v_pages, shift_code = p_shift_code, shift_starts = p_shift_starts, shift_ends = p_shift_ends
+     WHERE id = p_user_id
+    RETURNING version INTO v_version;
+    PERFORM core.audit('staff.access_set', 'user', p_user_id, jsonb_build_object(
+        'pages', to_jsonb(v_pages), 'shift', p_shift_code,
+        'starts', to_char(p_shift_starts, 'HH24:MI'), 'ends', to_char(p_shift_ends, 'HH24:MI')));
     RETURN v_version;
 END $$;
 

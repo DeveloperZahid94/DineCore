@@ -7,6 +7,40 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
+-- The menu pages a person can be given (V038, core.users.pages), and what each one
+-- needs. Pages only narrow the role: a permission counts when the role has it AND
+-- (pages is NULL, or it is always kept, or a chosen page needs it). Pages that share
+-- a permission (Dashboard, Bills and Reports all read the figures) share it here
+-- too; the app's menu hides the pages that were not chosen.
+-- Keep in step with STAFF_PAGES in libs/shared/contracts.
+CREATE OR REPLACE FUNCTION core.page_allows(p_pages text[], p_code text) RETURNS boolean
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT p_pages IS NULL
+        -- Always kept: which branches they work at, reading the menu, the AI helpers.
+        OR p_code IN ('branch.read', 'branch.all', 'menu.read', 'ai.use')
+        OR EXISTS (
+            SELECT 1 FROM (VALUES
+                ('dashboard', ARRAY['report.read']),
+                ('orders',    ARRAY['order.read', 'order.manage', 'order.cancel', 'table.read', 'service.operate']),
+                ('kitchen',   ARRAY['kitchen.operate', 'order.read']),
+                ('floor',     ARRAY['service.operate', 'service.assign', 'table.read', 'table.move', 'reservation.manage',
+                                    'order.read', 'order.manage', 'order.cancel', 'staff.read']),
+                ('cashier',   ARRAY['payment.record', 'payment.reverse', 'bill.manage', 'order.read', 'table.read']),
+                ('bills',     ARRAY['payment.record', 'payment.reverse', 'bill.manage', 'report.read']),
+                ('expenses',  ARRAY['expense.read', 'expense.manage']),
+                ('menu',      ARRAY['menu.manage', 'kitchen.manage']),
+                ('tables',    ARRAY['table.read', 'table.manage', 'table.move']),
+                ('staff',     ARRAY['staff.read', 'staff.manage', 'service.assign']),
+                ('payroll',   ARRAY['payroll.manage', 'staff.read', 'expense.read']),
+                ('settings',  ARRAY['tenant.manage', 'branch.manage', 'kitchen.manage']),
+                ('reports',   ARRAY['report.read', 'expense.read']),
+                ('audit',     ARRAY['audit.read'])
+            ) m(page, perms)
+            WHERE m.page = ANY (p_pages) AND p_code = ANY (m.perms))
+$$;
+
 -- Does the current user hold a permission (and is its module on)?
 CREATE OR REPLACE FUNCTION core.has_permission(p_code text) RETURNS boolean
 LANGUAGE sql STABLE
@@ -21,6 +55,8 @@ AS $$
           AND u.status = 'active'
           AND u.archived_at IS NULL
           AND rp.permission_code = p_code
+          -- ...narrowed to the pages chosen for them (V038).
+          AND core.page_allows(u.pages, p_code)
     )
     -- ...and the module that owns it (if any) is on for this restaurant (R__09).
     AND core.tenant_permission_on(core.ctx_tenant_id(), p_code)

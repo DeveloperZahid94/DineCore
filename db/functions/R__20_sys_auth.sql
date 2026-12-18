@@ -88,14 +88,16 @@ AS $$
     SELECT u.id, u.tenant_id, u.email::text, u.full_name, u.role_code,
            -- Permissions of modules that are off for this restaurant are left out (R__09).
            coalesce(array_agg(DISTINCT rp.permission_code)
-                    FILTER (WHERE rp.permission_code IS NOT NULL AND core.tenant_permission_on(u.tenant_id, rp.permission_code)), '{}'),
+                    FILTER (WHERE rp.permission_code IS NOT NULL AND core.tenant_permission_on(u.tenant_id, rp.permission_code)
+                              -- ...and to the pages chosen for them (V038, R__10).
+                              AND core.page_allows(u.pages, rp.permission_code)), '{}'),
            bool_or(rp.permission_code = 'branch.all') IS TRUE,
            coalesce((SELECT array_agg(a.branch_id ORDER BY a.branch_id)
                      FROM core.user_branch_assignments a
                      JOIN core.branches b ON b.id = a.branch_id AND b.archived_at IS NULL
                      WHERE a.user_id = u.id), '{}'),
            t.name, t.status, u.must_change_password,
-           p_session_id, core.idle_minutes(t.settings)
+           p_session_id, core.idle_minutes(t.settings), u.pages
     FROM core.users u
     JOIN core.tenants t ON t.id = u.tenant_id
     LEFT JOIN core.role_permissions rp ON rp.role_code = u.role_code

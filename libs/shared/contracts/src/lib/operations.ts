@@ -10,6 +10,54 @@ const percent = z.number().min(0).max(100);
 
 // ---------------------------------------------------------------- staff
 export const ROLE_CODES = ['admin', 'branch_manager', 'kitchen_manager', 'cashier', 'waiter', 'chef', 'auditor'] as const;
+
+/**
+ * Menu pages a manager can give someone (V038). "My dashboard" is always there.
+ * Pages only narrow the role: the database (core.page_allows) refuses anything the
+ * role lacks, and anything a page not chosen would need. Keep in step with it.
+ */
+export const STAFF_PAGES = [
+  { code: 'dashboard', label: 'Dashboard', path: '/dashboard' },
+  { code: 'orders', label: 'Orders', path: '/orders' },
+  { code: 'kitchen', label: 'Kitchen', path: '/kitchen' },
+  { code: 'floor', label: 'Floor', path: '/waiter' },
+  { code: 'cashier', label: 'Cashier', path: '/cashier' },
+  { code: 'bills', label: 'Bills', path: '/bills' },
+  { code: 'expenses', label: 'Expenses', path: '/expenses' },
+  { code: 'menu', label: 'Menu', path: '/menu' },
+  { code: 'tables', label: 'Tables & QR', path: '/tables' },
+  { code: 'staff', label: 'Staff', path: '/staff' },
+  { code: 'payroll', label: 'Payroll', path: '/payroll' },
+  { code: 'settings', label: 'Settings', path: '/settings' },
+  { code: 'reports', label: 'Reports', path: '/reports' },
+  { code: 'audit', label: 'Audit log', path: '/audit' },
+] as const;
+export type StaffPage = (typeof STAFF_PAGES)[number]['code'];
+const PAGE_CODES = STAFF_PAGES.map((p) => p.code) as [StaffPage, ...StaffPage[]];
+/** null = everything the role allows (people added before pages existed). */
+export const staffPagesSchema = z.array(z.enum(PAGE_CODES)).max(STAFF_PAGES.length).nullable();
+
+/** The shift someone normally works; times are suggestions the manager can change. */
+export const SHIFTS = [
+  { code: 'morning', label: 'Morning', starts: '07:00', ends: '15:00' },
+  { code: 'afternoon', label: 'Afternoon', starts: '12:00', ends: '20:00' },
+  { code: 'evening', label: 'Evening', starts: '16:00', ends: '00:00' },
+  { code: 'night', label: 'Night', starts: '20:00', ends: '04:00' },
+  { code: 'day', label: 'Day', starts: '09:00', ends: '21:00' },
+  { code: 'day_night', label: 'Day & night', starts: '09:00', ends: '03:00' },
+  { code: 'custom', label: 'Custom', starts: '10:00', ends: '18:00' },
+] as const;
+export type ShiftCode = (typeof SHIFTS)[number]['code'];
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 09:00');
+export const staffShiftSchema = z.object({
+  code: z.enum(SHIFTS.map((x) => x.code) as [ShiftCode, ...ShiftCode[]]),
+  starts: clock,
+  ends: clock,
+}).refine((x) => x.starts !== x.ends, { message: 'The shift must end at a different time', path: ['ends'] });
+export type StaffShift = z.infer<typeof staffShiftSchema>;
+/** "Night · 20:00–04:00" */
+export const shiftLabel = (s: StaffShift | null | undefined): string =>
+  s ? `${SHIFTS.find((x) => x.code === s.code)?.label ?? s.code} · ${s.starts}–${s.ends}` : '';
 export const staffInviteSchema = z.object({
   email: emailSchema,
   fullName: name(120),
@@ -21,6 +69,9 @@ export const staffInviteSchema = z.object({
   access: z.enum(['invite', 'password']).default('invite'),
   /** With access 'password': also email the temporary password to them. */
   sendEmail: z.boolean().default(false),
+  /** Pages they can open besides "My dashboard"; omitted = all the role allows. The form starts with none ticked. */
+  pages: staffPagesSchema.default(null),
+  shift: staffShiftSchema.nullish(),
 });
 export type StaffInvite = z.infer<typeof staffInviteSchema>;
 
@@ -41,7 +92,10 @@ export const staffUpdateSchema = z.object({
   status: z.enum(['active', 'disabled']),
   /** Omit to keep; null = role default. */
   maxTables: z.number().int().min(0).max(50).nullish(),
-});
+  /** Pages and shift are saved together: send both, or neither to keep them. */
+  pages: staffPagesSchema.optional(),
+  shift: staffShiftSchema.nullable().optional(),
+}).refine((x) => (x.pages === undefined) === (x.shift === undefined), { message: 'Send pages and shift together', path: ['pages'] });
 export type StaffUpdate = z.infer<typeof staffUpdateSchema>;
 
 export const acceptInviteSchema = z.object({ token: z.string().min(20).max(200), password: passwordSchema });
