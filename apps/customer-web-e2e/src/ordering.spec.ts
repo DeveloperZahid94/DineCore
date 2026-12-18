@@ -19,7 +19,7 @@ test.describe('customer ordering (demo menu)', () => {
     await expect(cards).toHaveCount(12);
     const all = 12;
     await page.getByRole('button', { name: 'Veg', exact: true }).click();
-    await expect(page.getByRole('status')).toContainText('matching');
+    await expect(page.getByRole('main').getByRole('status')).toContainText('matching');
     await expect.poll(() => cards.count()).toBeLessThan(all);
     await expect.poll(() => cards.count()).toBeGreaterThan(0);
     await page.getByRole('button', { name: 'Show all' }).click();
@@ -38,7 +38,7 @@ test.describe('customer ordering (demo menu)', () => {
     await expect.poll(() => cards.count()).toBeGreaterThan(0);
     for (const text of await cards.allInnerTexts()) expect(text.toLowerCase()).toContain('burger');
     await page.getByPlaceholder(/Search or ask AI/).fill('zzzz');
-    await expect(page.getByRole('status')).toContainText('Nothing matches');
+    await expect(page.getByRole('main').getByRole('status')).toContainText('Nothing matches');
     await page.getByRole('button', { name: 'Clear search' }).click();
     await expect(cards).toHaveCount(12);
   });
