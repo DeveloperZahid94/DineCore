@@ -1,9 +1,12 @@
 -- =============================================================================
 -- Messages, pausing a restaurant and maintenance mode (V030).
 -- Repeatable. Run as dinecore_owner.
---   plat.notices_overview   current, planned and past messages (paged), restaurants
+--   plat.notices_overview   messages in force and planned (paged), restaurants
 --   plat.notice_create      a message, with an optional moment when service stops
---   plat.notice_end         switch it off now
+--   plat.notice_end         switch it off now: the message is deleted
+-- Messages are not kept once they are over: removing one deletes it, and those that
+-- ended by themselves (their end time, or "until paid") are deleted the next time
+-- the list is read or a message is written. The audit log keeps the record.
 --   sys.notices_active      everything in force now; the API caches it and decides
 -- The database enforces a stop itself: core.service_stopped (R__09) is checked
 -- whenever a guest joins a table or anyone places an order.
@@ -27,18 +30,28 @@ AS $$
 $$;
 REVOKE EXECUTE ON FUNCTION plat._notice_doc(core.platform_notices) FROM dinecore_app;
 
+-- Deletes messages that are over. cancelled_at only survives from before this rule.
+CREATE OR REPLACE FUNCTION plat._notices_purge() RETURNS void
+LANGUAGE sql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    DELETE FROM core.platform_notices WHERE cancelled_at IS NOT NULL OR ends_at <= now()
+$$;
+REVOKE EXECUTE ON FUNCTION plat._notices_purge() FROM PUBLIC, dinecore_app;
+
 CREATE OR REPLACE FUNCTION plat.notices_overview(p_limit int, p_offset int) RETURNS jsonb
-LANGUAGE plpgsql STABLE SECURITY DEFINER
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
     PERFORM plat._require_admin();
+    PERFORM plat._notices_purge();
     RETURN jsonb_build_object(
         'total', (SELECT count(*) FROM core.platform_notices),
-        -- In force first, then planned, then past.
+        -- In force first, then planned.
         'items', (SELECT coalesce(jsonb_agg(d), '[]') FROM (
             SELECT plat._notice_doc(n) AS d FROM core.platform_notices n
-             ORDER BY (n.cancelled_at IS NOT NULL OR coalesce(n.ends_at <= now(), false)), n.created_at DESC, n.id DESC
+             ORDER BY (n.starts_at > now()), n.created_at DESC, n.id DESC
              LIMIT least(greatest(coalesce(p_limit, 15), 1), 200) OFFSET greatest(coalesce(p_offset, 0), 0)) x),
         'restaurants', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name) ORDER BY name), '[]')
                           FROM core.tenants WHERE status <> 'closed'));
@@ -63,6 +76,7 @@ BEGIN
     IF p_until_paid AND NOT EXISTS (SELECT 1 FROM core.platform_invoices WHERE tenant_id = p_tenant_id AND status = 'open') THEN
         RAISE EXCEPTION 'This restaurant has no unpaid invoice' USING ERRCODE = 'DC422', HINT = 'no_open_invoice';
     END IF;
+    PERFORM plat._notices_purge();
     INSERT INTO core.platform_notices (tenant_id, tone, message, guest_message, starts_at, stops_at, ends_at, until_paid, created_by)
     VALUES (p_tenant_id, p_tone, trim(p_message), nullif(trim(p_guest_message), ''), v_start,
             CASE WHEN p_stops_at IS NOT NULL THEN greatest(p_stops_at, v_start) END, p_ends_at, coalesce(p_until_paid, false), v_admin)
@@ -78,7 +92,7 @@ AS $$
 DECLARE v core.platform_notices%ROWTYPE;
 BEGIN
     PERFORM plat._require_admin();
-    UPDATE core.platform_notices SET cancelled_at = now() WHERE id = p_id AND cancelled_at IS NULL RETURNING * INTO v;
+    DELETE FROM core.platform_notices WHERE id = p_id RETURNING * INTO v;
     IF NOT FOUND THEN RAISE EXCEPTION 'Message not found' USING ERRCODE = 'DC404'; END IF;
     PERFORM plat._audit('platform.notice_ended', v.tenant_id, jsonb_build_object('id', v.id, 'message', v.message));
 END $$;

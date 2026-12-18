@@ -16,7 +16,7 @@ import { PlatformApi, type Notice, type NoticesOverview } from './platform-api';
         <button type="button" class="dc-btn dc-btn--primary" [disabled]="busy()" (click)="end(m)">Switch it off</button></p>
     }
     <section class="dc-card dc-card--flush">
-      <div class="head"><div><h2>Messages</h2><p class="dc-faint">Tell restaurants something, pause one of them, or stop everyone for maintenance.</p></div>
+      <div class="head"><div><h2>Messages</h2><p class="dc-faint">Tell restaurants something, pause one of them, or stop everyone for maintenance. A message is deleted when you remove it or when it ends; the audit log keeps the record.</p></div>
         <button type="button" class="dc-btn dc-btn--primary" [disabled]="!data()" (click)="creating.set(true)"><dc-icon name="plus" [size]="16" />New message</button></div>
       @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
       <div class="dc-table-wrap"><table class="dc-table">
@@ -30,7 +30,7 @@ import { PlatformApi, type Notice, type NoticesOverview } from './platform-api';
                 <br /><span class="dc-faint small">{{ detail(n) }}@if (n.state !== 'over' && n.endsAt) { Until {{ n.endsAt | date: 'd MMM, HH:mm' }}. }@if (n.state !== 'over' && n.untilPaid) { Until the bill is paid. }</span></td>
               <td class="act">@if (n.state !== 'over') { <button type="button" class="dc-btn dc-btn--sm" [disabled]="busy()" (click)="end(n)">{{ n.state === 'stopped' ? 'Switch back on' : 'Remove' }}</button> }</td>
             </tr>
-          } @empty { <tr><td colspan="4"><div class="dc-empty"><dc-icon name="bell" [size]="32" /><strong>No messages yet</strong></div></td></tr> }
+          } @empty { <tr><td colspan="4"><div class="dc-empty"><dc-icon name="bell" [size]="32" /><strong>No messages showing</strong></div></td></tr> }
         </tbody>
       </table></div>
       <dc-pager [total]="data()?.total ?? 0" [page]="page()" [pageSize]="size" [sizes]="[]" label="Message pages" (pageChange)="go($event)" />

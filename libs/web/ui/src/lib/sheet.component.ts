@@ -42,7 +42,7 @@ export const SHEET_CLOSE_ON_BACKDROP = new InjectionToken<boolean>('SHEET_CLOSE_
       [attr.aria-label]="label()"
       [class.wide]="wide()"
       (cancel)="$event.preventDefault(); closed.emit()"
-      (pointerdown)="pressedOutside = $event.target === dialog"
+      (pointerdown)="onPress($event)"
       (click)="onBackdrop($event)"
     >
       <div class="panel">
@@ -171,7 +171,16 @@ export class SheetComponent {
     });
   }
 
-  protected pressedOutside = false;
+  private pressedOutside = false;
+
+  /**
+   * A method, not an inline assignment: Angular calls preventDefault() when a
+   * template handler evaluates to false, and that stopped every <select> in a
+   * sheet from opening (and text selection with the mouse).
+   */
+  protected onPress(e: PointerEvent): void {
+    this.pressedOutside = e.target === this.dialog().nativeElement;
+  }
 
   protected onBackdrop(e: MouseEvent): void {
     const outside = this.pressedOutside && e.target === this.dialog().nativeElement;

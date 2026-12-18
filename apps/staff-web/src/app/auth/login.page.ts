@@ -28,7 +28,6 @@ import { DEMO_ACCOUNTS, type DemoAccount } from './demo-accounts';
         <button class="dc-btn dc-btn--primary dc-btn--lg dc-btn--block" type="submit" [disabled]="busy() || !f.valid">
           {{ busy() ? 'Signing in…' : 'Sign in' }}
         </button>
-        <p class="alt">New to DineCore? <a class="link" routerLink="/register">Create your restaurant</a></p>
         @if (demoAccounts.length) {
           <section class="demo" aria-label="Demo accounts">
             <p class="demo-title">Demo accounts <span>development only</span></p>

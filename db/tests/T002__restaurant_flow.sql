@@ -91,6 +91,18 @@ BEGIN
     v_manager := (r->>'userId')::uuid;
     PERFORM sys.auth_accept_invite(sha256('inv-m'), '$argon2id$v=19$m=65536,t=3,p=4$y');
 
+    -- Removing someone invited who never set a password works (they stay 'invited',
+    -- archived, and the invitation can no longer be accepted).
+    r := app.staff_invite('gone@flow.test', 'Gone G', 'waiter', ARRAY[a.branch_id], sha256('inv-gone'), now() + interval '2 days');
+    PERFORM app.staff_archive((r->>'userId')::uuid, 1);
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(app.staff_list()) s WHERE s->>'email' = 'gone@flow.test') THEN
+        RAISE EXCEPTION 'FAIL 2a: a removed invitee is still listed';
+    END IF;
+    BEGIN
+        PERFORM sys.auth_accept_invite(sha256('inv-gone'), '$argon2id$v=19$m=65536,t=3,p=4$y');
+        RAISE EXCEPTION 'FAIL 2b: a removed invitee accepted the invitation';
+    EXCEPTION WHEN SQLSTATE 'DC400' THEN NULL; END;
+
     -- Invitation cannot be reused
     BEGIN
         PERFORM sys.auth_accept_invite(sha256('inv-chef'), '$argon2id$v=19$m=65536,t=3,p=4$z');

@@ -18,6 +18,7 @@ BEGIN
         'SELECT 1 FROM core.platform_notices',
         'UPDATE core.platform_notices SET cancelled_at = now()',
         'DELETE FROM core.platform_notices',
+        'SELECT plat._notices_purge()',
         format('SELECT core.service_stopped(%L)', a.tenant_id)
     ] LOOP
         BEGIN

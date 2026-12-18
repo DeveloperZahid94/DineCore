@@ -393,7 +393,9 @@ BEGIN
         RAISE EXCEPTION 'You cannot remove yourself' USING ERRCODE = 'DC422', HINT = 'self';
     END IF;
     PERFORM app._assert_can_manage_user(p_user_id);
-    UPDATE core.users SET archived_at = now(), status = 'disabled'
+    -- Someone invited who never set a password stays 'invited' (a disabled account must
+    -- have a password: users_check); archived_at removes them, and their invite is revoked below.
+    UPDATE core.users SET archived_at = now(), status = CASE WHEN status = 'invited' THEN 'invited' ELSE 'disabled' END
      WHERE id = p_user_id AND version = p_version;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'This staff member was changed by someone else. Reload and try again.'

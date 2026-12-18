@@ -544,9 +544,10 @@ BEGIN
                ELSE 'active' END
      WHERE t.id = v.tenant_id;
 
-    -- "Until the bill is paid" messages and pauses end with the last open invoice.
-    UPDATE core.platform_notices SET cancelled_at = now()
-     WHERE tenant_id = v.tenant_id AND until_paid AND cancelled_at IS NULL
+    -- "Until the bill is paid" messages and pauses end with the last open invoice,
+    -- and are deleted (R__83: messages are not kept once over).
+    DELETE FROM core.platform_notices
+     WHERE tenant_id = v.tenant_id AND until_paid
        AND NOT EXISTS (SELECT 1 FROM core.platform_invoices WHERE tenant_id = v.tenant_id AND status = 'open');
 
     PERFORM plat._audit_entity('platform.invoice_paid', v.tenant_id, 'platform_invoice', v.id,

@@ -525,6 +525,13 @@ ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401
     'an invitation never accepted is activated with a temporary password');
   ok((await http('POST', '/auth/invites/accept', { body: { token: new URL(invited.body.inviteUrl).searchParams.get('token'), password: 'late-password-123' } })).status >= 400,
     'and the old invitation link stops working');
+  const never = await http('POST', '/staff', { token: owner, body: { email: `never-${run}@e2e.test`, fullName: 'Never Joined', role: 'waiter', branchIds: [branchId] } });
+  const neverRow = (await http('GET', '/staff', { token: owner })).body.items.find((x) => x.id === never.body.id);
+  const neverGone = await http('POST', `/staff/${never.body.id}/archive`, { token: owner, body: { version: neverRow.version } });
+  ok(neverGone.status === 204 && !(await http('GET', '/staff', { token: owner })).body.items.some((x) => x.id === never.body.id),
+    'someone invited who never set a password can be removed', neverGone.body);
+  ok((await http('POST', '/auth/invites/accept', { body: { token: new URL(never.body.inviteUrl).searchParams.get('token'), password: 'never-password-123' } })).status >= 400,
+    'and their invitation link stops working');
 
   ok((await http('POST', `/staff/${made.body.id}/reset-password`, { token: chef, body: { sendEmail: false } })).status === 403, 'a chef cannot reset passwords');
   const self = await http('POST', `/staff/${reg.body.user.id}/reset-password`, { token: owner, body: { sendEmail: false } });
@@ -1151,6 +1158,13 @@ if (process.env.PLATFORM_MFA_KEY) {
   ok((await http('GET', `/branches/${branchId}/floor`, { token: owner })).status === 200, 'a warning stops nothing');
   await endNotice(banner.body.id);
   ok((await staffSees()).notices.length === 0, 'a removed message is gone at once');
+  const listed = async () => (await http('GET', '/platform/notices?limit=200', { token: pt })).body.items.map((n) => n.id);
+  ok(!(await listed()).includes(banner.body.id), 'a removed message is deleted, not kept in the list');
+  ok((await endNotice(banner.body.id)).status === 404, 'and cannot be removed twice');
+  const brief = await notice({ tone: 'info', message: 'Short note', endsAt: new Date(Date.now() + 1500).toISOString() });
+  ok(brief.status === 201 && (await listed()).includes(brief.body.id), 'a message with an end time is listed while it shows');
+  await new Promise((r) => setTimeout(r, 2000));
+  ok(!(await listed()).includes(brief.body.id), 'and is deleted once it has ended by itself');
   ok((await notice({ stopsAt: nowIso(), password: 'not-it' })).body.error?.code === 'wrong_password' && (await notice({ stopsAt: nowIso() })).status === 400, 'stopping a restaurant needs the password');
   const pause = await notice({ stopsAt: nowIso(), password: newPassword });
   const refusedStaff = await http('GET', `/branches/${branchId}/floor`, { token: owner });
@@ -1174,6 +1188,7 @@ if (process.env.PLATFORM_MFA_KEY) {
   ok((await http('GET', '/branches', { token: nadia })).status === 503, 'paused until the bill is paid');
   await http('POST', `/platform/invoices/${bill2.body.invoice.id}/payment`, { token: pt, body: { method: 'cash' } });
   ok((await http('GET', '/branches', { token: nadia })).status === 200, 'recording the payment switches the restaurant back on');
+  ok(!(await http('GET', '/platform/notices?limit=200', { token: pt })).body.items.some((n) => n.tenantId === newTenant && n.untilPaid), 'and deletes the "until paid" pause');
 
   // ---- restaurant email provider (SMTP to the local Mailpit; secrets are write-only)
   const smtpSecret = `smtp-secret-${run}`;
