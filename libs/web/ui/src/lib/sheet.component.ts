@@ -12,7 +12,9 @@ import {
 /**
  * Accessible modal built on the native <dialog> element (focus trap, Esc,
  * inert background for free). Bottom sheet on phones, centred panel on larger
- * screens. Clicking the backdrop closes it.
+ * screens. Tapping the backdrop closes it, but only a tap that both starts and ends there:
+ * a text selection dragged out of a field, or the stray click a phone sends after the
+ * keyboard or a picker closes, must not throw away what was typed.
  */
 @Component({
   selector: 'dc-sheet',
@@ -27,6 +29,7 @@ import {
       [attr.aria-label]="label()"
       [class.wide]="wide()"
       (cancel)="$event.preventDefault(); closed.emit()"
+      (pointerdown)="pressedOutside = $event.target === dialog"
       (click)="onBackdrop($event)"
     >
       <div class="panel">
@@ -152,7 +155,11 @@ export class SheetComponent {
     });
   }
 
+  protected pressedOutside = false;
+
   protected onBackdrop(e: MouseEvent): void {
-    if (e.target === this.dialog().nativeElement) this.closed.emit();
+    const outside = this.pressedOutside && e.target === this.dialog().nativeElement;
+    this.pressedOutside = false;
+    if (outside) this.closed.emit();
   }
 }

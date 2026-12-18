@@ -9,6 +9,7 @@ import {
   inject,
   input,
   signal,
+  viewChild,
   viewChildren,
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
@@ -117,6 +118,9 @@ export class MenuPage {
 
   private readonly sectionEls = viewChildren<ElementRef<HTMLElement>>('section');
   private readonly chipEls = viewChildren<ElementRef<HTMLElement>>('chip');
+  private readonly track = viewChild<ElementRef<HTMLElement>>('track');
+  /** While the page scrolls to a tapped category, the scroll-spy keeps quiet (no walking through every chip). */
+  private jumpingUntil = 0;
 
   constructor() {
     effect(() => {
@@ -154,10 +158,16 @@ export class MenuPage {
       requestAnimationFrame(() => this.cartBump.set(true));
     });
 
+    // Keep the active chip in view by sliding the chip row only: scrollIntoView would also touch the
+    // page's own scroll, and Safari then cuts one of the two smooth scrolls short.
     effect(() => {
       const id = this.activeCategory();
+      const track = this.track()?.nativeElement;
       const chip = this.chipEls().find((c) => c.nativeElement.dataset['id'] === id)?.nativeElement;
-      chip?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+      if (!track || !chip) return;
+      const t = track.getBoundingClientRect();
+      const c = chip.getBoundingClientRect();
+      track.scrollTo({ left: track.scrollLeft + c.left - t.left - (t.width - c.width) / 2, behavior: this.motion() });
     });
 
     // Scroll-spy (re-attached whenever the sections render).
@@ -167,6 +177,7 @@ export class MenuPage {
       io?.disconnect();
       io = new IntersectionObserver(
         (entries) => {
+          if (Date.now() < this.jumpingUntil) return;
           const visible = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
           if (visible[0]) this.activeCategory.set((visible[0].target as HTMLElement).dataset['id'] ?? null);
         },
@@ -203,8 +214,20 @@ export class MenuPage {
     }
   }
 
+  /** A tapped chip lights up at once; the page then glides to its dishes. */
   protected scrollTo(categoryId: string) {
-    this.doc.getElementById(`cat-${categoryId}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const section = this.doc.getElementById(`cat-${categoryId}`);
+    if (!section) return;
+    this.activeCategory.set(categoryId);
+    const win = this.doc.defaultView;
+    // Quiet until the scroll has finished (scrollend), with a time limit for browsers without it.
+    this.jumpingUntil = Date.now() + 1200;
+    win?.addEventListener('scrollend', () => (this.jumpingUntil = 0), { once: true });
+    section.scrollIntoView({ behavior: this.motion(), block: 'start' });
+  }
+
+  private motion(): ScrollBehavior {
+    return this.doc.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   }
 
   protected toggleTheme() {

@@ -39,7 +39,7 @@ interface SettingsDraft {
           <div class="row2">
             <label class="dc-field"><span>Commission (% of their tables' sales)</span>
               <input class="dc-input" name="com" inputmode="decimal" [(ngModel)]="draft.commissionPct" placeholder="0" /></label>
-            <label class="dc-field"><span>Bonus per 5-star review</span>
+            <label class="dc-field"><span>Bonus per 5-star review ({{ fmt.currency() }})</span>
               <input class="dc-input" name="five" inputmode="decimal" [(ngModel)]="draft.fiveStarBonus" placeholder="0" /></label>
           </div>
           <label class="dc-field"><span>Paid leave days per year</span>

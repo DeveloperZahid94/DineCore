@@ -1,7 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { IconComponent, PagesComponent, paged } from '@dinecore/ui';
 import { API_URL, AuthStore, BranchStore, ToastService } from '@dinecore/web-core';
@@ -19,7 +18,7 @@ type Preset = 'today' | '7d' | 'month';
 /** Attendance: who worked when, hours per person; managers start or end someone's shift. */
 @Component({
   selector: 'dc-staff-shifts',
-  imports: [FormsModule, IconComponent, DatePipe, PagesComponent],
+  imports: [IconComponent, DatePipe, PagesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="bar">
@@ -31,7 +30,8 @@ type Preset = 'today' | '7d' | 'month';
       @if (canAssign()) {
         <label class="start-for">
           <span class="dc-sr-only">Start a shift for</span>
-          <select class="dc-select" [ngModel]="''" (ngModelChange)="startFor($event)" [disabled]="busy()">
+          <!-- Back to "Start a shift for…" after each pick, so it never shows a name that is not a choice. -->
+          <select #pick class="dc-select" (change)="startFor(pick.value); pick.value = ''" [disabled]="busy()">
             <option value="">Start a shift for…</option>
             @for (s of offShift(); track s.id) { <option [value]="s.id">{{ s.fullName }}</option> }
           </select>

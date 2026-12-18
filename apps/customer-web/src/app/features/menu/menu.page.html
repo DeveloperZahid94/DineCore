@@ -61,7 +61,7 @@
 
   <!-- Sticky category navigation, with quick diet & allergy filters first -->
   <nav class="cats" aria-label="Menu categories">
-    <div class="cats-track dc-no-scrollbar">
+    <div #track class="cats-track dc-no-scrollbar">
       <div class="filters" role="group" aria-label="Filters">
         <button type="button" class="cat filter" [class.on]="filters.diet() === 'veg'" [attr.aria-pressed]="filters.diet() === 'veg'" (click)="filters.toggleDiet('veg')">
           <dc-diet-mark diet="veg" aria-hidden="true" />Veg
