@@ -33,8 +33,9 @@ type Choice = 'plan' | 'on' | 'off';
           </li>
         }
       </ul>
-      <p class="dc-faint core">Always included: {{ coreNames() }}.</p>
       <div class="pa-row">
+        <p class="dc-faint core">Always included: {{ coreNames() }}.</p>
+        <span class="pa-spacer"></span>
         @if (dirty()) { <button type="button" class="dc-btn dc-btn--ghost" (click)="reset()">Undo changes</button> }
         <button type="button" class="dc-btn dc-btn--primary" (click)="save()" [disabled]="!dirty() || busy()"><dc-icon name="save" [size]="16" />Save modules</button>
       </div>
@@ -42,15 +43,16 @@ type Choice = 'plan' | 'on' | 'off';
   `,
   styles: `
     .intro { margin: 0 0 var(--dc-space-3); font-size: var(--dc-text-sm); }
-    .rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column;
+    .rows { list-style: none; margin: 0; padding: 0; display: grid; column-gap: var(--dc-space-6);
+      grid-template-columns: repeat(auto-fill, minmax(min(520px, 100%), 1fr));
       li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 10px 0; border-top: 1px solid var(--dc-border);
         &.off .t strong { color: var(--dc-text-muted); } } }
     .ic { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--dc-surface-2); color: var(--dc-brand-2); }
-    .t { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; small { font-size: var(--dc-text-xs); } }
+    .t { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; small { font-size: var(--dc-text-xs); } }
     .seg { display: inline-flex; gap: 3px; padding: 3px; border-radius: 999px; border: 1px solid var(--dc-border); background: var(--dc-surface);
       button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--dc-text-muted); cursor: pointer;
         font: 700 var(--dc-text-xs) var(--dc-font-sans); &.on { background: var(--dc-text); color: var(--dc-bg); } } }
-    .core { margin: var(--dc-space-3) 0; font-size: var(--dc-text-xs); }
+    .core { flex: 1 1 320px; margin: var(--dc-space-2) 0; font-size: var(--dc-text-xs); }
   `,
 })
 export class TenantModulesComponent {

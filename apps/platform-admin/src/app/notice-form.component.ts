@@ -33,6 +33,9 @@ const GUEST_STOP = 'Ordering from your phone is not available right now. Please 
     <form class="pa-sheet" (ngSubmit)="save()">
       <header><h2>{{ fixed() ? 'Message or pause: ' + fixed()!.name : 'New message' }}</h2></header>
 
+      <div class="pa-cols">
+      <div class="pa-col">
+
       @if (!fixed()) {
         <label class="dc-field"><span>Who is it for?</span>
           <select class="dc-select" name="tenant" [ngModel]="picked()" (ngModelChange)="picked.set($event)">
@@ -51,10 +54,16 @@ const GUEST_STOP = 'Ordering from your phone is not available right now. Please 
           </label>
         }
       </fieldset>
-
+      <div class="dc-form-grid">
       @if (mode() === 'warn') {
         <label class="dc-field"><span>Service stops on</span><input class="dc-input" type="datetime-local" name="stops" required [min]="min" [(ngModel)]="stopsAt" /></label>
       }
+      <label class="dc-field"><span>{{ mode() === 'message' ? 'Hide it on (optional)' : 'Back on (optional)' }}</span><input class="dc-input" type="datetime-local" name="ends" [min]="min" [(ngModel)]="endsAt" />
+        <small>Leave empty to switch it off yourself.</small></label>
+      </div>
+      </div>
+
+      <div class="pa-col">
 
       <label class="dc-field"><span>Message for the restaurant's staff</span>
         <textarea class="dc-textarea" name="message" rows="3" required minlength="3" maxlength="300" [ngModel]="message()" (ngModelChange)="typed.set($event)"></textarea></label>
@@ -69,20 +78,19 @@ const GUEST_STOP = 'Ordering from your phone is not available right now. Please 
       @if (tenantId()) {
         <label class="dc-check"><input type="checkbox" name="paid" [(ngModel)]="untilPaid" />Switch off by itself when the unpaid invoice is paid</label>
       }
-      <label class="dc-field"><span>{{ mode() === 'message' ? 'Hide it on (optional)' : 'Back on (optional)' }}</span><input class="dc-input" type="datetime-local" name="ends" [min]="min" [(ngModel)]="endsAt" />
-        <small>Leave empty to switch it off yourself.</small></label>
 
       <div class="preview"><span class="dc-faint">Staff will see</span>
         @if (mode() === 'stop') { <p class="stopped"><dc-icon [name]="tenantId() ? 'lock' : 'settings'" [size]="18" /><span><strong>{{ tenantId() ? 'Service paused' : 'Down for maintenance' }}</strong>{{ message() }}</span></p> }
         @else { <dc-notice-bar [tone]="tone()" [message]="message() || '…'" [stopsAt]="mode() === 'warn' && stopsAt() ? iso(stopsAt()) : null" /> }
       </div>
-
       @if (mode() !== 'message') {
         <p class="dc-alert" role="note">{{ mode() === 'stop' ? 'This stops ' : 'From that moment this stops ' }}<strong>{{ who() }}</strong>: staff cannot work and guests cannot order, even at tables with open bills. This console keeps working.</p>
         <label class="dc-field"><span>Your password</span><input class="dc-input" type="password" name="password" required autocomplete="current-password" [(ngModel)]="password" /></label>
       }
       @if (error()) { <p class="dc-alert" role="alert">{{ error() }}</p> }
-      <div class="pa-row pa-row--end">
+      </div>
+      </div>
+      <div class="pa-sheet-foot">
         <button class="dc-btn" [class.dc-btn--danger]="mode() === 'stop'" [class.dc-btn--primary]="mode() !== 'stop'" type="submit"
                 [disabled]="busy() || message().trim().length < 3 || (mode() !== 'message' && !password()) || (mode() === 'warn' && !stopsAt())">
           <dc-icon [name]="mode() === 'stop' ? 'ban' : 'send'" [size]="16" />{{ busy() ? 'Saving…' : mode() === 'stop' ? (tenantId() ? 'Pause now' : 'Start maintenance') : 'Show message' }}</button>

@@ -70,9 +70,9 @@ const PROVIDERS: { id: EmailProvider; name: string; help: string }[] = [
         @if (errors()['secret']; as e) { <span class="dc-error">{{ e }}</span> }
       </label>
 
-      <label class="pa-switch"><input type="checkbox" role="switch" name="isEnabled" [(ngModel)]="m.isEnabled" />Use this provider</label>
-
       <div class="pa-row">
+        <label class="pa-switch"><input type="checkbox" role="switch" name="isEnabled" [(ngModel)]="m.isEnabled" />Use this provider</label>
+        <span class="pa-spacer"></span>
         <button class="dc-btn dc-btn--primary" type="submit" [disabled]="busy() || f.invalid"><dc-icon name="save" [size]="16" />Save settings</button>
         @if (settings()) {
           <button class="dc-btn dc-btn--ghost" type="button" [disabled]="busy()" (click)="confirmRemove.set(true)"><dc-icon name="trash" [size]="16" />Remove</button>
@@ -115,7 +115,9 @@ const PROVIDERS: { id: EmailProvider; name: string; help: string }[] = [
     }
   `,
   styles: `
-    :host { display: flex; flex-direction: column; gap: var(--dc-space-4); }
+    :host { display: grid; gap: var(--dc-space-4); align-items: start; }
+    @media (min-width: 1100px) { :host { grid-template-columns: minmax(0, 5fr) minmax(0, 2fr); } }
+    :host > :only-child { grid-column: 1 / -1; }
     .grow { flex: 1 1 220px; }
     .status { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--dc-text-sm); overflow-wrap: anywhere; }
     .status dc-icon { flex: none; margin-top: 2px; }

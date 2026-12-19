@@ -1,10 +1,12 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import { FormsModule, type NgForm } from '@angular/forms';
 import { IconComponent, ThemePickerComponent } from '@dinecore/ui';
 import { DEFAULT_THEME, type RestaurantThemeId } from '@dinecore/contracts';
 import { ToastService, errorMessage, fieldErrors } from '@dinecore/web-core';
 import { CredentialsCardComponent } from './credentials-card.component';
-import { PlatformApi, money, type Credentials, type Plan } from './platform-api';
+import { CURRENCIES, PlatformApi, money, type Credentials, type Plan } from './platform-api';
+
+type Step = 'restaurant' | 'owner' | 'look';
 
 const slugify = (s: string) =>
   s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50);
@@ -16,10 +18,12 @@ const slugify = (s: string) =>
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="pa-sheet">
-      <header>
+      <header class="title">
         <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="store" [size]="22" /></span>
-        <h2>{{ result() ? 'Restaurant created' : 'New restaurant' }}</h2>
-        <p class="dc-muted">{{ result() ? 'Share these login details with the owner.' : 'Creates the restaurant, its first branch and the owner account with a temporary password.' }}</p>
+        <div>
+          <h2>{{ result() ? 'Restaurant created' : 'New restaurant' }}</h2>
+          <p class="dc-muted">{{ result() ? 'Share these login details with the owner.' : 'Creates the restaurant, its first branch and the owner account with a temporary password.' }}</p>
+        </div>
       </header>
 
       @if (result(); as r) {
@@ -30,6 +34,15 @@ const slugify = (s: string) =>
         </div>
       } @else {
         <form (ngSubmit)="submit()" #f="ngForm">
+          <div class="dc-tabs pa-steps" role="tablist" aria-label="Steps">
+            @for (s of steps; track s.id; let i = $index) {
+              <button type="button" role="tab" [attr.aria-selected]="step() === s.id" (click)="step.set(s.id)">
+                <dc-icon [name]="s.icon" [size]="15" />{{ i + 1 }}. {{ s.label }}
+                @if (missing(f, s.fields)) { <span class="need" aria-label="needs attention"></span> }</button>
+            }
+          </div>
+
+          <div class="pa-step" role="tabpanel" [hidden]="step() !== 'restaurant'">
           <fieldset class="pa-section">
             <legend class="pa-h"><dc-icon name="store" [size]="16" />Restaurant</legend>
             <div class="dc-form-grid">
@@ -58,7 +71,10 @@ const slugify = (s: string) =>
               </label>
             </div>
           </fieldset>
+          </div>
 
+          <div class="pa-step" role="tabpanel" [hidden]="step() !== 'owner'">
+          <div class="pa-cols">
           <fieldset class="pa-section">
             <legend class="pa-h"><dc-icon name="user" [size]="16" />Owner</legend>
             <div class="dc-form-grid">
@@ -95,15 +111,22 @@ const slugify = (s: string) =>
               <p class="pa-small">{{ p.trialDays ? p.trialDays + '-day free trial, then ' : '' }}{{ price(p) }}. Invoices are created from the Billing tab.</p>
             }
           </fieldset>
+          </div>
+          </div>
 
+          <div class="pa-step" role="tabpanel" [hidden]="step() !== 'look'">
           <fieldset class="pa-section">
             <legend class="pa-h"><dc-icon name="palette" [size]="16" />Look</legend>
             <dc-theme-picker [(theme)]="m.theme" [(brandColor)]="m.brandColor" legend="Theme"
                              hint="Its guest menu, sign-in page, staff screens and kitchen display. Only you can change it later (on its page)." />
           </fieldset>
+          </div>
 
-          <div class="pa-row pa-row--end">
+          <div class="pa-sheet-foot">
             <button class="dc-btn dc-btn--ghost" type="button" (click)="closed.emit()">Cancel</button>
+            @if (nextStep(); as n) {
+              <button class="dc-btn" type="button" (click)="step.set(n)">Next<dc-icon name="arrowRight" [size]="16" /></button>
+            }
             <button class="dc-btn dc-btn--primary" type="submit" [disabled]="busy() || f.invalid">
               <dc-icon name="check" [size]="16" />{{ busy() ? 'Creating…' : 'Create restaurant' }}
             </button>
@@ -114,6 +137,7 @@ const slugify = (s: string) =>
   `,
   styles: `
     form { display: flex; flex-direction: column; gap: var(--dc-space-4); }
+    header.title { flex-direction: row; align-items: center; gap: 14px; }
     fieldset { margin: 0; min-width: 0; }
     legend { float: left; width: 100%; margin-bottom: var(--dc-space-3); }
     legend + * { clear: both; }
@@ -131,16 +155,30 @@ export class NewTenantComponent implements OnInit {
   protected readonly errors = signal<Record<string, string>>({});
   protected readonly result = signal<{ tenantId: string; name: string; credentials: Credentials; emailed: boolean } | null>(null);
   protected readonly activePlans = computed(() => this.plans().filter((p) => p.isActive));
-  protected readonly currencies = ['USD', 'PKR', 'AED', 'SAR', 'GBP', 'EUR', 'INR'];
+  protected readonly currencies = CURRENCIES;
   protected readonly zones = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? [];
   protected slugEdited = false;
   protected m = this.blank();
+
+  /** The form is shown in three steps; every field stays in the form, so checks and saving are unchanged. */
+  protected readonly steps: { id: Step; label: string; icon: 'store' | 'user' | 'palette'; fields: string[] }[] = [
+    { id: 'restaurant', label: 'Restaurant', icon: 'store', fields: ['restaurantName', 'slug', 'currency', 'timezone', 'branchName'] },
+    { id: 'owner', label: 'Owner & plan', icon: 'user', fields: ['ownerName', 'ownerEmail', 'planCode', 'billingCycle', 'billingEmail'] },
+    { id: 'look', label: 'Look', icon: 'palette', fields: [] },
+  ];
+  protected readonly step = signal<Step>('restaurant');
+  protected readonly nextStep = computed(() => this.steps[this.steps.findIndex((s) => s.id === this.step()) + 1]?.id ?? null);
+
+  /** A step has a field that still needs filling in (or was refused by the server). */
+  protected missing(f: NgForm, fields: string[]) {
+    return fields.some((n) => f.controls[n]?.invalid || !!this.errors()[n]);
+  }
 
   protected selectedPlan = () => this.plans().find((p) => p.code === this.m.planCode);
 
   private blank() {
     return {
-      restaurantName: '', slug: '', currency: 'USD',
+      restaurantName: '', slug: '', currency: 'INR',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       branchName: 'Main branch', ownerName: '', ownerEmail: '',
       planCode: '',
@@ -174,6 +212,7 @@ export class NewTenantComponent implements OnInit {
   protected reset() {
     this.result.set(null);
     this.errors.set({});
+    this.step.set('restaurant');
     this.slugEdited = false;
     this.m = { ...this.blank(), planCode: this.defaultPlan() };
   }
@@ -192,6 +231,8 @@ export class NewTenantComponent implements OnInit {
       if (/URL is already taken/i.test(msg)) fields['slug'] = msg;
       if (/email already exists/i.test(msg)) fields['ownerEmail'] = msg;
       this.errors.set(fields);
+      const bad = this.steps.find((s) => s.fields.some((n) => fields[n]));
+      if (bad) this.step.set(bad.id);
       this.toast.error(msg);
     } finally {
       this.busy.set(false);

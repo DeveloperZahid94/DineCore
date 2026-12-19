@@ -50,6 +50,7 @@
 \i db/migrations/V038__staff_pages_shift.sql
 \i db/migrations/V039__review_indexes.sql
 \i db/migrations/V040__media_storage.sql
+\i db/migrations/V041__plans_inr.sql
 
 \echo '== functions =='
 \i db/functions/R__09_core_modules.sql

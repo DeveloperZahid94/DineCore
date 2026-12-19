@@ -36,7 +36,7 @@ import { PlatformApi, type Notice, type NoticesOverview } from './platform-api';
       <dc-pager [total]="data()?.total ?? 0" [page]="page()" [pageSize]="size" [sizes]="[]" label="Message pages" (pageChange)="go($event)" />
     </section>
 
-    <dc-sheet [open]="creating()" label="New message" (closed)="creating.set(false)">
+    <dc-sheet [open]="creating()" label="New message" [wide]="true" [xl]="true" (closed)="creating.set(false)">
       @if (creating()) { <dc-notice-form [restaurants]="data()?.restaurants ?? []" (saved)="creating.set(false); go(1)" /> }
     </dc-sheet>
   `,

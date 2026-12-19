@@ -175,6 +175,9 @@ export interface Credentials { email: string; tempPassword: string; expiresAt: s
 export interface AuditRow { action: string; tenantName: string | null; data: Record<string, unknown>; ip: string | null; at: string; adminEmail: string }
 
 // ---------------------------------------------------------------- formatting (never float maths)
+/** Currencies offered in the console's forms (any 3-letter code can still be typed). INR is the default. */
+export const CURRENCIES = ['INR', 'USD', 'AED', 'SAR', 'GBP', 'EUR', 'PKR'];
+
 export function money(amount: string | null | undefined, currency: string): string {
   try {
     return formatMoney(toMinor(amount || '0'), currency);

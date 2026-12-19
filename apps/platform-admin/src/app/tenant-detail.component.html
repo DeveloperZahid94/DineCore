@@ -1,6 +1,6 @@
 @if (detail(); as t) {
   <div class="pa-sheet">
-    <header>
+    <header class="d-head">
       <div class="d-title">
         <span class="dc-icon-tile dc-icon-tile--brand dc-icon-tile--lg"><dc-icon name="store" [size]="22" /></span>
         <div>
@@ -21,12 +21,15 @@
         <button type="button" role="tab" [attr.aria-selected]="section() === s.id" (click)="section.set(s.id)">
           <dc-icon [name]="s.icon" [size]="15" />{{ s.label }}
           @if (s.id === 'invoices' && t.overdue) { <span class="dot" aria-label="overdue"></span> }
+          @if (s.id === 'close' && t.deletion) { <span class="dot" aria-label="delete not finished"></span> }
         </button>
       }
     </div>
 
     @switch (section()) {
       @case ('overview') {
+       <div class="pa-cols">
+        <div class="pa-col" [class.pa-span]="!t.history.length">
         <section class="pa-section">
           <h3><dc-icon name="gauge" [size]="16" />Usage vs {{ t.planName }} limits</h3>
           @for (u of [
@@ -52,20 +55,23 @@
             <dt>Branches</dt><dd>{{ t.branchesList.length ? '' : '—' }}@for (b of t.branchesList; track b.id; let last = $last) { {{ b.name }}@if (b.city) { ({{ b.city }}) }@if (!last) {, } }</dd>
           </dl>
         </section>
+        </div>
         @if (t.history.length) {
           <section class="pa-section">
             <h3><dc-icon name="history" [size]="16" />Platform history</h3>
             <ul class="history">
-              @for (h of history.items(); track $index) { <li><span>{{ actionLabel(h.action) }}</span><span class="dc-faint">{{ h.at | date: 'medium' }}</span></li> }
+              @for (h of history.items(); track $index) { <li><span>{{ actionLabel(h.action) }}</span><span class="dc-faint" [title]="h.at | date: 'medium'">{{ h.at | date: 'd MMM y, HH:mm' }}</span></li> }
             </ul>
             <dc-pages [of]="history" label="History pages" />
           </section>
         }
+       </div>
       }
 
       @case ('membership') {
+       <div class="pa-cols">
         @if (t.subscriptionStatus === 'cancelled' || t.cancelAtPeriodEnd) {
-          <section class="pa-section pa-section--danger">
+          <section class="pa-section pa-section--danger pa-span">
             <h3><dc-icon name="warning" [size]="16" />{{ t.subscriptionStatus === 'cancelled' ? 'Membership cancelled' : 'Membership ends ' + (t.subscription.paidThrough | date: 'mediumDate') }}</h3>
             <p class="pa-small">
               Cancelled {{ t.subscription.cancelledAt | date: 'medium' }}@if (t.subscription.cancelReason) { · "{{ t.subscription.cancelReason }}" }.
@@ -84,7 +90,7 @@
         @if (t.subscriptionStatus !== 'cancelled') {
           <form class="pa-section" (ngSubmit)="saveSubscription()">
             <h3><dc-icon name="layers" [size]="16" />Plan & billing</h3>
-            <div class="dc-form-grid">
+            <div class="dc-form-grid two">
               <label class="dc-field"><span>Plan</span>
                 <select class="dc-select" name="planCode" [(ngModel)]="sub.planCode">
                   @for (p of selectablePlans(); track p.code) { <option [value]="p.code">{{ p.name }} · {{ planPrice(p) }}@if (!p.isActive) { (retired) }</option> }
@@ -124,10 +130,18 @@
           <div class="pa-row"><button class="dc-btn" type="button" (click)="noticing.set(true)"><dc-icon name="bell" [size]="16" />Show a message or pause everything…</button></div>
           <p class="pa-small">For example “Your bill is unpaid”. Switch it off again in the Messages tab.</p>
         </section>
-        <dc-sheet [open]="noticing()" label="Message or pause" (closed)="noticing.set(false)">
+        <dc-sheet [open]="noticing()" label="Message or pause" [wide]="true" [xl]="true" (closed)="noticing.set(false)">
           @if (noticing()) { <dc-notice-form [fixed]="{ id: t.id, name: t.name }" (saved)="noticing.set(false); load()" /> }
         </dc-sheet>
 
+       </div>
+      }
+
+      @case ('close') {
+       <div class="pa-cols">
+        @if (t.subscriptionStatus === 'cancelled' || t.cancelAtPeriodEnd) {
+          <p class="pa-small">The membership is already {{ t.subscriptionStatus === 'cancelled' ? 'cancelled' : 'ending' }}. Resume it in the Membership tab.</p>
+        }
         @if (t.subscriptionStatus !== 'cancelled' && !t.cancelAtPeriodEnd) {
           <section class="pa-section pa-section--danger">
             <h3><dc-icon name="archive" [size]="16" />Cancel membership</h3>
@@ -159,6 +173,7 @@
         }
 
         <dc-tenant-delete [tenant]="t" (deleted)="deleted.emit()" (changed)="load(); changed.emit()" />
+       </div>
       }
 
       @case ('invoices') {

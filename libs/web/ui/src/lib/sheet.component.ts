@@ -41,6 +41,7 @@ export const SHEET_CLOSE_ON_BACKDROP = new InjectionToken<boolean>('SHEET_CLOSE_
       #dialog
       [attr.aria-label]="label()"
       [class.wide]="wide()"
+      [class.xl]="xl()"
       (cancel)="$event.preventDefault(); closed.emit()"
       (pointerdown)="onPress($event)"
       (click)="onBackdrop($event)"
@@ -121,9 +122,15 @@ export const SHEET_CLOSE_ON_BACKDROP = new InjectionToken<boolean>('SHEET_CLOSE_
       dialog.wide {
         width: min(1040px, calc(100% - 48px));
       }
+      dialog.xl {
+        width: min(1240px, calc(100% - 48px));
+      }
       .panel {
         border-radius: var(--dc-radius-xl);
         max-height: min(860px, 90dvh);
+      }
+      dialog.xl .panel {
+        max-height: min(1000px, 94dvh);
       }
       .grabber {
         display: none;
@@ -155,6 +162,8 @@ export class SheetComponent {
   readonly open = input(false);
   readonly label = input.required<string>();
   readonly wide = input(false);
+  /** Widest and tallest (a window with tabs, e.g. a restaurant in the platform console). */
+  readonly xl = input(false);
   /** Override SHEET_CLOSE_ON_BACKDROP for this sheet (null = the app's choice). */
   readonly closeOnBackdrop = input<boolean | null>(null);
   readonly closed = output<void>();

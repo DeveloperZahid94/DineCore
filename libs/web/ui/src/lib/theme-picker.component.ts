@@ -48,7 +48,7 @@ let uid = 0;
     .themes { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px;
       legend { padding: 0; margin-bottom: 4px; font-weight: 700; font-size: var(--dc-text-sm); } }
     .hint { margin: 0; font-size: var(--dc-text-xs); color: var(--dc-text-faint); }
-    .theme-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); }
+    .theme-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(118px, 100%), 1fr)); }
     .theme-card {
       position: relative; display: flex; flex-direction: column; gap: 4px; min-height: 44px; padding: 10px 10px 12px; cursor: pointer;
       border-radius: var(--dc-radius-md); border: 1px solid var(--dc-border-strong);

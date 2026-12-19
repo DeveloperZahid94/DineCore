@@ -163,9 +163,48 @@
   display: flex;
   flex-direction: column;
   gap: var(--dc-space-4);
-  padding: var(--dc-space-6) var(--dc-gutter);
+  padding: var(--dc-space-5) var(--dc-gutter);
   > header { display: flex; flex-direction: column; gap: 6px; padding-right: 48px; }
+  > header.pa-head-inline { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: var(--dc-space-4); }
   h2 { margin: 0; font-size: var(--dc-text-2xl); }
+  // Header text that sits beside its title on wide screens (keeps the form on one screen).
+  > header p { margin: 0; }
+}
+
+// Long sheets stay on one screen: a wider sheet with two columns, steps (tabs) for
+// forms with several parts, and the actions pinned to the bottom of the sheet so
+// they never scroll away. A step's fields stay in the form when another step is
+// shown ([hidden]), so checks and saving work exactly as on one long page.
+.pa-cols {
+  display: grid;
+  gap: var(--dc-space-4) var(--dc-space-5);
+  align-items: start;
+  > * { min-width: 0; }
+  > .pa-col { display: flex; flex-direction: column; gap: var(--dc-space-4); }
+  > .pa-span { grid-column: 1 / -1; }
+  @media (min-width: 900px) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.pa-steps {
+  align-self: flex-start;
+  max-width: 100%;
+  button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+  .need { width: 7px; height: 7px; border-radius: 50%; background: var(--dc-warning); }
+}
+.pa-step { display: flex; flex-direction: column; gap: var(--dc-space-4); min-width: 0; &[hidden] { display: none; } }
+.pa-sheet-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin: 0 calc(-1 * var(--dc-gutter)) calc(-1 * var(--dc-space-5));
+  padding: var(--dc-space-3) var(--dc-gutter);
+  border-top: 1px solid var(--dc-border);
+  background: var(--dc-bg-raised);
+  .pa-small { margin-right: auto; }
 }
 
 .pa-table-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
@@ -175,3 +214,7 @@
   .pa-kv { grid-template-columns: 1fr; gap: 2px; dd { margin-bottom: 8px; } }
   .pa-table-actions { justify-content: flex-start; }
 }
+
+// A sheet (or a component made of a section and its sheet) inside a column layout
+// must not take a column: its dialog opens over the page, not in the grid.
+.pa-cols dc-sheet { display: contents; }

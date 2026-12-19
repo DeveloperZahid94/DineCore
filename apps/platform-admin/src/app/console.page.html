@@ -169,13 +169,13 @@
   }
 </main>
 
-<dc-sheet [open]="!!selectedId()" [wide]="true" [label]="selectedName()" (closed)="selectedId.set(null)">
+<dc-sheet [open]="!!selectedId()" [wide]="true" [xl]="true" [label]="selectedName()" (closed)="selectedId.set(null)">
   @if (selectedId(); as id) {
     <dc-tenant-detail [tenantId]="id" [plans]="plans()" (changed)="refreshAll()" (deleted)="selectedId.set(null); refreshAll()" />
   }
 </dc-sheet>
 
-<dc-sheet [open]="creating()" [wide]="true" label="New restaurant" (closed)="creating.set(false)">
+<dc-sheet [open]="creating()" [wide]="true" [xl]="true" label="New restaurant" (closed)="creating.set(false)">
   @if (creating()) {
     <dc-new-tenant [plans]="plans()" (created)="refreshAll()" (closed)="creating.set(false)" (openTenant)="open($event)" />
   }

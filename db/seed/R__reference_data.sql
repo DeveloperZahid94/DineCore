@@ -87,20 +87,22 @@ SELECT r, p FROM (VALUES
 
 -- Built-in membership plans. Inserted once; after that the platform admin owns
 -- them (Plans tab in the console), so a re-run never overwrites their edits.
+-- Prices are in Indian rupees (V041 moved the old USD seed); each plan's currency
+-- can be changed in the Plans tab.
 -- Four plans, no others (V029). What a plan includes is its modules: the
 -- features are only the text on its card.
 INSERT INTO core.subscription_plans
     (code, name, max_branches, max_tables, max_staff, price_monthly, price_yearly, currency, trial_days, sort_order, description, features, modules) VALUES
-    ('trial',    'Free Trial', 1,   15,   10,   0,    0, 'USD', 30, 0, 'Try everything free for 30 days.',
+    ('trial',    'Free Trial', 1,   15,   10,   0,    0, 'INR', 30, 0, 'Try everything free for 30 days.',
         '["Every feature included","No card needed"]',
         '{reports,expenses,payroll,audit,whatsapp,games,ai}'),
-    ('starter',  'Starter',    1,   30,   25,  29,  290, 'USD',  0, 1, 'One restaurant: QR ordering, kitchen and cashier.',
+    ('starter',  'Starter',    1,   30,   25,  1499, 14990, 'INR',  0, 1, 'One restaurant: QR ordering, kitchen and cashier.',
         '["QR ordering","Kitchen display","Cashier & bills","Guest games"]',
         '{games}'),
-    ('growth',   'Growth',     5,  150,  150,  79,  790, 'USD',  0, 2, 'Up to 5 branches, with reports, expenses, WhatsApp and AI.',
+    ('growth',   'Growth',     5,  150,  150,  3999, 39990, 'INR',  0, 2, 'Up to 5 branches, with reports, expenses, WhatsApp and AI.',
         '["Everything in Starter","Dashboard & reports","Expenses","WhatsApp updates","AI concierge & menu tools"]',
         '{reports,expenses,whatsapp,games,ai}'),
-    ('business', 'Business',  50, 2000, 2000, 199, 1990, 'USD',  0, 3, 'Chains and groups: up to 50 branches, with payroll and audit log.',
+    ('business', 'Business',  50, 2000, 2000, 9999, 99990, 'INR',  0, 3, 'Chains and groups: up to 50 branches, with payroll and audit log.',
         '["Everything in Growth","Payroll & leave","Audit log","Own email domain"]',
         '{reports,expenses,payroll,audit,whatsapp,games,ai}')
 ON CONFLICT (code) DO NOTHING;

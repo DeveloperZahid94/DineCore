@@ -1,12 +1,19 @@
 .d-title { display: flex; align-items: center; gap: 14px; p { margin: 2px 0 0; } }
-.sections { align-self: flex-start; button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; } }
+// Title and badges on one line on wide screens: more room for the section below.
+header.d-head { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.sections { align-self: flex-start; max-width: 100%; button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; } }
+// The section tabs stay in view when a long list (users, invoices) is scrolled.
+.sections { position: sticky; top: 8px; z-index: 3; }
+header.d-head h2 { font-size: var(--dc-text-xl); }
+.dc-form-grid.two { @media (min-width: 600px) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dc-danger); box-shadow: 0 0 8px var(--dc-danger); }
 a { color: var(--dc-brand-2); }
 
 .history { margin: 0; padding: 0; list-style: none;
   li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--dc-border); font-size: var(--dc-text-sm); text-transform: capitalize; } }
 
-.users { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column;
+.users { margin: 0; padding: 0; list-style: none; display: grid; column-gap: var(--dc-space-5);
+  grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr));
   li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: var(--dc-space-3) 0; border-bottom: 1px solid var(--dc-border);
     &:last-child { border-bottom: 0; } }
   .who { display: flex; gap: 12px; min-width: 0; flex: 1 1 260px;

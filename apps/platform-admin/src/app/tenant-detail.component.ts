@@ -16,7 +16,7 @@ import {
   type Credentials, type Plan, type TenantDetail, type TenantStatus, type TenantUser,
 } from './platform-api';
 
-type Section = 'overview' | 'membership' | 'look' | 'modules' | 'invoices' | 'users' | 'email' | 'photos';
+type Section = 'overview' | 'membership' | 'look' | 'modules' | 'invoices' | 'users' | 'email' | 'photos' | 'close';
 
 /** Everything the platform admin can do for one restaurant. */
 @Component({
@@ -38,13 +38,14 @@ export class TenantDetailComponent implements OnInit {
 
   protected readonly detail = signal<TenantDetail | null>(null);
   protected readonly users = paged(() => this.detail()?.users, () => this.tenantId());
-  protected readonly history = paged(() => this.detail()?.history, () => this.tenantId());
+  /** Beside the usage and billing cards, so a shorter page keeps the overview on one screen. */
+  protected readonly history = paged(() => this.detail()?.history, () => this.tenantId(), 6);
   protected readonly section = signal<Section>('overview');
   protected readonly busy = signal(false);
   protected readonly noticing = signal(false);
   protected readonly subLabel = SUBSCRIPTION_LABEL;
   protected readonly subBadge = SUBSCRIPTION_BADGE;
-  protected readonly sections: { id: Section; label: string; icon: 'gauge' | 'layers' | 'receipt' | 'users' | 'mail' | 'grid' | 'palette' | 'image' }[] = [
+  protected readonly sections: { id: Section; label: string; icon: 'gauge' | 'layers' | 'receipt' | 'users' | 'mail' | 'grid' | 'palette' | 'image' | 'archive' }[] = [
     { id: 'overview', label: 'Overview', icon: 'gauge' },
     { id: 'membership', label: 'Membership', icon: 'layers' },
     { id: 'look', label: 'Look', icon: 'palette' },
@@ -53,6 +54,7 @@ export class TenantDetailComponent implements OnInit {
     { id: 'users', label: 'Users', icon: 'users' },
     { id: 'email', label: 'Email', icon: 'mail' },
     { id: 'photos', label: 'Photos', icon: 'image' },
+    { id: 'close', label: 'Cancel or delete', icon: 'archive' },
   ];
 
   // membership form
