@@ -7,7 +7,7 @@ import { ModulesMatrixComponent } from './modules-matrix.component';
 
 interface PlanForm {
   code: string; name: string; description: string; priceMonthly: string; priceYearly: string; currency: string;
-  trialDays: number; maxBranches: number; maxTables: number; maxStaff: number; features: string; sortOrder: number; isActive: boolean;
+  trialDays: number; maxBranches: number; maxTables: number; maxStaff: number; maxMediaMb: number; features: string; sortOrder: number; isActive: boolean;
   modules: string[];
 }
 
@@ -43,6 +43,7 @@ interface PlanForm {
             <li><dc-icon name="building" [size]="14" />{{ p.maxBranches }} branch{{ p.maxBranches === 1 ? '' : 'es' }}</li>
             <li><dc-icon name="chair" [size]="14" />{{ p.maxTables }} tables</li>
             <li><dc-icon name="users" [size]="14" />{{ p.maxStaff }} staff</li>
+            <li><dc-icon name="image" [size]="14" />{{ p.maxMediaMb }} MB photos</li>
           </ul>
           <div class="mods">
             <span class="dc-faint">{{ p.modules.length }} of {{ optional().length }} modules</span>
@@ -88,6 +89,7 @@ interface PlanForm {
             <label class="dc-field"><span>Max branches</span><input class="dc-input" type="number" min="1" name="maxBranches" required [(ngModel)]="f.maxBranches" /></label>
             <label class="dc-field"><span>Max tables</span><input class="dc-input" type="number" min="1" name="maxTables" required [(ngModel)]="f.maxTables" /></label>
             <label class="dc-field"><span>Max staff</span><input class="dc-input" type="number" min="1" name="maxStaff" required [(ngModel)]="f.maxStaff" /></label>
+            <label class="dc-field"><span>Photo storage (MB)</span><input class="dc-input" type="number" min="10" max="100000" name="maxMediaMb" required [(ngModel)]="f.maxMediaMb" /></label>
             <label class="dc-field"><span>Display order</span><input class="dc-input" type="number" min="0" name="sortOrder" [(ngModel)]="f.sortOrder" /></label>
           </div>
           <fieldset class="modpick">
@@ -173,7 +175,7 @@ export class PlansComponent {
     this.form.set({
       code: p.code, name: p.name, description: p.description, priceMonthly: p.priceMonthly, priceYearly: p.priceYearly,
       currency: p.currency, trialDays: p.trialDays, maxBranches: p.maxBranches, maxTables: p.maxTables, maxStaff: p.maxStaff,
-      features: p.features.join('\n'), sortOrder: p.sortOrder, isActive: p.isActive, modules: [...p.modules],
+      maxMediaMb: p.maxMediaMb, features: p.features.join('\n'), sortOrder: p.sortOrder, isActive: p.isActive, modules: [...p.modules],
     });
   }
 
@@ -184,7 +186,7 @@ export class PlansComponent {
       await this.api.savePlan(f.code.trim().toLowerCase(), {
         name: f.name, description: f.description, priceMonthly: String(f.priceMonthly).trim(), priceYearly: String(f.priceYearly).trim(),
         currency: f.currency, trialDays: Number(f.trialDays), maxBranches: Number(f.maxBranches), maxTables: Number(f.maxTables),
-        maxStaff: Number(f.maxStaff), sortOrder: Number(f.sortOrder), isActive: f.isActive,
+        maxStaff: Number(f.maxStaff), maxMediaMb: Number(f.maxMediaMb), sortOrder: Number(f.sortOrder), isActive: f.isActive,
         features: f.features.split('\n').map((s) => s.trim()).filter(Boolean),
       });
       await this.api.setPlanModules(f.code.trim().toLowerCase(), f.modules);

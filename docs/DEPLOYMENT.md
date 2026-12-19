@@ -84,7 +84,18 @@ Store secrets in your platform's secret manager and inject them as environment v
 * Managed PostgreSQL: enable automated daily snapshots **and** point-in-time recovery (WAL archiving). Keep at least 14 days.
 * Self-hosted: run nightly `pg_dump -Fc -d dinecore -f dinecore-$(date +%F).dump` as superuser, with encrypted off-site copies.
 * The media volume (`/data/media`) needs its own daily backup, or move it to S3/R2 with versioning.
-* **Restore drill, monthly:** restore the latest dump into a scratch database, run `npm run db:status` (it should report nothing pending) and `npm run db:test`, then start an API against it and run `npm run test:api`. Record how long it took.
+* **Restore drill, monthly:** restore the latest dump into a scratch database, run `npm run db:status` (it should report nothing pending) and `npm run db:test`, then start an API against it and run `npm run test:api`. Record how long it took. Give that API its own empty `MEDIA_DIR`, never production's (see below).
+
+## Photos and 3D models
+
+* **Storage limit per plan.** Each plan has a photo storage limit (Plans tab, default 500 MB). An upload that would pass it is refused with a message telling staff to ask for unused photos to be cleared or for a bigger plan. Existing files are never removed by lowering a limit.
+* **Clean-up of unused files.** Uploads are saved before the form is, so replaced photos and unsaved forms leave files nothing uses.
+  * One restaurant: open it in the console → **Photos** → *Check for unused files* (deletes nothing), then *Delete…* with your password. Nothing is deleted if the count changed since the check.
+  * Every restaurant, once a day: **Backups** → *Automatic photo clean-up*: **Off**, **Report only** (the default: the API logs what it would delete) or **On**. Start with Report only, read the `Media clean-up` log lines for a few days, then switch it on.
+* **Never deleted:** a file a dish (also an archived one), a payment QR code or a logo points to, in any restaurant; a file a stored backup mentions; a file younger than 24 hours; any file not named the way the API names uploads. The automatic run also skips a restaurant that would lose more than half its files (more than 20), and never deletes the folder of a restaurant that is missing from the database: both are logged for a person to look at.
+* Each clean-up that deleted something is in the restaurant's audit log (`platform.media_cleanup`).
+* **An API must only ever use the media folder of its own database.** Pointed at another database (a restore drill, a staging copy), its clean-up would see files as unused. The safeguards above limit what it could do, but give every such API its own `MEDIA_DIR`.
+* A new database column that holds a `/media/` URL must be added to `plat._media_in_use` (`db/functions/R__85_platform_media.sql`); `db/tests/T033` fails until it is.
 
 ## Monitoring
 

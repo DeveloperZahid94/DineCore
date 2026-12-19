@@ -21,4 +21,5 @@ CREATE INDEX IF NOT EXISTS service_requests_ack_idx
 -- sys.outbox_purge removes sign-in rows long past their expiry.
 CREATE INDEX IF NOT EXISTS refresh_tokens_expires_idx ON core.refresh_tokens (expires_at);
 
+INSERT INTO meta.schema_migrations (version, name) VALUES ('039', 'review_indexes') ON CONFLICT (version) DO NOTHING;
 COMMIT;

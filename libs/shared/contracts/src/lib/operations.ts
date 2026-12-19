@@ -524,6 +524,10 @@ export const backupSettingsSchema = z.object({
   everyHours: z.number().int().min(6).max(720),
   keep: z.number().int().min(1).max(30),
 });
+/** The daily clean-up of photos and 3D models nothing uses: off, report (log only) or on. */
+export const mediaSettingsSchema = z.object({ autoMode: z.enum(['off', 'report', 'on']) });
+/** Clean one restaurant's unused files now: the count the admin saw, and their password. */
+export const mediaCleanSchema = z.object({ expectedFiles: z.number().int().min(1).max(100000), password: z.string().min(1).max(128) });
 /** `hash` is the list of changes the admin saw: nothing else is applied. */
 export const migrationsApplySchema = z.object({ hash: z.string().length(64), backup: z.boolean(), password: z.string().min(1).max(128) });
 export const migrationFileQuery = z.object({ path: z.string().min(1).max(200) });
@@ -561,6 +565,8 @@ export const planSaveSchema = z.object({
   maxBranches: z.number().int().min(1).max(10000),
   maxTables: z.number().int().min(1).max(100000),
   maxStaff: z.number().int().min(1).max(100000),
+  /** Storage for photos and 3D models, in MB. Left out: the plan keeps its current limit. */
+  maxMediaMb: z.number().int().min(10).max(100000).optional(),
   features: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
   sortOrder: z.number().int().min(0).max(1000).default(0),
   isActive: z.boolean().default(true),

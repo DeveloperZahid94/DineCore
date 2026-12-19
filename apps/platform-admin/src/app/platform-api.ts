@@ -55,7 +55,7 @@ export interface EmailSettings {
 }
 
 export interface TenantDetail extends TenantRow {
-  limits: { branches: number; tables: number; staff: number };
+  limits: { branches: number; tables: number; staff: number; mediaMb: number };
   usage: { branches: number; tables: number; staff: number; menuItems: number; orders30d: number; gmv30d: string };
   subscription: {
     status: SubscriptionStatus; billingCycle: BillingCycle; billingEmail: string | null; price: string; priceCurrency: string;
@@ -78,6 +78,8 @@ export interface Plan {
   id: string; code: string; name: string; description: string; priceMonthly: string; priceYearly: string; currency: string;
   trialDays: number; maxBranches: number; maxTables: number; maxStaff: number; features: string[];
   sortOrder: number; isActive: boolean; tenants: number;
+  /** Storage for photos and 3D models, in MB. */
+  maxMediaMb: number;
   /** Optional module codes the plan includes (core modules are always included). */
   modules: string[];
 }
@@ -124,6 +126,27 @@ export interface SqlTable { name: string; update: boolean; delete: boolean; colu
 export interface SqlResult { columns: string[]; rows: (string | null)[][]; more: boolean }
 export interface SqlPreview { rows: number; sample: Record<string, unknown>[] }
 export interface BackupSettings { enabled: boolean; everyHours: number; keep: number }
+
+// ---- photos and 3D models (db/functions/R__85)
+/** The daily clean-up of files nothing uses: off, report (log only) or on. */
+export type MediaAutoMode = 'off' | 'report' | 'on';
+export interface MediaSettings { autoMode: MediaAutoMode; lastRunAt: string | null }
+export interface MediaUsage { files: number; bytes: number }
+export interface TenantMedia {
+  limitMb: number;
+  usage: MediaUsage;
+  settings: MediaSettings;
+  lastCleanup: { at: string; files: number; bytes: number; trigger: 'manual' | 'automatic'; by: string | null } | null;
+}
+/** What a clean-up would delete now (nothing deleted yet). */
+export interface MediaCheck {
+  total: MediaUsage;
+  unusedFiles: number;
+  unusedBytes: number;
+  /** Unused but under a day old: kept until tomorrow. */
+  recent: number;
+  sample: { name: string; url: string; bytes: number; modifiedAt: string }[];
+}
 export interface RestoreResult { tenantId: string; name: string; slug: string; status: TenantStatus; rows: number; files: number; takenAt: string }
 
 /** Hands a file to the browser's downloads (this computer). */
@@ -224,6 +247,12 @@ export class PlatformApi {
 
   tenants = (params: Record<string, string>) => this.get<{ total: number; items: TenantRow[] }>('/tenants', params);
   tenant = (id: string) => this.get<TenantDetail>(`/tenants/${id}`);
+  tenantMedia = (id: string) => this.get<TenantMedia>(`/tenants/${id}/media`);
+  checkMedia = (id: string) => this.post<MediaCheck>(`/tenants/${id}/media/check`);
+  cleanMedia = (id: string, expectedFiles: number, password: string) =>
+    this.post<{ deleted: MediaUsage; usage: MediaUsage }>(`/tenants/${id}/media/clean`, { expectedFiles, password });
+  mediaSettings = () => this.get<MediaSettings>('/media/settings');
+  saveMediaSettings = (autoMode: MediaAutoMode) => this.put<MediaSettings>('/media/settings', { autoMode });
   setTenantTheme = (id: string, theme: string, brandColor: string | null) => this.put(`/tenants/${id}/theme`, { theme, brandColor });
   createTenant = (body: unknown) =>
     this.post<{ tenantId: string; userId: string; branchId: string; credentials: Credentials; emailed: boolean }>('/tenants', body);

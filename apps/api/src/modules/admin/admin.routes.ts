@@ -394,8 +394,13 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
   const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1, fields: 0 } });
   r.post('/media', requirePermission('menu.manage'), upload.single('file'), async (req, res) => {
     if (!req.file) throw new AppError(400, 'file_required', 'Choose a file to upload');
+    // The plan's storage limit (V040): the upload is refused once the restaurant's files would pass it.
+    const limitMb = await db.tenant(T(req), (q) => call<number>(q, 'app.media_limit_mb'));
     // ?purpose=qr: a payment QR, kept sharp (no lossy compression) so phones can scan it.
-    res.status(201).json(await media.save(req.auth!.tenantId, req.file.buffer, { lossless: req.query['purpose'] === 'qr' }));
+    res.status(201).json(await media.save(req.auth!.tenantId, req.file.buffer, {
+      lossless: req.query['purpose'] === 'qr',
+      limitBytes: limitMb * 1024 * 1024,
+    }));
   });
 
   // ---------------------------------------------------------------- AI menu copy

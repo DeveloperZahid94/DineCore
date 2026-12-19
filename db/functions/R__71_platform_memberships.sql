@@ -26,6 +26,7 @@ AS $$
         'id', p.id, 'code', p.code, 'name', p.name, 'description', p.description,
         'priceMonthly', p.price_monthly::text, 'priceYearly', p.price_yearly::text, 'currency', p.currency,
         'trialDays', p.trial_days, 'maxBranches', p.max_branches, 'maxTables', p.max_tables, 'maxStaff', p.max_staff,
+        'maxMediaMb', p.max_media_mb,
         'features', p.features, 'sortOrder', p.sort_order, 'isActive', p.is_active, 'modules', to_jsonb(p.modules),
         'tenants', (SELECT count(*) FROM core.tenants t WHERE t.plan_id = p.id AND t.status <> 'closed'))
 $$;
@@ -43,12 +44,15 @@ BEGIN
 END $$;
 
 -- Update one of the four plans (by code). Changing limits affects new resources
--- only; existing branches / tables / staff are never removed.
+-- only; existing branches / tables / staff / files are never removed.
+-- p_max_media_mb (V040): NULL keeps the plan's current storage limit.
+DROP FUNCTION IF EXISTS plat.plan_save(text, text, text, numeric, numeric, text, int, int, int, int, jsonb, int, boolean);
 CREATE OR REPLACE FUNCTION plat.plan_save(
     p_code text, p_name text, p_description text,
     p_price_monthly numeric, p_price_yearly numeric, p_currency text, p_trial_days int,
     p_max_branches int, p_max_tables int, p_max_staff int,
-    p_features jsonb, p_sort_order int, p_is_active boolean
+    p_features jsonb, p_sort_order int, p_is_active boolean,
+    p_max_media_mb int DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
@@ -68,6 +72,7 @@ BEGIN
         name = trim(p_name), description = coalesce(trim(p_description), ''),
         price_monthly = p_price_monthly, price_yearly = p_price_yearly, currency = upper(p_currency),
         trial_days = coalesce(p_trial_days, 0), max_branches = p_max_branches, max_tables = p_max_tables, max_staff = p_max_staff,
+        max_media_mb = coalesce(p_max_media_mb, max_media_mb),
         features = p_features, sort_order = coalesce(p_sort_order, 0), is_active = coalesce(p_is_active, true), updated_at = now()
      WHERE code = p_code
     RETURNING * INTO v;

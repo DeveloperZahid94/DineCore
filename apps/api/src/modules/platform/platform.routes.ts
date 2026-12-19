@@ -14,6 +14,8 @@ import {
   invoicePaymentSchema,
   invoiceVoidSchema,
   invoicesGenerateDueSchema,
+  mediaCleanSchema,
+  mediaSettingsSchema,
   membershipCancelSchema,
   membershipResumeSchema,
   migrationFileQuery,
@@ -43,6 +45,7 @@ import { AppError } from '../../common/errors';
 import { hashPassword, verifyPassword } from '../../common/security/passwords';
 import { encryptSecret } from '../../common/security/mfa';
 import type { MediaStore } from '../../infrastructure/storage/media-store';
+import type { MediaCleanup } from '../../infrastructure/storage/media-cleanup';
 import { MAX_BACKUP_UPLOAD, backupFileName, buildBackupFile, readBackupFile } from './tenant-backup-file';
 import { TEMP_PASSWORD_TTL_MS, deriveKey, generateTempPassword, secretHint } from '../../common/security/secrets';
 import {
@@ -83,7 +86,10 @@ export function platformRoutes(
   mailer: Mailer,
   gate: ServiceGate,
   migrations: MigrationsService,
-  opts: { mfaKey: string; corsOrigins: string[]; secureCookies: boolean; staffAppUrl: string; loginLimit: number; media: MediaStore },
+  opts: {
+    mfaKey: string; corsOrigins: string[]; secureCookies: boolean; staffAppUrl: string; loginLimit: number;
+    media: MediaStore; mediaCleanup: MediaCleanup;
+  },
 ) {
   const emailSecretsKey = deriveKey(opts.mfaKey, 'email-secrets');
   const r = Router();
@@ -214,7 +220,7 @@ export function platformRoutes(
       await db.platform(P(req), (q) =>
         call(q, 'plat.plan_save', [
           code, b.name, b.description, b.priceMonthly, b.priceYearly, b.currency, b.trialDays,
-          b.maxBranches, b.maxTables, b.maxStaff, JSON.stringify(b.features), b.sortOrder, b.isActive,
+          b.maxBranches, b.maxTables, b.maxStaff, JSON.stringify(b.features), b.sortOrder, b.isActive, b.maxMediaMb ?? null,
         ]),
       ),
     );
@@ -530,6 +536,38 @@ export function platformRoutes(
   r.post('/backups/:id/file', limiter, validateBody(passwordConfirmSchema), async (req, res) => {
     await confirmPassword(req, req.body.password);
     await sendBackup(res, await db.platform(P(req), (q) => call<string>(q, 'plat.backup_doc', [idParam(req)])));
+  });
+
+  // ------------------------------------------------------------- photos and 3D models (db/functions/R__85)
+  // Usage against the plan's limit, then: check (deletes nothing) → clean (the count the
+  // admin saw + their password; nothing is deleted if the count changed meanwhile).
+  r.get('/media/settings', async (req, res) => res.json(await db.platform(P(req), (q) => call(q, 'plat.media_settings_get'))));
+  r.put('/media/settings', validateBody(mediaSettingsSchema), async (req, res) => {
+    res.json(await db.platform(P(req), (q) => call(q, 'plat.media_settings_save', [req.body.autoMode])));
+  });
+  r.get('/tenants/:id/media', async (req, res) => {
+    const id = idParam(req);
+    const overview = await db.platform(P(req), (q) => call<Record<string, unknown>>(q, 'plat.media_overview', [id]));
+    res.json({ ...overview, usage: await media.usage(id, true) });
+  });
+  r.post('/tenants/:id/media/check', async (req, res) => {
+    const id = idParam(req);
+    const plan = await opts.mediaCleanup.check(P(req), id);
+    res.json({
+      total: plan.total,
+      unusedFiles: plan.unused.length,
+      unusedBytes: plan.unusedBytes,
+      recent: plan.recent,
+      // Enough for the admin to look at what would go; the count is what they confirm.
+      sample: plan.unused.slice(0, 50).map((f) => ({ name: f.name, url: `/media/${id}/${f.name}`, bytes: f.bytes, modifiedAt: new Date(f.modifiedAt).toISOString() })),
+    });
+  });
+  r.post('/tenants/:id/media/clean', limiter, validateBody(mediaCleanSchema), async (req, res) => {
+    const { expectedFiles, password } = req.body as z.infer<typeof mediaCleanSchema>;
+    await confirmPassword(req, password);
+    const id = idParam(req);
+    const deleted = await opts.mediaCleanup.clean(P(req), id, expectedFiles);
+    res.json({ deleted, usage: await media.usage(id, true) });
   });
 
   // ------------------------------------------------------------- deleting a restaurant for good (db/functions/R__84)

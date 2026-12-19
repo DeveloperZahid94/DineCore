@@ -1080,6 +1080,20 @@ if (process.env.PLATFORM_MFA_KEY) {
   ok((await dl(`backups/${stored[0].id}/file`, { password: newPassword })).status === 200, 'a stored backup downloads');
   ok((await http('PUT', '/platform/backups/settings', { token: pt, body: { enabled: true, everyHours: 1, keep: 3 } })).status === 400, 'backups cannot run more often than every 6 hours');
 
+  // ---- photos and 3D models: usage against the plan, and a clean-up that deletes nothing in use
+  const media0 = (await http('GET', `/platform/tenants/${tenantId}/media`, { token: pt })).body;
+  ok(media0.limitMb >= 10 && media0.usage.files >= 1 && ['off', 'report', 'on'].includes(media0.settings.autoMode), 'a restaurant\'s photo storage shows against its plan', media0);
+  ok((await http('GET', `/platform/tenants/${tenantId}/media`, { token: owner })).status === 401, 'restaurant owners cannot open the platform storage view');
+  const check0 = (await http('POST', `/platform/tenants/${tenantId}/media/check`, { token: pt, body: {} })).body;
+  ok(check0.unusedFiles === 0 && check0.total.files === media0.usage.files, 'files uploaded today are never offered for deletion', check0);
+  const clean = (body) => http('POST', `/platform/tenants/${tenantId}/media/clean`, { token: pt, body });
+  ok((await clean({ expectedFiles: 1, password: 'not-it' })).body.error?.code === 'wrong_password', 'a clean-up needs the password');
+  ok((await clean({ expectedFiles: 3, password: newPassword })).body.error?.code === 'files_changed', 'nothing is deleted when the count is not what was checked');
+  ok((await http('GET', `/platform/tenants/${tenantId}/media`, { token: pt })).body.usage.files === media0.usage.files, 'and every file is still there');
+  ok((await http('PUT', '/platform/media/settings', { token: pt, body: { autoMode: 'sometimes' } })).status === 400, 'the automatic clean-up is off, report or on');
+  const mediaMode = await http('PUT', '/platform/media/settings', { token: pt, body: { autoMode: media0.settings.autoMode } });
+  ok(mediaMode.status === 200 && mediaMode.body.autoMode === media0.settings.autoMode, 'the automatic clean-up mode is saved');
+
   // ---- migrations: what is applied, and applying from the console
   const mig = async (token = pt) => http('GET', '/platform/migrations', { token });
   const applyMig = (body, token = pt) => http('POST', '/platform/migrations/apply', { token, body: { backup: false, password: newPassword, ...body } });
@@ -1165,6 +1179,22 @@ if (process.env.PLATFORM_MFA_KEY) {
   ok((await addBranch('Second')).status === 201, 'Growth: more branches');
   const mineNow = (await http('GET', '/tenant', { token: nadia })).body;
   ok(mineNow.plan_name === 'Growth' && mineNow.used_branches === 2 && mineNow.max_branches === planList[2].maxBranches, 'the restaurant sees its plan and how much is used', mineNow);
+
+  // ---- the plan's storage for photos and 3D models (put back before checking, so a failure leaves the plan as it was)
+  await http('PUT', '/platform/plans/growth', { token: pt, body: { ...planList[2], maxMediaMb: 10 } });
+  const bigModel = Buffer.alloc(11 * 1024 * 1024);
+  bigModel.write('glTF', 0);
+  bigModel.writeUInt32LE(2, 4);
+  const bigForm = new FormData();
+  bigForm.append('file', new Blob([bigModel]), 'big.glb');
+  const tooBig = await http('POST', '/media', { token: nadia, raw: bigForm });
+  const smallForm = new FormData();
+  smallForm.append('file', new Blob([png], { type: 'image/png' }), 'dish.png');
+  const small = await http('POST', '/media', { token: nadia, raw: smallForm });
+  const restoredPlan = await http('PUT', '/platform/plans/growth', { token: pt, body: planList[2] });
+  ok(tooBig.status === 413 && tooBig.body.error?.code === 'media_quota', 'an upload past the plan\'s photo storage is refused', tooBig.body);
+  ok(small.status === 201, 'a small one still fits');
+  ok(restoredPlan.body.maxMediaMb === planList[2].maxMediaMb, 'the plan\'s storage limit is saved', restoredPlan.body);
 
   // ---- a plan that runs out: 7 extra days when paid, none for the trial, then no new orders
   const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);

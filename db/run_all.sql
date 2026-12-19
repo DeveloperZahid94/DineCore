@@ -49,6 +49,7 @@
 \i db/migrations/V037__online_payment.sql
 \i db/migrations/V038__staff_pages_shift.sql
 \i db/migrations/V039__review_indexes.sql
+\i db/migrations/V040__media_storage.sql
 
 \echo '== functions =='
 \i db/functions/R__09_core_modules.sql
@@ -90,6 +91,7 @@
 \i db/functions/R__82_platform_migrations.sql
 \i db/functions/R__83_platform_notices.sql
 \i db/functions/R__84_platform_tenant_delete.sql
+\i db/functions/R__85_platform_media.sql
 
 \echo '== seed =='
 \i db/seed/R__reference_data.sql

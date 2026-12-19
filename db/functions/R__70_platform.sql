@@ -292,7 +292,7 @@ BEGIN
     PERFORM plat._require_admin();
     RETURN (
         SELECT plat._tenant_summary(t.id) || jsonb_build_object(
-            'limits', jsonb_build_object('branches', p.max_branches, 'tables', p.max_tables, 'staff', p.max_staff),
+            'limits', jsonb_build_object('branches', p.max_branches, 'tables', p.max_tables, 'staff', p.max_staff, 'mediaMb', p.max_media_mb),
             'modules', plat._tenant_modules_doc(t.id),   -- R__72
             'theme', t.settings->>'theme', 'brandColor', t.brand_color,
             -- A delete that was started but not finished (R__84): when, and how it was before.

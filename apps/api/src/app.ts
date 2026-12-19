@@ -13,6 +13,7 @@ import type { Database } from './infrastructure/database/db';
 import type { TokenService } from './common/security/tokens';
 import type { Mailer } from './infrastructure/mail/mailer';
 import type { MediaStore } from './infrastructure/storage/media-store';
+import { MediaCleanup } from './infrastructure/storage/media-cleanup';
 import type { AiService } from './infrastructure/ai/ai.service';
 import { authenticate } from './common/middleware/authenticate';
 import { SessionGuard } from './common/security/session-guard';
@@ -50,9 +51,13 @@ export interface AppDeps {
   gate: ServiceGate;
   /** Refuses tokens whose sign-in has ended; shared with the realtime server. */
   sessions?: SessionGuard;
+  /** Deletes unused photos and 3D models; shared with the daily job in main.ts. */
+  mediaCleanup?: MediaCleanup;
 }
 
-export function createApp({ env, db, tokens, logger, mailer, media, ai, gate, sessions = new SessionGuard(db) }: AppDeps) {
+export function createApp({
+  env, db, tokens, logger, mailer, media, ai, gate, sessions = new SessionGuard(db), mediaCleanup = new MediaCleanup(db, media, logger),
+}: AppDeps) {
   const app = express();
   const production = env.NODE_ENV === 'production';
 
@@ -129,6 +134,7 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai, gate, se
       staffAppUrl: env.STAFF_APP_URL,
       loginLimit: production ? 10 : 200,
       media,
+      mediaCleanup,
     }));
   }
 

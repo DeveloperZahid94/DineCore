@@ -8,7 +8,7 @@
 --   * writes are wrapped in WITH (...), where PostgreSQL accepts no DDL.
 --
 -- After adding a table or column in a migration, touch this file so the views are
--- rebuilt (db/tests/T021 fails until then). Last change: pay_options, payment_claims, tables.online_pay_allowed (V037), users.pages / shift columns (V038).
+-- rebuilt (db/tests/T021 fails until then). Last change: subscription_plans.max_media_mb, media_settings (V040).
 -- Run as dinecore_owner.
 -- =============================================================================
 \set ON_ERROR_STOP on

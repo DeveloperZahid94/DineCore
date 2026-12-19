@@ -3,7 +3,7 @@ import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { IconComponent, PagesComponent, SheetComponent, paged } from '@dinecore/ui';
 import { ToastService, errorMessage } from '@dinecore/web-core';
-import { PlatformApi, type BackupsOverview, type RestoreResult } from './platform-api';
+import { PlatformApi, type BackupsOverview, type MediaAutoMode, type MediaSettings, type RestoreResult } from './platform-api';
 
 /**
  * One backup per restaurant: download to this computer, keep in the database, or both on a schedule.
@@ -35,6 +35,28 @@ import { PlatformApi, type BackupsOverview, type RestoreResult } from './platfor
         </div>
         <p class="dc-faint">Database: {{ mb(d.databaseBytes) }} MB, of which backups {{ mb(d.backupBytes) }} MB. Neon's free plan holds 1,000 MB.
           Backups inside the database do not help if the database itself is lost, so download one regularly too.</p>
+      </form>
+
+      <form class="dc-card auto" (ngSubmit)="saveMedia()">
+        <div class="head">
+          <div><h2><dc-icon name="image" />Automatic photo clean-up</h2>
+            <p class="dc-faint">Once a day, deletes photos and 3D models that nothing uses any more, in every restaurant. Kept always: anything a dish
+              (also an archived one), a payment QR code, a logo or a stored backup uses, and anything uploaded in the last 24 hours.
+              A restaurant that would lose more than half its files is skipped and left for a check from its Photos tab.</p></div>
+        </div>
+        <div class="row">
+          <label class="dc-field"><span>Mode</span>
+            <select class="dc-input" name="mediaMode" [(ngModel)]="mediaMode">
+              <option ngValue="off">Off</option>
+              <option ngValue="report">Report only (logs what it would delete)</option>
+              <option ngValue="on">On: delete unused files</option>
+            </select>
+          </label>
+          <button class="dc-btn dc-btn--primary" type="submit" [disabled]="busy() || !media()"><dc-icon name="save" [size]="16" />Save</button>
+        </div>
+        @if (media(); as m) {
+          <p class="dc-faint">Last run: {{ m.lastRunAt ? (m.lastRunAt | date: 'd MMM y, HH:mm') : 'not yet' }}. To clean one restaurant now, open it and use its Photos tab.</p>
+        }
       </form>
 
       <form class="dc-card restore" (ngSubmit)="restore()">
@@ -136,6 +158,8 @@ export class BackupsComponent implements OnInit {
   protected readonly restoreError = signal('');
   protected readonly restoring = signal(false);
   protected readonly restored = signal<RestoreResult | null>(null);
+  protected readonly media = signal<MediaSettings | null>(null);
+  protected readonly mediaMode = signal<MediaAutoMode>('report');
 
   protected readonly intervals = computed(() => {
     const list = [{ hours: 12, label: 'Every 12 hours' }, { hours: 24, label: 'Every day' }, { hours: 168, label: 'Every week' }, { hours: 720, label: 'Every 30 days' }];
@@ -148,6 +172,7 @@ export class BackupsComponent implements OnInit {
   protected readonly rows = paged(() => this.shown(), () => this.find());
 
   async ngOnInit() {
+    void this.loadMedia();
     await this.load();
     const s = this.data()?.settings;
     if (!s) return;
@@ -162,6 +187,25 @@ export class BackupsComponent implements OnInit {
     } catch (err) {
       this.error.set(errorMessage(err));
     }
+  }
+
+  private async loadMedia() {
+    try {
+      const m = await this.api.mediaSettings();
+      this.media.set(m);
+      this.mediaMode.set(m.autoMode);
+    } catch (err) {
+      this.error.set(errorMessage(err));
+    }
+  }
+
+  protected saveMedia() {
+    return this.work(async () => {
+      const m = await this.api.saveMediaSettings(this.mediaMode());
+      this.media.set(m);
+      this.toast.success(m.autoMode === 'on' ? 'Unused photos are now deleted once a day.'
+        : m.autoMode === 'report' ? 'The clean-up now only reports what it would delete.' : 'The automatic photo clean-up is off.');
+    }, this.error);
   }
 
   protected mb(bytes: number) {

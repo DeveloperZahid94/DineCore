@@ -23,6 +23,15 @@
   }
 }
 
+/* A usage bar: label, "used / limit", and the bar (.hot from 90 %). */
+.pa-meter {
+  display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: var(--dc-text-sm); font-weight: 700;
+  .bar { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: var(--dc-surface-3); overflow: hidden;
+    span { display: block; height: 100%; border-radius: 4px; background: var(--dc-gradient); transition: width var(--dc-dur-slow) var(--dc-ease-out);
+      &.hot { background: var(--dc-danger); } } }
+}
+@media (prefers-reduced-motion: reduce) { .pa-meter .bar span { transition: none; } }
+
 .pa-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .pa-row--end { justify-content: flex-end; }
 .pa-spacer { flex: 1 1 auto; }

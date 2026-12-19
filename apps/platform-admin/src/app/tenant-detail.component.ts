@@ -10,17 +10,18 @@ import { EmailSettingsComponent } from './email-settings.component';
 import { InvoiceListComponent } from './invoice-list.component';
 import { TenantModulesComponent } from './tenant-modules.component';
 import { TenantDeleteComponent } from './tenant-delete.component';
+import { TenantMediaComponent } from './tenant-media.component';
 import {
   PlatformApi, SUBSCRIPTION_BADGE, SUBSCRIPTION_LABEL, money,
   type Credentials, type Plan, type TenantDetail, type TenantStatus, type TenantUser,
 } from './platform-api';
 
-type Section = 'overview' | 'membership' | 'look' | 'modules' | 'invoices' | 'users' | 'email';
+type Section = 'overview' | 'membership' | 'look' | 'modules' | 'invoices' | 'users' | 'email' | 'photos';
 
 /** Everything the platform admin can do for one restaurant. */
 @Component({
   selector: 'dc-tenant-detail',
-  imports: [FormsModule, DatePipe, DecimalPipe, IconComponent, CredentialsCardComponent, EmailSettingsComponent, InvoiceListComponent, TenantModulesComponent, PagesComponent, SheetComponent, NoticeFormComponent, TenantDeleteComponent, ThemePickerComponent],
+  imports: [FormsModule, DatePipe, DecimalPipe, IconComponent, CredentialsCardComponent, EmailSettingsComponent, InvoiceListComponent, TenantModulesComponent, PagesComponent, SheetComponent, NoticeFormComponent, TenantDeleteComponent, TenantMediaComponent, ThemePickerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './tenant-detail.component.html',
   styleUrl: './tenant-detail.component.scss',
@@ -43,7 +44,7 @@ export class TenantDetailComponent implements OnInit {
   protected readonly noticing = signal(false);
   protected readonly subLabel = SUBSCRIPTION_LABEL;
   protected readonly subBadge = SUBSCRIPTION_BADGE;
-  protected readonly sections: { id: Section; label: string; icon: 'gauge' | 'layers' | 'receipt' | 'users' | 'mail' | 'grid' | 'palette' }[] = [
+  protected readonly sections: { id: Section; label: string; icon: 'gauge' | 'layers' | 'receipt' | 'users' | 'mail' | 'grid' | 'palette' | 'image' }[] = [
     { id: 'overview', label: 'Overview', icon: 'gauge' },
     { id: 'membership', label: 'Membership', icon: 'layers' },
     { id: 'look', label: 'Look', icon: 'palette' },
@@ -51,6 +52,7 @@ export class TenantDetailComponent implements OnInit {
     { id: 'invoices', label: 'Invoices', icon: 'receipt' },
     { id: 'users', label: 'Users', icon: 'users' },
     { id: 'email', label: 'Email', icon: 'mail' },
+    { id: 'photos', label: 'Photos', icon: 'image' },
   ];
 
   // membership form

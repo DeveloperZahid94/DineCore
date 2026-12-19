@@ -8,6 +8,7 @@ import { TokenService } from './common/security/tokens';
 import { Mailer } from './infrastructure/mail/mailer';
 import { deriveKey } from './common/security/secrets';
 import { MediaStore } from './infrastructure/storage/media-store';
+import { MediaCleanup } from './infrastructure/storage/media-cleanup';
 import { AiService } from './infrastructure/ai/ai.service';
 import { Realtime } from './infrastructure/realtime/realtime';
 import { OutboxDispatcher } from './infrastructure/realtime/outbox-dispatcher';
@@ -40,7 +41,8 @@ async function main() {
 
   const gate = new ServiceGate(db, logger);
   const sessions = new SessionGuard(db);
-  const app = createApp({ env, db, tokens, logger, mailer, media, ai, gate, sessions });
+  const mediaCleanup = new MediaCleanup(db, media, logger);
+  const app = createApp({ env, db, tokens, logger, mailer, media, ai, gate, sessions, mediaCleanup });
   const server = createServer(app);
   const realtime = new Realtime(server, env.CORS_ORIGINS, tokens, db, logger, sessions);
   gate.onChange = () => realtime.broadcast('service.changed');
@@ -97,12 +99,19 @@ async function main() {
   const backupTimers = [setTimeout(runBackups, 60_000), setInterval(runBackups, 15 * 60 * 1000)];
   backupTimers.forEach((t) => t.unref());
 
+  // Unused photos and 3D models: asked every hour, run at most once a day across all servers
+  // (sys.media_sweep_claim). Off / report only / on is chosen in the platform console.
+  const runMediaCleanup = () => void mediaCleanup.runDaily();
+  const mediaTimers = [setTimeout(runMediaCleanup, 5 * 60 * 1000), setInterval(runMediaCleanup, 60 * 60 * 1000)];
+  mediaTimers.forEach((t) => t.unref());
+
   const shutdown = (signal: string) => {
     logger.info(`${signal} received, shutting down`);
     setTimeout(() => process.exit(1), 10_000).unref();
     void (async () => {
       clearInterval(housekeeping);
       backupTimers.forEach((t) => clearTimeout(t));
+      mediaTimers.forEach((t) => clearTimeout(t));
       whatsapp.stop();
       await dispatcher.stop();
       await realtime.close();

@@ -22,6 +22,18 @@ BEGIN
 END $$;
 REVOKE EXECUTE ON FUNCTION app._media_url(text) FROM dinecore_app;
 
+-- How much this restaurant may keep in uploaded photos and 3D models, in MB (its plan's
+-- limit, V040). The API checks it before saving an upload.
+CREATE OR REPLACE FUNCTION app.media_limit_mb() RETURNS int
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    PERFORM core.assert_permission('menu.manage');
+    RETURN (SELECT p.max_media_mb FROM core.tenants t JOIN core.subscription_plans p ON p.id = t.plan_id
+             WHERE t.id = core.ctx_tenant_id());
+END $$;
+
 CREATE OR REPLACE FUNCTION app._money(p_value text, p_field text) RETURNS numeric
 LANGUAGE plpgsql IMMUTABLE
 SET search_path = pg_catalog, pg_temp
