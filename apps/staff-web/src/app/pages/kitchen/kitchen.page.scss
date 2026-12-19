@@ -1,13 +1,14 @@
 // Kitchen display: dark, high-contrast and dense, so many tickets fit on one screen.
-// Status accents are local KDS variables.
+// Status accents: the design system's status colours where one fits; accepted and
+// preparing have no status token and keep fixed hues (they must not change with the theme).
 :host {
-  --kds-new: #8ec5ff;
+  --kds-new: var(--dc-info);
   --kds-accepted: #b9a6ff;
   --kds-preparing: #ffbd5c;
-  --kds-ready: #5ee0a0;
-  --kds-warn: #ffcd5e;
-  --kds-late: #ff6b78;
-  --card: #131117;
+  --kds-ready: var(--dc-success);
+  --kds-warn: var(--dc-warning);
+  --kds-late: var(--dc-danger);
+  --card: var(--dc-bg-raised);
 
   position: relative;
   display: flex;
@@ -17,7 +18,7 @@
   background:
     radial-gradient(1000px 500px at 0% -10%, color-mix(in srgb, var(--dc-brand) 9%, transparent), transparent 60%),
     radial-gradient(900px 500px at 100% 110%, color-mix(in srgb, var(--dc-violet) 8%, transparent), transparent 60%),
-    #070609;
+    var(--dc-bg);
 }
 :host(.fs) { min-height: 100dvh; }
 

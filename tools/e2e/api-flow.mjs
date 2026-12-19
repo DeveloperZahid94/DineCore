@@ -16,6 +16,12 @@ import sharp from 'sharp';
 const root = resolve(import.meta.dirname, '..', '..');
 if (existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
 const BASE = process.env.API_URL ?? 'http://localhost:3000';
+// This suite writes: it registers restaurants, creates a platform admin and applies
+// migrations. Never against a shared or production server by accident.
+if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(BASE).hostname) && !process.argv.includes('--allow-remote')) {
+  console.error(`Refusing to run against ${BASE}: this suite creates data. Use tools/deploy/check.mjs for a read-only smoke test, or pass --allow-remote.`);
+  process.exit(1);
+}
 const API = `${BASE}/api/v1`;
 const ORIGIN = 'http://localhost:4201';
 const run = Date.now().toString(36);
@@ -326,6 +332,20 @@ ok((await http('GET', `/bills/${bill.body.id}`, { token: b })).status === 404, '
 ok((await http('GET', `/bills?branchId=${branchId}&from=${yesterday}&to=${tomorrow}`, { token: b })).status === 404, 'tenant B cannot list tenant A bills');
 ok((await http('GET', `/branches/${branchId}/kitchen`, { token: b })).status === 404, 'tenant B cannot read tenant A kitchen');
 ok((await http('GET', `/orders/${order.body.orderId}`, { token: b })).status === 404, 'tenant B cannot read tenant A order');
+{
+  // An owner's "all branches" covers only their own restaurant: naming another restaurant's branch joins no shared room.
+  const bSocket = io(`${BASE}/staff`, { path: '/realtime', auth: { token: b }, transports: ['websocket'] });
+  await new Promise((r) => bSocket.on('connect', r));
+  await bSocket.emitWithAck('join', { branchId });
+  let leaked = false;
+  bSocket.on('event', (e) => { if (e.topic === 'menu.availability') leaked = true; });
+  const seen = waitFor(staffSocket, 'menu.availability');
+  await http('POST', `/menu/items/${item.body.id}/availability`, { token: owner, body: { branchId, available: true } });
+  await seen;
+  await new Promise((r) => setTimeout(r, 300));
+  ok(!leaked, 'tenant B\'s owner cannot follow tenant A\'s branch in real time');
+  bSocket.close();
+}
 ok((await http('GET', '/public/menu', { guest: 'x'.repeat(43) })).status === 401, 'forged guest token rejected');
 
 // ------------------------------------------------------------------ table management

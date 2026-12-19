@@ -62,6 +62,14 @@ const REQUEST_LABEL: Record<ServiceRequest['kind'], { label: string; icon: IconN
   cutlery: { label: 'Needs cutlery', icon: 'cutlery' },
 };
 
+/** What the floor shows: tables and their sessions, orders and dishes, calls, bills, shifts. */
+const WAITER_TOPICS = [
+  'floor.changed', 'table.session.opened', 'table.session.closed', 'table.session.merged', 'table.session.moved', 'table.assigned',
+  'order.created', 'order.updated', 'order.ready', 'order.served', 'order.cancelled', 'order.moved', 'kitchen.ticket.updated',
+  'service.request.created', 'service.request.updated', 'bill.requested', 'bill.generated',
+  'payment.recorded', 'payment.reversed', 'payment.claimed', 'payment.claim.decided', 'staff.shift', 'reservation.changed',
+];
+
 @Component({
   selector: 'dc-waiter-page',
   imports: [FormsModule, MoneyPipe, SheetComponent, MenuPickerComponent, IconComponent, SpotlightDirective, RevealDirective, FloorPlanComponent, ReservationsComponent, ServiceTeamComponent],
@@ -199,13 +207,21 @@ export class WaiterPage {
     void this.fmt.load();
     const destroyRef = inject(DestroyRef);
     const reload = debounce(() => void this.load(), 200);
-    const off = this.realtime.on(['*'], reload);
+    const off = this.realtime.on(WAITER_TOPICS, reload);
     const tick = setInterval(() => this.now.set(Date.now()), 30_000);
-    const poll = setInterval(() => void this.load(), 45_000);
+    // A safety net for missed events; a hidden tab skips it and catches up when shown again.
+    const poll = setInterval(() => {
+      if (!document.hidden) void this.load();
+    }, 45_000);
+    const onVisible = () => {
+      if (!document.hidden) reload();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     destroyRef.onDestroy(() => {
       off();
       clearInterval(tick);
       clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
     });
     effect(() => {
       this.branches.currentId();
@@ -248,13 +264,13 @@ export class WaiterPage {
     if (!b) return;
     const seq = ++this.seq;
     try {
-      const [floor, orders, requests] = await Promise.all([
+      const [floor, orders, requests, board] = await Promise.all([
         firstValueFrom(this.http.get<Floor>(`${this.api}/api/v1/branches/${b}/floor`)),
         firstValueFrom(this.http.get<{ items: OrderDoc[] }>(`${this.api}/api/v1/branches/${b}/orders`, { params: { scope: 'active' } })),
         firstValueFrom(this.http.get<{ items: ServiceRequest[] }>(`${this.api}/api/v1/branches/${b}/requests`)),
+        // The service board is extra: the floor still works without it.
+        firstValueFrom(this.http.get<ServiceBoard>(`${this.api}/api/v1/branches/${b}/service-board`)).catch(() => null),
       ]);
-      // The service board is extra: the floor still works without it.
-      const board = await firstValueFrom(this.http.get<ServiceBoard>(`${this.api}/api/v1/branches/${b}/service-board`)).catch(() => null);
       if (seq !== this.seq) return;
       // Alert once per batch of dishes that reach the pass.
       const readyKey = (o: OrderDoc) => `${o.id}:${readyItems(o).map((i) => i.id).join(',')}`;
@@ -263,9 +279,10 @@ export class WaiterPage {
       // waiter, and calls another waiter has left too long ("can you help?").
       const newReq = requests.items.filter((r) => !this.seenRequests.has(r.id) && !r.mine && !r.assignedTo);
       const newEscalated = requests.items.filter((r) => r.escalated && r.assignedTo && !r.mine && !this.seenEscalated.has(r.id));
-      requests.items.filter((r) => r.escalated).forEach((r) => this.seenEscalated.add(r.id));
-      orders.items.filter((o) => isPickupReady(o)).forEach((o) => this.seenReady.add(readyKey(o)));
-      requests.items.forEach((r) => this.seenRequests.add(r.id));
+      // Remember only what is on the floor now, so these sets never grow over a long shift.
+      this.seenEscalated = new Set(requests.items.filter((r) => r.escalated).map((r) => r.id));
+      this.seenReady = new Set(orders.items.filter((o) => isPickupReady(o)).map(readyKey));
+      this.seenRequests = new Set(requests.items.map((r) => r.id));
       if (!this.firstLoad && newEscalated.length && !newReady.length && !newReq.length) {
         navigator.vibrate?.([80, 40, 80]);
         this.toast.show(`Table ${newEscalated[0].tableLabel} is still waiting for ${newEscalated[0].assignedName ?? 'their waiter'} — can you help?`, 'error', 8000);

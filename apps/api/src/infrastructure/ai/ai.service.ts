@@ -119,7 +119,7 @@ export class AiService {
     try {
       const response = await this.client.beta.messages.parse({
         model: this.model,
-        max_tokens: 4000,
+        max_tokens: 1024, // replies are a few sentences of JSON
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         output_config: { effort: 'low', format: betaZodOutputFormat(schema) },

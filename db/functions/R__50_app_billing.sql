@@ -273,6 +273,16 @@ BEGIN
     SELECT * INTO v_bill FROM core.bills WHERE id = p_bill_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Bill not found' USING ERRCODE = 'DC404'; END IF;
     PERFORM core.assert_branch(v_bill.branch_id);
+    -- Again under the lock: a retry that waited for the first attempt returns its payment
+    -- (instead of failing on the unique key, or on 'bill_not_open' once it is paid).
+    SELECT * INTO v_existing FROM core.payments WHERE idempotency_key = p_idem;
+    IF FOUND THEN
+        IF v_existing.bill_id <> p_bill_id THEN
+            RAISE EXCEPTION 'Duplicate request key' USING ERRCODE = 'DC409', HINT = 'idempotency_conflict';
+        END IF;
+        RETURN jsonb_build_object('paymentId', v_existing.id, 'changeDue', v_existing.change_due::text,
+                                  'duplicate', true, 'bill', app._bill_doc(p_bill_id));
+    END IF;
     IF v_bill.status <> 'open' THEN
         RAISE EXCEPTION 'This bill is %', v_bill.status USING ERRCODE = 'DC422', HINT = 'bill_not_open';
     END IF;

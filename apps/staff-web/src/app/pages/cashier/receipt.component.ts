@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, ViewEncapsulation, computed, inject, input } from '@angular/core';
 import { toMinor } from '@dinecore/domain';
-import { MoneyPipe } from '@dinecore/ui';
+import { MoneyPipe, printElement } from '@dinecore/ui';
 import { dateTimeIn, rateLabel, type BillDoc } from '../orders/ops-shared';
 
 /**
@@ -91,25 +91,8 @@ export class ReceiptComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   print() {
-    const receipt = this.host.querySelector('.dc-receipt');
-    if (!receipt) return;
-    const frame = document.createElement('iframe');
-    frame.setAttribute('aria-hidden', 'true');
-    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
-    document.body.appendChild(frame);
-    const doc = frame.contentDocument;
-    const win = frame.contentWindow;
-    if (!doc || !win) return frame.remove();
-    doc.open();
-    doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${this.bill().billNumber}</title><style>${PRINT_CSS}</style></head><body>${receipt.outerHTML}</body></html>`);
-    doc.close();
-    const cleanup = () => setTimeout(() => frame.remove(), 500);
-    win.addEventListener('afterprint', cleanup, { once: true });
-    setTimeout(() => {
-      win.focus();
-      win.print();
-      cleanup();
-    }, 50);
+    const receipt = this.host.querySelector<HTMLElement>('.dc-receipt');
+    if (receipt) printElement(receipt, { title: this.bill().billNumber, css: PRINT_CSS, withElement: true });
   }
   protected readonly m = toMinor;
   protected readonly rate = rateLabel;

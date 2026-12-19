@@ -31,7 +31,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 42px;
+  min-height: 44px; // touch target
   padding: 0 18px;
   overflow: hidden;
   isolation: isolate;
@@ -85,7 +85,13 @@
   &--sm { min-height: 34px; padding: 0 13px; font-size: var(--dc-text-xs); }
   &--lg { min-height: 54px; padding: 0 28px; font-size: var(--dc-text-md); }
   &--block { width: 100%; }
-  &--icon { width: 42px; padding: 0; }
+  &--icon { width: 44px; padding: 0; }
+}
+
+// Touch screens: compact controls still get a 44 px target.
+@media (pointer: coarse) {
+  .dc-btn--sm,
+  .dc-tabs button { min-height: 44px; }
 }
 
 // ---- Forms -------------------------------------------------------------------

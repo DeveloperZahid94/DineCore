@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input } from '@angular/core';
 import { toMinor } from '@dinecore/domain';
-import { MoneyPipe } from '@dinecore/ui';
+import { MoneyPipe, printElement } from '@dinecore/ui';
 import { ADJUST_KIND, PAY_TYPE, hoursLabel, type Payslip } from './payroll-shared';
 
 /** Printed on white paper whatever the app theme (plain colours on purpose). */
@@ -95,24 +95,7 @@ export class PayslipComponent {
 
   /** Prints only the payslip, through a hidden frame (no app around it). */
   print() {
-    const el = this.host.querySelector('.slip');
-    if (!el) return;
-    const frame = document.createElement('iframe');
-    frame.setAttribute('aria-hidden', 'true');
-    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
-    document.body.appendChild(frame);
-    const doc = frame.contentDocument;
-    const win = frame.contentWindow;
-    if (!doc || !win) return frame.remove();
-    doc.open();
-    doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>Payslip ${this.slip().name} ${this.slip().label}</title><style>${PRINT_CSS}</style></head><body>${el.outerHTML}</body></html>`);
-    doc.close();
-    const cleanup = () => setTimeout(() => frame.remove(), 500);
-    win.addEventListener('afterprint', cleanup, { once: true });
-    setTimeout(() => {
-      win.focus();
-      win.print();
-      cleanup();
-    }, 50);
+    const el = this.host.querySelector<HTMLElement>('.slip');
+    if (el) printElement(el, { title: `Payslip ${this.slip().name} ${this.slip().label}`, css: PRINT_CSS, withElement: true });
   }
 }

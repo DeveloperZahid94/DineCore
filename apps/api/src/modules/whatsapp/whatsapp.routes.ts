@@ -5,6 +5,7 @@ import { requirePermission, tenantContext } from '../../common/middleware/authen
 import { validateBody } from '../../common/middleware/validate';
 import { AppError } from '../../common/errors';
 import { requestMeta } from '../../common/http';
+import { limiter } from '../../common/rate-limit';
 import { decryptSecret, encryptSecret } from '../../common/security/mfa';
 import { secretHint } from '../../common/security/secrets';
 import { call, type Database } from '../../infrastructure/database/db';
@@ -23,6 +24,8 @@ export interface WhatsAppDeps {
 export function whatsappRoutes({ db, logger, secretsKey, allowDevProvider }: WhatsAppDeps) {
   const r = Router();
   const T = tenantContext;
+  // A test message goes to any number the manager types: cap it per restaurant.
+  const testLimiter = limiter({ windowMinutes: 60, limit: 20, key: (req) => `wa-test:${req.auth?.tenantId ?? 'anon'}`, message: 'Too many test messages. Try again later.' });
 
   r.get('/whatsapp-settings', requirePermission('tenant.manage'), async (req, res) => {
     const doc = await db.tenant(T(req), (q) => call<Record<string, unknown>>(q, 'app.whatsapp_settings_get'));
@@ -43,7 +46,7 @@ export function whatsappRoutes({ db, logger, secretsKey, allowDevProvider }: Wha
   });
 
   // Sends one test message to the owner's own number, right away, and records the result.
-  r.post('/whatsapp-settings/test', requirePermission('tenant.manage'), validateBody(whatsappTestSchema), async (req, res) => {
+  r.post('/whatsapp-settings/test', requirePermission('tenant.manage'), testLimiter, validateBody(whatsappTestSchema), async (req, res) => {
     const ctx = T(req);
     const [row] = await db.system(requestMeta(req), (q) =>
       q<{ provider: 'meta' | 'twilio' | 'dev'; sender_id: string | null; account_id: string | null; secret_enc: string | null; template_language: string }>(

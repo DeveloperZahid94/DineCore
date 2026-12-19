@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { API_URL, BranchStore, ToastService, errorCode, errorMessage, fillTemplate, speak as say } from '@dinecore/web-core';
@@ -209,6 +209,7 @@ export class KitchenVoiceSettingsComponent {
       const read = () => this.voices.set(window.speechSynthesis.getVoices().map((x) => x.lang));
       read();
       window.speechSynthesis.addEventListener('voiceschanged', read);
+      inject(DestroyRef).onDestroy(() => window.speechSynthesis.removeEventListener('voiceschanged', read));
     }
   }
 

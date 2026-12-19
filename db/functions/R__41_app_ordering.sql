@@ -249,7 +249,16 @@ BEGIN
     END IF;
 
     SELECT * INTO v_s FROM core.table_sessions WHERE id = p_session_id FOR UPDATE;
-    IF NOT FOUND OR v_s.status = 'closed' THEN
+    -- Again under the lock: a retry that waited for the first attempt now sees its order
+    -- (instead of failing on the unique key).
+    SELECT * INTO v_existing FROM core.orders WHERE idempotency_key = p_idem;
+    IF FOUND AND v_existing.session_id = p_session_id THEN
+        RETURN jsonb_build_object('orderId', v_existing.id, 'orderNumber', v_existing.order_number,
+                                  'status', v_existing.status, 'duplicate', true);
+    ELSIF FOUND THEN
+        RAISE EXCEPTION 'Duplicate request key' USING ERRCODE = 'DC409', HINT = 'idempotency_conflict';
+    END IF;
+    IF v_s.id IS NULL OR v_s.status = 'closed' THEN
         RAISE EXCEPTION 'This table session is closed' USING ERRCODE = 'DC422', HINT = 'session_closed';
     END IF;
     SELECT * INTO v_b   FROM core.branches WHERE id = v_s.branch_id;
@@ -636,7 +645,9 @@ BEGIN
     PERFORM core.assert_branch(v_t.branch_id);
     -- Serialise with merges/transfers on this table, then use its own session or
     -- the one it is merged into.
-    PERFORM 1 FROM core.tables WHERE id = p_table_id FOR SHARE;
+    -- NO KEY UPDATE, not SHARE: two shared locks don't conflict, so two devices opening the
+    -- same table would both insert and one would fail on one_open_session_per_table.
+    PERFORM 1 FROM core.tables WHERE id = p_table_id FOR NO KEY UPDATE;
     v_id := app._table_session(p_table_id);
     IF v_id IS NULL THEN
         INSERT INTO core.table_sessions (tenant_id, branch_id, table_id, confirmed)
@@ -663,7 +674,7 @@ BEGIN
     PERFORM core.assert_branch(v_s.branch_id);
     PERFORM app._assert_sees_session(v_s.id);
     UPDATE core.table_sessions SET confirmed = true WHERE id = p_session_id;
-    FOR v_o IN SELECT id FROM core.orders WHERE session_id = p_session_id AND status = 'awaiting_confirmation' LOOP
+    FOR v_o IN SELECT id FROM core.orders WHERE session_id = p_session_id AND status = 'awaiting_confirmation' ORDER BY id FOR UPDATE LOOP
         UPDATE core.kitchen_tickets SET status = 'new', released_at = now() WHERE order_id = v_o AND status = 'held';
         PERFORM app._recompute_order(v_o);
         PERFORM core.emit('order.created', v_s.branch_id, v_s.id,
@@ -709,7 +720,7 @@ RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-DECLARE v_tz text;
+DECLARE v_tz text; v_own boolean := app._own_tables_only(); v_me uuid := core.ctx_user_id();
 BEGIN
     PERFORM core.assert_permission('order.read');
     PERFORM core.assert_branch(p_branch_id);
@@ -718,7 +729,9 @@ BEGIN
         SELECT jsonb_agg(app._order_doc(o.id, true) ORDER BY o.placed_at DESC)
         FROM (SELECT o.id, o.placed_at FROM core.orders o
               WHERE o.branch_id = p_branch_id
-                AND app._sees_session(o.session_id)        -- waiters: their own tables only
+                -- waiters: their own tables only (checked once, not per order)
+                AND (NOT v_own OR o.session_id IS NULL OR EXISTS (SELECT 1 FROM core.table_sessions s
+                       WHERE s.id = o.session_id AND (s.waiter_id IS NULL OR s.waiter_id = v_me)))
                 AND CASE p_scope
                       WHEN 'active' THEN o.status NOT IN ('served', 'completed', 'cancelled')
                       WHEN 'today'  THEN o.order_day = (now() AT TIME ZONE v_tz)::date
@@ -813,6 +826,9 @@ AS $$
 #variable_conflict use_column
 DECLARE v_k core.kitchen_tickets%ROWTYPE; v_ok boolean;
 BEGIN
+    -- Lock order: order -> ticket -> dishes, the same in every kitchen and cancel path,
+    -- so a whole-ticket tap and a single-dish tap (or a cancel) cannot deadlock.
+    PERFORM 1 FROM core.orders WHERE id = (SELECT order_id FROM core.kitchen_tickets WHERE id = p_ticket_id) FOR UPDATE;
     SELECT * INTO v_k FROM core.kitchen_tickets WHERE id = p_ticket_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Ticket not found' USING ERRCODE = 'DC404'; END IF;
     PERFORM core.assert_branch(v_k.branch_id);
@@ -910,6 +926,9 @@ AS $$
 DECLARE v_i core.order_items%ROWTYPE; v_k core.kitchen_tickets%ROWTYPE; v_o core.orders%ROWTYPE;
 BEGIN
     PERFORM core.assert_permission('kitchen.operate');
+    -- Lock order: order -> ticket -> dish (see ticket_set_status).
+    PERFORM 1 FROM core.orders WHERE id = (SELECT order_id FROM core.order_items WHERE id = p_item_id) FOR UPDATE;
+    PERFORM 1 FROM core.kitchen_tickets WHERE id = (SELECT ticket_id FROM core.order_items WHERE id = p_item_id) FOR UPDATE;
     SELECT * INTO v_i FROM core.order_items WHERE id = p_item_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Dish not found' USING ERRCODE = 'DC404'; END IF;
     SELECT * INTO v_k FROM core.kitchen_tickets WHERE id = v_i.ticket_id;
@@ -964,6 +983,9 @@ BEGIN
                 WHERE oi.id = ANY (p_item_ids) LOOP
         PERFORM app._assert_sees_session(v_b);
     END LOOP;
+    -- Lock order: orders -> tickets -> dishes, each in id order (see ticket_set_status).
+    PERFORM 1 FROM core.orders WHERE id IN (SELECT order_id FROM core.order_items WHERE id = ANY (p_item_ids)) ORDER BY id FOR UPDATE;
+    PERFORM 1 FROM core.kitchen_tickets WHERE id IN (SELECT ticket_id FROM core.order_items WHERE id = ANY (p_item_ids)) ORDER BY id FOR UPDATE;
     UPDATE core.order_items SET status = 'served', served_at = now()
      WHERE id = ANY (p_item_ids) AND status = 'ready';
     GET DIAGNOSTICS v_n = ROW_COUNT;
@@ -1009,6 +1031,7 @@ RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
+DECLARE v_own boolean := app._own_tables_only(); v_me uuid := core.ctx_user_id();
 BEGIN
     IF NOT core.has_permission('bill.manage') THEN PERFORM core.assert_permission('service.operate'); END IF;
     PERFORM core.assert_branch(p_branch_id);
@@ -1029,7 +1052,7 @@ BEGIN
         LEFT JOIN core.users u ON u.id = r.acknowledged_by
         LEFT JOIN core.users w ON w.id = r.assigned_to
         WHERE r.branch_id = p_branch_id AND r.status <> 'resolved'
-          AND (NOT app._own_tables_only() OR r.assigned_to IS NULL OR r.assigned_to = core.ctx_user_id()
+          AND (NOT v_own OR r.assigned_to IS NULL OR r.assigned_to = v_me
                OR (r.status = 'open' AND now() - r.created_at > make_interval(secs => b.call_escalate_seconds)))), '[]');
 END $$;
 

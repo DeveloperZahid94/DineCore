@@ -215,11 +215,15 @@ AS $$
 #variable_conflict use_column
 BEGIN
     RETURN QUERY
-    UPDATE core.session_guests g SET last_seen_at = now()
-      FROM core.table_sessions s
-     WHERE g.token_hash = p_guest_hash AND s.id = g.session_id
-       AND (s.status <> 'closed' OR s.closed_at > now() - interval '2 hours')   -- read-only grace after closing
-    RETURNING s.tenant_id, s.branch_id, s.id, g.id, s.table_id, s.status;
+    SELECT s.tenant_id, s.branch_id, s.id, g.id, s.table_id, s.status
+      FROM core.session_guests g JOIN core.table_sessions s ON s.id = g.session_id
+     WHERE g.token_hash = p_guest_hash
+       AND (s.status <> 'closed' OR s.closed_at > now() - interval '2 hours');  -- read-only grace after closing
+    -- Runs on every guest request: write last_seen_at at most once a minute, not on every read.
+    IF FOUND THEN
+        UPDATE core.session_guests g SET last_seen_at = now()
+         WHERE g.token_hash = p_guest_hash AND g.last_seen_at < now() - interval '1 minute';
+    END IF;
 END $$;
 
 -- -----------------------------------------------------------------------------
@@ -249,8 +253,16 @@ RETURNS int
 LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-    WITH d AS (DELETE FROM core.outbox_events WHERE published_at < now() - interval '3 days' RETURNING 1)
-    SELECT count(*)::int FROM d
+    -- Housekeeping, called hourly by the outbox dispatcher. Besides published events it removes
+    -- dead letters (never delivered after 10 tries) and sign-in rows long past their expiry,
+    -- which otherwise grow forever (one refresh-token row per device every ~15 minutes).
+    WITH d AS (DELETE FROM core.outbox_events
+                WHERE published_at < now() - interval '3 days'
+                   OR (published_at IS NULL AND attempts >= 10 AND created_at < now() - interval '7 days') RETURNING 1),
+         r AS (DELETE FROM core.refresh_tokens WHERE expires_at < now() - interval '30 days' RETURNING 1),
+         p AS (DELETE FROM core.platform_sessions WHERE expires_at < now() - interval '30 days' RETURNING 1),
+         t AS (DELETE FROM core.password_reset_tokens WHERE expires_at < now() - interval '7 days' RETURNING 1)
+    SELECT ((SELECT count(*) FROM d) + (SELECT count(*) FROM r) + (SELECT count(*) FROM p) + (SELECT count(*) FROM t))::int
 $$;
 
 COMMIT;

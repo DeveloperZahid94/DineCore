@@ -320,7 +320,7 @@ RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-DECLARE v_tz text; v_day date;
+DECLARE v_tz text; v_day date; v_own boolean := app._own_tables_only(); v_me uuid := core.ctx_user_id();
 BEGIN
     PERFORM core.assert_permission('table.read');
     PERFORM core.assert_branch(p_branch_id);
@@ -338,7 +338,9 @@ BEGIN
         LEFT JOIN core.orders o ON o.id = m.order_id
         LEFT JOIN core.users u ON u.id = m.moved_by
         WHERE m.branch_id = p_branch_id
-          AND (app._sees_session(m.to_session_id) OR app._sees_session(m.from_session_id))
+          AND (NOT v_own OR m.to_session_id IS NULL OR m.from_session_id IS NULL OR EXISTS (SELECT 1 FROM core.table_sessions s
+                                     WHERE s.id IN (m.to_session_id, m.from_session_id)
+                                       AND (s.waiter_id IS NULL OR s.waiter_id = v_me)))
           AND m.at >= v_day::timestamp AT TIME ZONE v_tz
           AND m.at <  (v_day + 1)::timestamp AT TIME ZONE v_tz), '[]');
 END $$;

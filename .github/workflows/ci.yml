@@ -28,8 +28,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
+      # npm audit reads package-lock.json only: no install needed.
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high
 
@@ -66,6 +65,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # The npm in package.json "packageManager": it enforces "allowScripts" (install scripts
+      # deny-by-default), which the npm bundled with Node does not.
+      - run: npm install -g npm@12.0.2
       - run: npm ci
 
       - name: Bootstrap database roles
@@ -136,6 +138,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: [security, build, images]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Scope the owner credential to this environment (Settings → Environments → production:
+    # deployment branch main only; move NEON_DATABASE_MIGRATION_URL there as an environment secret).
+    environment: production
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

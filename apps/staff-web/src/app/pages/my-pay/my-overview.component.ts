@@ -2,7 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, output, signal, untracked } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { firstValueFrom } from 'rxjs';
-import { toMinor } from '@dinecore/domain';
+import { rateLabel, toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe, PagesComponent, paged } from '@dinecore/ui';
 import { API_URL, BranchStore, RealtimeService, ToastService } from '@dinecore/web-core';
 import { TenantFormat, opsError } from '../orders/ops-shared';
@@ -279,9 +279,7 @@ export class MyOverviewComponent {
     }
   }
 
-  protected pct(v: string) {
-    return v.includes('.') ? v.replace(/\.?0+$/, '') : v;
-  }
+  protected readonly pct = rateLabel;
 
   protected secs(s: number) {
     return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;

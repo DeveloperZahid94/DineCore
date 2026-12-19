@@ -48,6 +48,7 @@
 \i db/migrations/V036__platform_session_family.sql
 \i db/migrations/V037__online_payment.sql
 \i db/migrations/V038__staff_pages_shift.sql
+\i db/migrations/V039__review_indexes.sql
 
 \echo '== functions =='
 \i db/functions/R__09_core_modules.sql

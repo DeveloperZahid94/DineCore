@@ -38,7 +38,7 @@ DineCore holds the data of many independent restaurants, so tenant isolation and
 * Rotating `PLATFORM_MFA_KEY` makes restaurant email keys **and** WhatsApp tokens unreadable: re-enter provider keys after a rotation.
 * Only platform admins can set a restaurant's SMTP host. In production, restrict the API's outbound traffic to the email providers you use.
 * Secrets come from environment variables or a secret manager. `.env` is git-ignored and CI scans for secrets (gitleaks).
-* Dependencies: `npm audit --omit=dev --audit-level=high` runs in CI. npm install scripts are deny-by-default (`allowScripts` in `package.json`).
+* Dependencies: `npm audit --omit=dev --audit-level=high` runs in CI. npm install scripts are deny-by-default: `allowScripts` in `package.json`, enforced by npm 12 (installed in CI), and `--ignore-scripts` in every container and Render build.
 
 ## Known gaps / next steps
 

@@ -389,9 +389,9 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'Tenant not found' USING ERRCODE = 'DC404'; END IF;
     UPDATE core.tenants SET status = p_status WHERE id = p_id;
     IF p_status = 'closed' THEN
-        -- Closed restaurants cannot sign in: end every open staff session now.
-        UPDATE core.refresh_tokens SET revoked_at = now(), revoked_reason = 'tenant_closed'
-         WHERE tenant_id = p_id AND revoked_at IS NULL;
+        -- Closed restaurants cannot sign in: end every open staff session now, and tell the
+        -- devices through the outbox (core.end_sessions) so they leave at once.
+        PERFORM core.end_sessions(u.id, 'tenant_closed') FROM core.users u WHERE u.tenant_id = p_id;
     END IF;
     PERFORM plat._audit('platform.tenant_status', p_id, jsonb_build_object('from', v_old, 'to', p_status, 'reason', trim(p_reason)));
 END $$;

@@ -84,6 +84,8 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE v_tz text; v_start timestamptz; v_names boolean;
+    -- Once per call, not per table (README: permission helpers into a variable).
+    v_own boolean := app._own_tables_only(); v_me uuid := core.ctx_user_id();
 BEGIN
     PERFORM core.assert_permission('table.read');
     PERFORM core.assert_branch(p_branch_id);
@@ -115,7 +117,7 @@ BEGIN
                                 ORDER BY r.starts_at LIMIT 1),
                 -- Served by another waiter (waiters only see their own tables).
                 'otherWaiter', EXISTS (SELECT 1 FROM core.table_sessions s WHERE s.table_id = t.id AND s.status <> 'closed'
-                                        AND NOT app._sees_session(s.id)),
+                                        AND v_own AND s.waiter_id IS NOT NULL AND s.waiter_id <> v_me),
                 'session', (
                     SELECT jsonb_build_object(
                         'id', s.id, 'status', s.status, 'confirmed', s.confirmed, 'openedAt', s.opened_at,
@@ -136,7 +138,8 @@ BEGIN
                                          FROM core.session_tables l JOIN core.tables lt ON lt.id = l.table_id
                                          WHERE l.session_id = s.id AND l.released_at IS NULL),
                         'partySize', (SELECT r.party_size FROM core.reservations r WHERE r.id = s.reservation_id))
-                    FROM core.table_sessions s WHERE s.table_id = t.id AND s.status <> 'closed' AND app._sees_session(s.id)))
+                    FROM core.table_sessions s WHERE s.table_id = t.id AND s.status <> 'closed'
+                      AND (NOT v_own OR s.waiter_id IS NULL OR s.waiter_id = v_me)))
                 ORDER BY t.label)
             FROM core.tables t WHERE t.branch_id = p_branch_id AND t.archived_at IS NULL), '[]'),
         -- Dining time and turnover (sessions with at least one order).

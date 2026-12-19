@@ -1,5 +1,5 @@
 import { Router, type CookieOptions, type Request, type Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { ipKey, limiter } from '../../common/rate-limit';
 import {
   acceptInviteSchema,
   changePasswordSchema,
@@ -27,7 +27,7 @@ export interface AuthRouteOptions {
   corsOrigins: string[];
   secureCookies: boolean;
   staffAppUrl: string;
-  /** Sign-in attempts per IP per 15 minutes. */
+  /** Attempts per account (IP + email) per 15 minutes; one IP gets ten times that. */
   credentialLimit: number;
   /** Told at once when a sign-in ends here (other servers hear it through the outbox). */
   sessions?: SessionGuard;
@@ -36,14 +36,25 @@ export interface AuthRouteOptions {
 export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, tokens: TokenService, opts: AuthRouteOptions) {
   const router = Router();
 
-  // Brute-force protection on credential endpoints (per IP).
-  const credentialLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: opts.credentialLimit,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    message: { error: { code: 'rate_limited', message: 'Too many attempts. Please wait a few minutes.' } },
-  });
+  // Brute-force protection on credential endpoints. Keyed per account (IP + email, or
+  // IP + token), so a whole restaurant behind one Wi-Fi address is not locked out at a
+  // shift change; a looser per-IP ceiling still stops one address trying many accounts.
+  const message = 'Too many attempts. Please wait a few minutes.';
+  const perIp = limiter({ windowMinutes: 15, limit: opts.credentialLimit * 10, message });
+  const subject = (req: Request) =>
+    String(req.body?.email ?? req.body?.token ?? req.params['token'] ?? '').trim().toLowerCase().slice(0, 200);
+  const perAccount = limiter({ windowMinutes: 15, limit: opts.credentialLimit, message, key: (req) => `${ipKey(req)}|${subject(req)}` });
+  const credentialLimiter = [perIp, perAccount];
+  // Signed in already: one counter per access token (the current password is what is being guessed).
+  const changePasswordLimiter = [
+    perIp,
+    limiter({
+      windowMinutes: 15, limit: opts.credentialLimit, message,
+      key: (req) => `${ipKey(req)}|${hashToken(String(req.headers.authorization ?? '')).slice(0, 32)}`,
+    }),
+  ];
+  // Invitation links are opened (and re-opened) more often than passwords are typed.
+  const invitePreviewLimiter = limiter({ windowMinutes: 15, limit: opts.credentialLimit * 5, message });
 
   const cookieOptions = (expires?: Date): CookieOptions => ({
     httpOnly: true,
@@ -63,11 +74,11 @@ export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, toke
 
   const cookieGuard = requireTrustedOrigin(opts.corsOrigins);
 
-  router.post('/register', credentialLimiter, validateBody(registerRequestSchema), async (req, res) => {
+  router.post('/register', ...credentialLimiter, validateBody(registerRequestSchema), async (req, res) => {
     send(res, await auth.register(req.body, meta(req)), 201);
   });
 
-  router.post('/login', credentialLimiter, validateBody(loginRequestSchema), async (req, res) => {
+  router.post('/login', ...credentialLimiter, validateBody(loginRequestSchema), async (req, res) => {
     const session = await auth.login(req.body, meta(req));
     // "Sign in here instead" ended another sign-in: do not trust remembered answers for it.
     if (req.body.replace) opts.sessions?.forgetActive();
@@ -91,7 +102,7 @@ export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, toke
   });
 
   // ---- Password reset (identical response whether or not the account exists)
-  router.post('/forgot-password', credentialLimiter, validateBody(forgotPasswordRequestSchema), async (req, res) => {
+  router.post('/forgot-password', ...credentialLimiter, validateBody(forgotPasswordRequestSchema), async (req, res) => {
     const { token, hash } = newOpaqueToken();
     const rows = await db.system(requestMeta(req), (q) =>
       q<{ user_id: string; full_name: string; email: string }>('SELECT * FROM sys.auth_request_password_reset($1, $2, $3)', [
@@ -109,7 +120,7 @@ export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, toke
     res.status(202).json({ message: 'If that email is registered, a reset link is on its way.' });
   });
 
-  router.post('/reset-password', credentialLimiter, validateBody(resetPasswordRequestSchema), async (req, res) => {
+  router.post('/reset-password', ...credentialLimiter, validateBody(resetPasswordRequestSchema), async (req, res) => {
     const passwordHash = await hashPassword(req.body.password);
     await db.system(requestMeta(req), (q) => q('SELECT sys.auth_reset_password($1, $2)', [hashToken(req.body.token), passwordHash]));
     res.status(204).end();
@@ -119,13 +130,13 @@ export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, toke
   // is why it lives here, outside the authenticate() middleware that blocks those.
   // Outside `authenticate` (a temporary password must be replaceable), but the same check:
   // a token whose sign-in has ended cannot change the password or open a new session.
-  router.post('/change-password', credentialLimiter, validateBody(changePasswordSchema), async (req, res) => {
+  router.post('/change-password', ...changePasswordLimiter, validateBody(changePasswordSchema), async (req, res) => {
     const { userId } = await verifyStaffToken(tokens, opts.sessions, req.headers.authorization);
     send(res, await auth.changePassword(userId, req.body.currentPassword, req.body.newPassword, meta(req)));
   });
 
   // ---- Staff invitations
-  router.get('/invites/:token', credentialLimiter, async (req, res) => {
+  router.get('/invites/:token', invitePreviewLimiter, async (req, res) => {
     const token = String(req.params['token'] ?? '');
     if (token.length < 20 || token.length > 200) throw AppError.notFound('This invitation is invalid or has expired');
     const [row] = await db.system(requestMeta(req), (q) =>
@@ -137,7 +148,7 @@ export function authRoutes(auth: AuthService, db: Database, mailer: Mailer, toke
     res.json({ email: row.email, fullName: row.full_name, restaurantName: row.tenant_name, roleName: row.role_name });
   });
 
-  router.post('/invites/accept', credentialLimiter, validateBody(acceptInviteSchema), async (req, res) => {
+  router.post('/invites/accept', ...credentialLimiter, validateBody(acceptInviteSchema), async (req, res) => {
     const passwordHash = await hashPassword(req.body.password);
     send(res, await auth.acceptInvite(hashToken(req.body.token), passwordHash, meta(req)), 201);
   });

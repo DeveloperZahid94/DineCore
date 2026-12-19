@@ -126,12 +126,20 @@ export class DashboardPage {
       clearTimeout(pending);
       pending = setTimeout(() => void this.load(), 400); // coalesce bursts
     });
-    const interval = setInterval(() => void this.load(), 60_000);
+    // Hidden tabs skip the refresh and catch up as soon as they are shown again.
+    const interval = setInterval(() => {
+      if (!document.hidden) void this.load();
+    }, 60_000);
+    const onVisible = () => {
+      if (!document.hidden) void this.load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     inject(DestroyRef).onDestroy(() => {
       off();
       clearInterval(interval);
       clearTimeout(pending);
       clearTimeout(this.timer);
+      document.removeEventListener('visibilitychange', onVisible);
     });
   }
 

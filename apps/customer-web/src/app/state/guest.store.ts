@@ -1,10 +1,9 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, NgZone, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { io, type Socket } from 'socket.io-client';
+import type { Socket } from 'socket.io-client';
 import type { GuestPayOption, GuestPosition, GuestSuggestion, OrderLocationMode, PayClaim, PlaceOrder, PublicMenu, ServiceStatus } from '@dinecore/contracts';
-import { API_URL, REALTIME_URL, ServiceStatusStore, fillTemplate, mediaUrl, speak, warmUpVoices } from '@dinecore/web-core';
-import { DEMO_MENU } from '../data/demo-menu';
+import { API_URL, REALTIME_URL, ServiceStatusStore, fillTemplate, mediaUrl, safeStorage, speak, warmUpVoices } from '@dinecore/web-core';
 
 export type GuestOrderStatus =
   | 'awaiting_confirmation' | 'pending' | 'accepted' | 'preparing' | 'ready' | 'served' | 'completed' | 'cancelled';
@@ -115,14 +114,19 @@ export class GuestStore {
   readonly sessionEnded = signal(false);
   private stored = signal<Stored | null>(this.restore());
   private socket?: Socket;
+  /** socket.io-client is fetched on first use, so the entry page stays small. */
+  private connecting = false;
+  /** One session request at a time; calls made meanwhile get one more, newer read. */
+  private loading?: Promise<void>;
+  private loadAgain = false;
   /** The guest can mute spoken messages on their phone (remembered on this device). */
-  readonly voiceOn = signal(localStorage.getItem(VOICE_KEY) !== '0');
+  readonly voiceOn = signal(safeStorage.get(VOICE_KEY) !== '0');
   /** A short banner: who the waiter is, or that they are on their way to a call. */
   readonly notice = signal<{ initial: string; title: string; sub: string } | null>(null);
-  private announcedWaiter = sessionStorage.getItem(WAITER_KEY);
+  private announcedWaiter = safeStorage.get(WAITER_KEY, 'session');
   private waiterTimer: ReturnType<typeof setTimeout> | undefined;
   /** Orders already announced as "on its way" (survives a page reload in this tab). */
-  private spoken = new Set<string>(JSON.parse(sessionStorage.getItem(SPOKEN_KEY) ?? '[]') as string[]);
+  private spoken = new Set<string>(readSpoken());
   private sessionLoaded = false;
 
   readonly hasSession = computed(() => !!this.stored());
@@ -178,9 +182,11 @@ export class GuestStore {
     await this.loadSession();
   }
 
-  startDemo() {
+  async startDemo() {
     this.mode.set('demo');
-    this.menu.set(DEMO_MENU);
+    // The demo restaurant is a separate chunk: real guests never download it.
+    const { DEMO_MENU } = await import('../data/demo-menu');
+    if (this.mode() === 'demo') this.menu.set(DEMO_MENU);
   }
 
   async loadMenu() {
@@ -190,7 +196,7 @@ export class GuestStore {
     menu.items = menu.items.map((i) => ({ ...i, imageUrl: mediaUrl(this.api, i.imageUrl), modelUrl: mediaUrl(this.api, i.modelUrl) }));
     menu.restaurant.logoUrl = mediaUrl(this.api, menu.restaurant.logoUrl);
     this.menu.set(menu);
-    this.connect();
+    void this.connect();
   }
 
   /** "Often ordered together" for the cart (live tables only; aggregates, no personal data). */
@@ -205,8 +211,33 @@ export class GuestStore {
     return res.items;
   }
 
-  async loadSession() {
-    if (this.mode() === 'demo' || !this.stored()) return;
+  /**
+   * Socket events and every action ask for the session again. Requests never overlap, so an
+   * older answer can never land after a newer one (an order going back from "ready" to
+   * "preparing", a call announced twice). A call made while one is in flight resolves after
+   * one more read that starts after it.
+   */
+  loadSession(): Promise<void> {
+    if (this.mode() === 'demo' || !this.stored()) return Promise.resolve();
+    if (this.loading) {
+      this.loadAgain = true;
+      return this.loading;
+    }
+    this.loading = (async () => {
+      try {
+        do {
+          this.loadAgain = false;
+          await this.fetchSession();
+        } while (this.loadAgain && this.stored());
+      } finally {
+        this.loading = undefined;
+        this.loadAgain = false;
+      }
+    })();
+    return this.loading;
+  }
+
+  private async fetchSession() {
     try {
       const s = await firstValueFrom(this.http.get<GuestSession>(`${this.api}/api/v1/public/session`, { headers: this.headers() }));
       if (s.onlinePay) s.onlinePay.options = s.onlinePay.options.map((o) => ({ ...o, qrUrl: mediaUrl(this.api, o.qrUrl) }));
@@ -269,7 +300,7 @@ export class GuestStore {
   toggleVoice() {
     const on = !this.voiceOn();
     this.voiceOn.set(on);
-    localStorage.setItem(VOICE_KEY, on ? '1' : '0');
+    safeStorage.set(VOICE_KEY, on ? '1' : '0');
     if (!on && typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
   }
 
@@ -288,11 +319,7 @@ export class GuestStore {
     const name = s.waiter?.name ?? null;
     if (!name || name === this.announcedWaiter || s.status === 'closed') return;
     this.announcedWaiter = name;
-    try {
-      sessionStorage.setItem(WAITER_KEY, name);
-    } catch {
-      /* private mode */
-    }
+    safeStorage.set(WAITER_KEY, name, 'session');
     this.showNotice(name, `${name} is your waiter`, 'and will be with you shortly', `${name} is your waiter today and will be with you shortly.`, s);
   }
 
@@ -330,7 +357,7 @@ export class GuestStore {
     );
     const fresh = onTheWay.filter((o) => !this.spoken.has(o.id));
     fresh.forEach((o) => this.spoken.add(o.id));
-    if (fresh.length) sessionStorage.setItem(SPOKEN_KEY, JSON.stringify([...this.spoken].slice(-100)));
+    if (fresh.length) safeStorage.set(SPOKEN_KEY, JSON.stringify([...this.spoken].slice(-100)), 'session');
     // The first load only learns what is already ready; it does not announce old news.
     if (this.sessionLoaded && fresh.length && s.status !== 'closed') {
       for (const o of fresh) this.say('ready', { order: o.orderNumber });
@@ -389,8 +416,18 @@ export class GuestStore {
     this.socket = undefined;
   }
 
-  private connect() {
-    if (this.socket || !this.stored()) return;
+  private async connect() {
+    if (this.socket || this.connecting || !this.stored()) return;
+    this.connecting = true;
+    let io: typeof import('socket.io-client').io;
+    try {
+      ({ io } = await import('socket.io-client'));
+    } catch {
+      return; // offline: the page still works, it just is not live
+    } finally {
+      this.connecting = false;
+    }
+    if (this.socket || !this.stored() || this.sessionEnded()) return;
     let first = true;
     this.socket = io(`${this.realtimeUrl}/guest`, {
       path: '/realtime',
@@ -421,19 +458,24 @@ export class GuestStore {
 
   private persist(s: Stored) {
     this.stored.set(s);
-    try {
-      sessionStorage.setItem(KEY, JSON.stringify(s));
-    } catch {
-      /* private mode: in-memory only */
-    }
+    safeStorage.set(KEY, JSON.stringify(s), 'session');
   }
 
   private restore(): Stored | null {
     try {
-      const raw = sessionStorage.getItem(KEY);
+      const raw = safeStorage.get(KEY, 'session');
       return raw ? (JSON.parse(raw) as Stored) : null;
     } catch {
       return null;
     }
+  }
+}
+
+function readSpoken(): string[] {
+  try {
+    const list: unknown = JSON.parse(safeStorage.get(SPOKEN_KEY, 'session') ?? '[]');
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
   }
 }

@@ -1,0 +1,5 @@
+{
+  "name": "@dinecore/web-core",
+  "private": true,
+  "sideEffects": false
+}

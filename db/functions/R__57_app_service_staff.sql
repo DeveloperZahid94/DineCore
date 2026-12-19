@@ -185,7 +185,7 @@ RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-DECLARE b core.branches;
+DECLARE b core.branches; v_own boolean := app._own_tables_only(); v_me uuid := core.ctx_user_id();
 BEGIN
     PERFORM core.assert_permission('table.read');
     PERFORM core.assert_branch(p_branch_id);
@@ -205,7 +205,7 @@ BEGIN
                     ORDER BY core.waiter_capacity(u.role_code, u.max_tables) = 0, u.full_name)
                   FROM core.staff_shifts sh JOIN core.users u ON u.id = sh.user_id JOIN core.roles r ON r.code = u.role_code
                   WHERE sh.branch_id = p_branch_id AND sh.ended_at IS NULL
-                    AND (NOT app._own_tables_only() OR u.id = core.ctx_user_id())), '[]'),
+                    AND (NOT v_own OR u.id = v_me)), '[]'),
         'unassigned', coalesce((SELECT jsonb_agg(jsonb_build_object('sessionId', s.id, 'label', t.label, 'openedAt', s.opened_at)
                                                  ORDER BY s.opened_at)
                                 FROM core.table_sessions s JOIN core.tables t ON t.id = s.table_id
@@ -220,7 +220,7 @@ BEGIN
                   FROM core.users u JOIN core.roles r ON r.code = u.role_code
                   LEFT JOIN core.staff_shifts sh ON sh.user_id = u.id AND sh.ended_at IS NULL AND sh.branch_id = p_branch_id
                   WHERE u.status = 'active' AND u.archived_at IS NULL
-                    AND (NOT app._own_tables_only() OR u.id = core.ctx_user_id())
+                    AND (NOT v_own OR u.id = v_me)
                     AND (sh.id IS NOT NULL
                          OR (core.waiter_capacity(u.role_code, u.max_tables) > 0
                              AND EXISTS (SELECT 1 FROM core.user_branch_assignments a WHERE a.user_id = u.id AND a.branch_id = p_branch_id)

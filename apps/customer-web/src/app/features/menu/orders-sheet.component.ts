@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
-import { toMinor } from '@dinecore/domain';
+import { rateLabel, toMinor } from '@dinecore/domain';
 import { IconComponent, MoneyPipe, SheetComponent } from '@dinecore/ui';
 import { errorMessage } from '@dinecore/web-core';
 import { GuestStore, type GuestOrder, type GuestOrderItem } from '../../state/guest.store';
@@ -345,9 +345,7 @@ export class OrdersSheetComponent {
     if (b) return 'Please pay at the counter or ask your waiter.';
     return '';
   });
-  protected rate(r: string) {
-    return r.includes('.') ? r.replace(/\.?0+$/, '') : r;
-  }
+  protected readonly rate = rateLabel;
 
   protected has(kind: string) {
     return this.session()?.openRequests.some((r) => r.kind === kind) ?? false;

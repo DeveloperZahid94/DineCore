@@ -362,6 +362,11 @@ BEGIN
          WHERE id = p_user_id AND version = p_version
         RETURNING version INTO v_version;
 
+        IF v_version IS NOT NULL AND p_status = 'disabled' THEN
+            -- Signed-in devices stop at once (session check + outbox), not when the token expires.
+            PERFORM core.end_sessions(p_user_id, 'disabled');
+        END IF;
+
         IF v_version IS NOT NULL THEN
             -- Sync branch assignments within the actor's own scope.
             v_scope := app._actor_branches();
@@ -461,6 +466,7 @@ BEGIN
               USING ERRCODE = 'DC409', HINT = 'version_conflict';
     END IF;
     UPDATE core.user_invitations SET revoked_at = now() WHERE user_id = p_user_id AND accepted_at IS NULL AND revoked_at IS NULL;
+    PERFORM core.end_sessions(p_user_id, 'archived');
     PERFORM core.audit('staff.removed', 'user', p_user_id);
 END $$;
 

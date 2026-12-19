@@ -3,15 +3,17 @@
 
 <header class="topbar" [class.dc-theme-light]="light()">
   <div class="brand">
-    @if (menu().restaurant.logoUrl) {
-      <img class="mark logo" [src]="menu().restaurant.logoUrl" alt="" />
-    } @else {
-      <span class="mark" aria-hidden="true">{{ menu().restaurant.name.charAt(0) }}</span>
+    @if (loaded()) {
+      @if (menu().restaurant.logoUrl) {
+        <img class="mark logo" [src]="menu().restaurant.logoUrl" alt="" />
+      } @else {
+        <span class="mark" aria-hidden="true">{{ menu().restaurant.name.charAt(0) }}</span>
+      }
+      <div class="brand-text">
+        <strong>{{ menu().restaurant.name }}</strong>
+        <span>{{ menu().table.branchName }}</span>
+      </div>
     }
-    <div class="brand-text">
-      <strong>{{ menu().restaurant.name }}</strong>
-      <span>{{ menu().table.branchName }}</span>
-    </div>
   </div>
   <div class="top-actions">
   @if (mode() === 'live' && store.canPlay()) {

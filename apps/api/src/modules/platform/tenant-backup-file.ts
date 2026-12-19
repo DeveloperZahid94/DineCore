@@ -5,9 +5,13 @@ import { AppError } from '../../common/errors';
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
 
-/** Largest backup file accepted for a restore, and what it may unpack to. */
+/**
+ * Largest backup file accepted for a restore, and what it may unpack to. The unpacked
+ * text becomes one JavaScript string, so it must stay under V8's limit (about 512 MiB):
+ * a larger file is refused as invalid instead of failing with a server error.
+ */
 export const MAX_BACKUP_UPLOAD = 300 * 1024 * 1024;
-const MAX_UNPACKED = 900 * 1024 * 1024;
+const MAX_UNPACKED = 500 * 1024 * 1024;
 
 export interface MediaFile {
   name: string;

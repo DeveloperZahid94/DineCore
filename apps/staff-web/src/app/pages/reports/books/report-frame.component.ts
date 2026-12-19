@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, ElementRef, ViewEncapsulation, inject, input, output, signal, viewChild } from '@angular/core';
 import type { ReportHead } from '@dinecore/contracts';
 import { BranchStore } from '@dinecore/web-core';
-import { IconComponent } from '@dinecore/ui';
+import { IconComponent, printElement } from '@dinecore/ui';
 import { ReportFilters } from './report-filters';
-import { periodLabel, printElement } from './report-util';
+import { PRINT_CSS, periodLabel } from './report-util';
 
 /**
  * The frame every finance report shares: title, period and branch, CSV and Print, and the
@@ -141,7 +141,7 @@ export class ReportFrameComponent {
       if ((await this.beforePrint()?.()) === false) return;
       // Let the extra rows render before copying them.
       await new Promise((r) => setTimeout(r, 50));
-      printElement(this.paper().nativeElement, `${this.title()} · ${this.head()?.restaurant ?? ''}`);
+      printElement(this.paper().nativeElement, { title: `${this.title()} · ${this.head()?.restaurant ?? ''}`, css: PRINT_CSS });
     } finally {
       this.afterPrint()?.();
       this.busy.set(false);

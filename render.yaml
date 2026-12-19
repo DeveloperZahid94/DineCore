@@ -53,13 +53,16 @@ services:
       - { type: rewrite, source: '/*', destination: /index.html }
     headers:
       # raw.githubusercontent.com: the demo menu's 3D model only.
-      - { path: '/*', name: Content-Security-Policy, value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://dinecore-api.onrender.com wss://dinecore-api.onrender.com https://raw.githubusercontent.com; worker-src 'self' blob:; media-src 'self' blob: https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests" }
+      - { path: '/*', name: Content-Security-Policy, value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://dinecore-api.onrender.com wss://dinecore-api.onrender.com https://raw.githubusercontent.com; worker-src 'self' blob:; media-src 'self' blob: https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests" }
       - { path: '/*', name: X-Content-Type-Options, value: nosniff }
       - { path: '/*', name: Referrer-Policy, value: strict-origin-when-cross-origin }
-      - { path: '/*', name: X-Frame-Options, value: DENY }
-      - { path: '/*', name: Permissions-Policy, value: 'camera=(self), microphone=(), geolocation=(), payment=()' }
+      - { path: '/*', name: X-Frame-Options, value: SAMEORIGIN }   # /preview frames /demo
+      - { path: '/*', name: Permissions-Policy, value: 'camera=(self), microphone=(), geolocation=(self), payment=()' }
       - { path: '/*', name: Cross-Origin-Opener-Policy, value: same-origin }
       - { path: '/*', name: Strict-Transport-Security, value: max-age=31536000 }
+      - { path: '/*.js', name: Cache-Control, value: 'public, max-age=31536000, immutable' }
+      - { path: '/*.css', name: Cache-Control, value: 'public, max-age=31536000, immutable' }
+      - { path: '/index.html', name: Cache-Control, value: 'no-cache' }
 
   - type: web
     name: dinecore-staff
@@ -83,9 +86,12 @@ services:
       - { path: '/*', name: X-Content-Type-Options, value: nosniff }
       - { path: '/*', name: Referrer-Policy, value: strict-origin-when-cross-origin }
       - { path: '/*', name: X-Frame-Options, value: DENY }
-      - { path: '/*', name: Permissions-Policy, value: 'camera=(self), microphone=(), geolocation=(), payment=()' }
+      - { path: '/*', name: Permissions-Policy, value: 'camera=(self), microphone=(), geolocation=(self), payment=()' }
       - { path: '/*', name: Cross-Origin-Opener-Policy, value: same-origin }
       - { path: '/*', name: Strict-Transport-Security, value: max-age=31536000 }
+      - { path: '/*.js', name: Cache-Control, value: 'public, max-age=31536000, immutable' }
+      - { path: '/*.css', name: Cache-Control, value: 'public, max-age=31536000, immutable' }
+      - { path: '/index.html', name: Cache-Control, value: 'no-cache' }
       - { path: '/*', name: X-Robots-Tag, value: 'noindex, nofollow' }
 
   - type: web
@@ -113,4 +119,7 @@ services:
       - { path: '/*', name: Permissions-Policy, value: 'camera=(self), microphone=(), geolocation=(), payment=()' }
       - { path: '/*', name: Cross-Origin-Opener-Policy, value: same-origin }
       - { path: '/*', name: Strict-Transport-Security, value: max-age=31536000 }
+      - { path: '/*.js', name: Cache-Control, value: 'public, max-age=31536000, immutable' }
+      - { path: '/*.css', name: Cache-Control, value: 'public, max-age=31536000, immutable' }
+      - { path: '/index.html', name: Cache-Control, value: 'no-cache' }
       - { path: '/*', name: X-Robots-Tag, value: 'noindex, nofollow' }

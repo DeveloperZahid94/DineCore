@@ -42,7 +42,7 @@ SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
     me uuid := core.ctx_user_id(); v_tz text; v_today date; v_month date; v_year date; v_pay core.staff_pay; v_calc jsonb;
-    v_earned numeric; v_taken numeric;
+    v_earned numeric; v_taken numeric; v_from timestamptz;
 BEGIN
     PERFORM core.require_tenant();
     PERFORM core.assert_branch(p_branch_id);
@@ -50,6 +50,7 @@ BEGIN
     v_today := (now() AT TIME ZONE v_tz)::date;
     v_month := date_trunc('month', v_today)::date;
     v_year := date_trunc('year', v_today)::date;
+    v_from := v_month::timestamp AT TIME ZONE v_tz;      -- sargable month start (db/README.md)
     SELECT * INTO v_pay FROM core.staff_pay WHERE user_id = me;
     IF v_pay.user_id IS NOT NULL THEN v_calc := app._pay_calc(me, v_month); END IF;
 
@@ -64,23 +65,23 @@ BEGIN
         shifts AS (
             SELECT (sh.started_at AT TIME ZONE v_tz)::date AS day,
                    sum(extract(epoch FROM coalesce(sh.ended_at, now()) - sh.started_at)) / 3600 AS h
-              FROM core.staff_shifts sh WHERE sh.user_id = me AND (sh.started_at AT TIME ZONE v_tz)::date >= v_month
+              FROM core.staff_shifts sh WHERE sh.user_id = me AND sh.started_at >= v_from
              GROUP BY 1),
         sess AS (
             SELECT s.id, (s.opened_at AT TIME ZONE v_tz)::date AS day FROM core.table_sessions s
-             WHERE s.waiter_id = me AND (s.opened_at AT TIME ZONE v_tz)::date >= v_month),
+             WHERE s.waiter_id = me AND s.opened_at >= v_from),
         ords AS (
             SELECT o.order_day AS day, o.id FROM core.orders o JOIN core.table_sessions s ON s.id = o.session_id
              WHERE s.waiter_id = me AND o.status <> 'cancelled' AND o.order_day >= v_month),
         sales AS (
             SELECT (b.paid_at AT TIME ZONE v_tz)::date AS day, b.total FROM core.bills b JOIN core.table_sessions s ON s.id = b.session_id
-             WHERE s.waiter_id = me AND b.status = 'paid' AND (b.paid_at AT TIME ZONE v_tz)::date >= v_month),
+             WHERE s.waiter_id = me AND b.status = 'paid' AND b.paid_at >= v_from),
         calls AS (
             SELECT (q.created_at AT TIME ZONE v_tz)::date AS day, extract(epoch FROM q.acknowledged_at - q.created_at) AS secs
-              FROM core.service_requests q WHERE q.acknowledged_by = me AND (q.created_at AT TIME ZONE v_tz)::date >= v_month),
+              FROM core.service_requests q WHERE q.acknowledged_by = me AND q.created_at >= v_from),
         revs AS (
             SELECT (r.created_at AT TIME ZONE v_tz)::date AS day, r.rating FROM core.reviews r JOIN core.table_sessions s ON s.id = r.session_id
-             WHERE s.waiter_id = me AND (r.created_at AT TIME ZONE v_tz)::date >= v_month),
+             WHERE s.waiter_id = me AND r.created_at >= v_from),
         daily AS (
             SELECT d.day,
                    round(coalesce((SELECT h FROM shifts WHERE shifts.day = d.day), 0), 2) AS hours,

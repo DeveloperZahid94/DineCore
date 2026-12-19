@@ -4,6 +4,11 @@ import { join, resolve } from 'node:path';
 import sharp from 'sharp';
 import { AppError } from '../../common/errors';
 
+// Uploads are rare and one at a time: no decoded-image cache (about 50 MB by default)
+// and one libvips thread, so an upload never competes with password hashing for memory.
+sharp.cache(false);
+sharp.concurrency(1);
+
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_MODEL_BYTES = 15 * 1024 * 1024;
 

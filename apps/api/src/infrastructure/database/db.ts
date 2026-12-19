@@ -118,6 +118,8 @@ export class Database {
 
   private async transaction<T>(settings: [string, string][], work: (q: Query) => Promise<T>): Promise<T> {
     const client = await this.pool.connect();
+    // A connection whose ROLLBACK failed may still be inside a transaction: destroy it, never reuse it.
+    let broken: Error | undefined;
     try {
       await client.query('BEGIN');
       const names = settings.map((_, i) => `set_config($${i * 2 + 1}, $${i * 2 + 2}, true)`).join(', ');
@@ -127,10 +129,12 @@ export class Database {
       await client.query('COMMIT');
       return result;
     } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
+      await client.query('ROLLBACK').catch((e: Error) => {
+        broken = e;
+      });
       throw err;
     } finally {
-      client.release();
+      client.release(broken);
     }
   }
 }

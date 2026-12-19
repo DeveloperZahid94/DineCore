@@ -16,11 +16,10 @@ import { DOCUMENT } from '@angular/common';
 import { Router } from '@angular/router';
 import { errorMessage } from '@dinecore/web-core';
 import { locate, locateFailureText } from '../../state/locate';
-import { ALLERGENS, ALLERGEN_LABELS, type PublicMenuItem } from '@dinecore/contracts';
+import { ALLERGENS, ALLERGEN_LABELS, type PublicMenu, type PublicMenuItem } from '@dinecore/contracts';
 import { IconComponent, MoneyPipe, SheetComponent, applyRestaurantLook } from '@dinecore/ui';
 import { MenuFilters, matchesFilters } from './menu-filters';
 import { DietMarkComponent } from './diet-mark.component';
-import { DEMO_MENU } from '../../data/demo-menu';
 import { GuestStore } from '../../state/guest.store';
 import { GamesComponent } from '../games/games.component';
 import { OrdersSheetComponent } from './orders-sheet.component';
@@ -36,6 +35,13 @@ import { ItemSheetComponent } from './item-sheet.component';
 /** Examples rotated in the search box placeholder (the AI understands free text). */
 const PROMPTS = ['something spicy under 2000', 'a light lunch', 'vegan options', 'dessert for two', 'what goes with karahi?'];
 const THEME_KEY = 'dc.guest.theme';
+/** Shown while the real menu loads: empty, so a guest never glimpses the demo restaurant. */
+const LOADING_MENU: PublicMenu = {
+  restaurant: { name: '', tagline: null, currency: 'PKR', locale: 'en', brandColor: null, logoUrl: null },
+  table: { label: '', branchName: '' },
+  categories: [],
+  items: [],
+};
 
 @Component({
   selector: 'dc-menu-page',
@@ -78,7 +84,7 @@ export class MenuPage {
 
   protected readonly loaded = computed(() => !!this.store.menu());
   protected readonly loadError = signal('');
-  protected readonly menu = computed(() => this.store.menu() ?? DEMO_MENU);
+  protected readonly menu = computed(() => this.store.menu() ?? LOADING_MENU);
   protected readonly currency = computed(() => this.menu().restaurant.currency);
   protected readonly locale = computed(() => this.menu().restaurant.locale);
   protected readonly filters = inject(MenuFilters);
@@ -110,6 +116,7 @@ export class MenuPage {
   /** "Table 7" whether the restaurant labels tables "7" or "Table 7". */
   protected readonly tableName = computed(() => {
     const label = this.menu().table.label;
+    if (!label) return '';
     return /^table\b/i.test(label) ? label : `Table ${label}`;
   });
 
@@ -137,9 +144,10 @@ export class MenuPage {
   private jumpingUntil = 0;
 
   constructor() {
+    // Only a loaded menu repaints the page: the QR page has already applied this restaurant's look.
     effect(() => {
-      const { theme, brandColor } = this.menu().restaurant;
-      applyRestaurantLook({ theme, brandColor }, {}, this.doc);
+      const restaurant = this.store.menu()?.restaurant;
+      if (restaurant) applyRestaurantLook({ theme: restaurant.theme, brandColor: restaurant.brandColor }, {}, this.doc);
     });
 
     // Once the guest asks for the bill (or it is paid / the table closes), ask once for a rating —
@@ -212,7 +220,7 @@ export class MenuPage {
 
   private async load() {
     if (this.mode() === 'demo') {
-      this.store.startDemo();
+      await this.store.startDemo();
       return;
     }
     if (!this.store.hasSession()) {

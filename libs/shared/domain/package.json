@@ -1,0 +1,5 @@
+{
+  "name": "@dinecore/domain",
+  "private": true,
+  "sideEffects": false
+}

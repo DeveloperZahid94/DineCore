@@ -1,4 +1,4 @@
-import { formatMoney, toMinor } from '@dinecore/domain';
+import { formatMoney, rateLabel as rate, toMinor } from '@dinecore/domain';
 
 /** Everything printed on the guest's bill. */
 export interface PrintableBill {
@@ -37,7 +37,6 @@ type Row =
   | { kind: 'gap'; h: number }
   | { kind: 'stamp'; text: string; color: string; h: number };
 
-const rate = (r: string) => (r.includes('.') ? r.replace(/\.?0+$/, '') : r);
 
 /** Wraps text to the given width. */
 function wrap(ctx: CanvasRenderingContext2D, text: string, font: string, width: number): string[] {

@@ -25,7 +25,10 @@ interface TableInfo { restaurantName: string; branchName: string; tableLabel: st
   template: `
     <main class="splash" id="main">
       <dc-aurora class="bg" [intensity]="0.9" />
-      <div class="scene" aria-hidden="true"><dc-scene variant="orbs" /></div>
+      <!-- three.js (~600 kB) only for screens a guest stays on; a normal scan moves to the menu within a second. -->
+      @if (error() || asking()) {
+        <div class="scene" aria-hidden="true"><dc-scene variant="orbs" /></div>
+      }
       @if (error()) {
         <div class="card" role="alert">
           <span class="dc-icon-tile dc-icon-tile--danger dc-icon-tile--lg" aria-hidden="true"><dc-icon [name]="away() ? 'pin' : 'alert'" [size]="24" /></span>

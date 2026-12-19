@@ -1,17 +1,8 @@
 import type { ReportHead } from '@dinecore/contracts';
 import { csvCell } from '../../dashboard/shared/csv';
-import { fromMinor, toMinor } from '@dinecore/domain';
+import { signedMinor } from '@dinecore/domain';
 
-/** Exact minor units of a decimal string that may be negative (an overdrawn account, a loss). */
-export function signedMinor(value: string | null | undefined): number {
-  const v = (value ?? '').trim();
-  if (!v) return 0;
-  return v.startsWith('-') ? -toMinor(v.slice(1)) : toMinor(v);
-}
-
-export function signedFromMinor(n: number): string {
-  return (n < 0 ? '-' : '') + fromMinor(Math.abs(n));
-}
+export { signedFromMinor, signedMinor } from '@dinecore/domain';
 
 /** 2,300.00 (amounts in a report carry no symbol: the currency is stated once, in the header). */
 export function amount(value: string | number | null | undefined, locale = 'en'): string {
@@ -99,30 +90,3 @@ export const PRINT_CSS = `
   .neg { color: #b00; }
   .rpt-badge { font-size: 8pt; border: 1px solid #999; padding: 0 4px; border-radius: 3px; }
 `;
-
-/** Prints the given element alone, through a hidden frame, so the app around it never reaches paper. */
-export function printElement(el: HTMLElement, title: string): void {
-  const frame = document.createElement('iframe');
-  frame.setAttribute('aria-hidden', 'true');
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
-  document.body.appendChild(frame);
-  const doc = frame.contentDocument;
-  const win = frame.contentWindow;
-  if (!doc || !win) {
-    frame.remove();
-    window.print();
-    return;
-  }
-  doc.open();
-  doc.write(`<!doctype html><html><head><meta charset="utf-8"><title></title><style>${PRINT_CSS}</style></head><body></body></html>`);
-  doc.close();
-  doc.title = title;
-  doc.body.innerHTML = el.innerHTML;
-  // Angular's view attributes mean nothing on paper.
-  doc.body.querySelectorAll('*').forEach((n) => [...n.attributes].forEach((a) => a.name.startsWith('_ng') && n.removeAttribute(a.name)));
-  const done = () => setTimeout(() => frame.remove(), 500);
-  win.addEventListener('afterprint', done, { once: true });
-  win.focus();
-  win.print();
-  setTimeout(done, 60_000);
-}

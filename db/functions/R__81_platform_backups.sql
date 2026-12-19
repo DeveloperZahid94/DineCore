@@ -3,7 +3,9 @@
 --   plat.tenant_backup_doc     a fresh backup, for download
 --   plat.backups_overview      settings, sizes and what is stored
 --   plat.backup_create / backup_doc / backup_settings_save
---   sys.backups_run_due        automatic backups: one restaurant per call
+--   sys.backups_run_due        automatic backups: one restaurant per call (older API servers)
+--   sys.backups_next_due / sys.backups_run_for   the same in two steps, so the API can skip a
+--                              restaurant that failed and still back up the ones after it
 -- A backup is JSON: every row of the restaurant, from one consistent snapshot.
 -- Left out: sessions, pending notifications, platform messages and the backups themselves.
 -- Restore: Platform console → Backups → Restore from a file (plat.tenant_restore, R__84),
@@ -137,12 +139,41 @@ DECLARE s core.backup_settings%ROWTYPE; v uuid;
 BEGIN
     SELECT * INTO s FROM core.backup_settings WHERE enabled FOR UPDATE SKIP LOCKED;       -- one at a time
     IF NOT FOUND THEN RETURN NULL; END IF;
-    SELECT t.id INTO v FROM core.tenants t
-     WHERE t.status <> 'closed' AND NOT EXISTS (
-           SELECT 1 FROM core.tenant_backups b WHERE b.tenant_id = t.id AND b.automatic AND b.created_at > now() - make_interval(hours => s.every_hours))
-     ORDER BY t.id LIMIT 1;
+    v := sys.backups_next_due('{}');
     IF v IS NOT NULL THEN PERFORM plat._backup_store(v, true); END IF;
     RETURN v;
+END $$;
+
+-- The restaurant most overdue for an automatic backup (never backed up first), leaving out p_skip.
+CREATE OR REPLACE FUNCTION sys.backups_next_due(p_skip uuid[]) RETURNS uuid
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+    SELECT t.id FROM core.backup_settings s, core.tenants t
+      LEFT JOIN LATERAL (SELECT max(b.created_at) AS at FROM core.tenant_backups b
+                          WHERE b.tenant_id = t.id AND b.automatic) last ON true
+     WHERE s.enabled AND t.status <> 'closed' AND t.id <> ALL (coalesce(p_skip, '{}'))
+       AND (last.at IS NULL OR last.at <= now() - make_interval(hours => s.every_hours))
+     ORDER BY last.at NULLS FIRST, t.id
+     LIMIT 1
+$$;
+
+-- Back up one restaurant if it is still due. One at a time across API servers.
+CREATE OR REPLACE FUNCTION sys.backups_run_for(p_tenant_id uuid) RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE s core.backup_settings%ROWTYPE;
+BEGIN
+    SELECT * INTO s FROM core.backup_settings WHERE enabled FOR UPDATE SKIP LOCKED;
+    IF NOT FOUND THEN RETURN false; END IF;
+    IF EXISTS (SELECT 1 FROM core.tenant_backups b WHERE b.tenant_id = p_tenant_id AND b.automatic
+                AND b.created_at > now() - make_interval(hours => s.every_hours))
+       OR NOT EXISTS (SELECT 1 FROM core.tenants t WHERE t.id = p_tenant_id AND t.status <> 'closed') THEN
+        RETURN false;
+    END IF;
+    PERFORM plat._backup_store(p_tenant_id, true);
+    RETURN true;
 END $$;
 
 COMMIT;

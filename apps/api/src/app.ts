@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import cors from 'cors';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
-import { rateLimit } from 'express-rate-limit';
+import { limiter } from './common/rate-limit';
 import { pinoHttp } from 'pino-http';
 import type { Logger } from 'pino';
 import type { Env } from './config/env';
@@ -34,6 +34,10 @@ import { publicRoutes } from './modules/public/public.routes';
 import { platformRoutes } from './modules/platform/platform.routes';
 import type { ServiceGate } from './modules/platform/service-gate';
 import { MigrationsService } from './modules/platform/migrations.service';
+
+/** One-time secrets that travel in a URL path never reach the logs. */
+const SECRET_PATH = /(\/(?:invites|stop|qr)\/)[^/?#]+/g;
+const redactUrl = (url: string | undefined) => (url ?? '').replace(SECRET_PATH, '$1[redacted]');
 
 export interface AppDeps {
   env: Env;
@@ -66,7 +70,7 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai, gate, se
       },
       // Compact request logs; never log headers (they carry credentials and cookies).
       serializers: {
-        req: (req) => ({ id: req.id, method: req.method, url: req.url }),
+        req: (req) => ({ id: req.id, method: req.method, url: redactUrl(req.url) }),
         res: (res) => ({ statusCode: res.statusCode }),
       },
     }),
@@ -100,7 +104,7 @@ export function createApp({ env, db, tokens, logger, mailer, media, ai, gate, se
     }),
   );
   app.use(compression());
-  app.use(rateLimit({ windowMs: 60_000, limit: production ? 600 : 6000, standardHeaders: 'draft-8', legacyHeaders: false }));
+  app.use(limiter({ windowMinutes: 1, limit: production ? 600 : 6000 }));
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
 

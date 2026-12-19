@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import express, { Router, type CookieOptions, type RequestHandler, type Response } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import { limiter as rateLimiter } from '../../common/rate-limit';
 import { z } from 'zod';
 import { checkSql } from '@dinecore/domain';
 import {
@@ -87,13 +87,7 @@ export function platformRoutes(
 ) {
   const emailSecretsKey = deriveKey(opts.mfaKey, 'email-secrets');
   const r = Router();
-  const limiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: opts.loginLimit,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    message: { error: { code: 'rate_limited', message: 'Too many attempts. Please wait.' } },
-  });
+  const limiter = rateLimiter({ windowMinutes: 15, limit: opts.loginLimit, message: 'Too many attempts. Please wait.' });
   const cookie = (expires?: Date): CookieOptions => ({
     httpOnly: true, secure: opts.secureCookies, sameSite: 'strict', path: COOKIE_PATH, ...(expires ? { expires } : {}),
   });
@@ -258,10 +252,12 @@ export function platformRoutes(
     const b = req.body as z.infer<typeof tenantCreateSchema>;
     const tempPassword = generateTempPassword();
     const expiresAt = new Date(Date.now() + TEMP_PASSWORD_TTL_MS);
+    // Hash before the transaction: never hold a pooled connection open during a slow hash.
+    const passwordHash = await hashPassword(tempPassword);
     const created = await db.platform(P(req), async (q) => {
       const made = await call<{ tenantId: string; userId: string; branchId: string }>(q, 'plat.tenant_create', [
         b.restaurantName, b.slug, b.currency, b.timezone, b.branchName, b.ownerName, b.ownerEmail,
-        await hashPassword(tempPassword), expiresAt, b.planCode, b.billingCycle, b.billingEmail || null,
+        passwordHash, expiresAt, b.planCode, b.billingCycle, b.billingEmail || null,
       ]);
       await call(q, 'plat.tenant_theme_set', [made.tenantId, b.theme, b.brandColor ?? null]);
       return made;
@@ -310,9 +306,10 @@ export function platformRoutes(
   r.post('/users/:id/reset-password', validateBody(userPasswordResetSchema), async (req, res) => {
     const tempPassword = generateTempPassword();
     const expiresAt = new Date(Date.now() + TEMP_PASSWORD_TTL_MS);
+    const passwordHash = await hashPassword(tempPassword);
     const user = await db.platform(P(req), async (q) =>
       call<{ email: string; fullName: string; tenantName: string }>(q, 'plat.user_reset_password', [
-        idParam(req), await hashPassword(tempPassword), expiresAt,
+        idParam(req), passwordHash, expiresAt,
       ]),
     );
     const emailed = req.body.sendEmail
@@ -341,14 +338,19 @@ export function platformRoutes(
     if (ids.length === 0) return { sent: 0, failed: 0 };
     const targets = await db.platform(P(req), (q) => call<ReminderTarget[]>(q, 'plat.invoice_reminders_prepare', [ids]));
     let sent = 0;
-    for (const t of targets) {
+    const sendOne = async (t: ReminderTarget) => {
       const ok =
         kind === 'issued'
           ? await mailer.invoiceIssued(t.toEmail, invoiceEmail(t, t.toName))
           : await mailer.invoiceReminder(t.toEmail, invoiceEmail(t, t.toName));
       if (ok && kind === 'reminder') await db.platform(P(req), (q) => call(q, 'plat.invoice_mark_reminded', [t.id, t.toEmail]));
       if (ok) sent++;
-    }
+    };
+    // A few at a time: a slow mail server must not make a long batch outlive the HTTP request.
+    const queue = [...targets];
+    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+      for (let t = queue.shift(); t; t = queue.shift()) await sendOne(t);
+    }));
     return { sent, failed: targets.length - sent };
   };
 

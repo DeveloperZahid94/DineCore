@@ -11,6 +11,7 @@ import {
   tenantContext,
 } from '../../common/middleware/authenticate';
 import { validateBody } from '../../common/middleware/validate';
+import { versionBodySchema } from '../../common/http';
 import type { Database } from '../../infrastructure/database/db';
 
 interface BranchRow {
@@ -53,7 +54,6 @@ const toBranch = (r: BranchRow): Branch =>
   });
 
 const idParam = z.object({ id: z.uuid() });
-const versionBody = z.object({ version: z.number().int().positive() });
 
 /** Thin HTTP layer: all rules (permissions, branch scope, limits, audit) live in the DB functions. */
 export function branchRoutes(db: Database) {
@@ -132,7 +132,7 @@ export function branchRoutes(db: Database) {
   router.post(
     '/:id/archive',
     requirePermission('branch.manage'),
-    validateBody(versionBody),
+    validateBody(versionBodySchema),
     async (req, res) => {
       const { id } = idParam.parse(req.params);
       await db.tenant(tenantContext(req), (q) =>

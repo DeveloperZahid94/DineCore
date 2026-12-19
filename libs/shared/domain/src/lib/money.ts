@@ -31,3 +31,20 @@ export function formatMoney(
     maximumFractionDigits: 2,
   }).format(minor / 100);
 }
+
+/** Exact minor units of a decimal string that may be negative (an overdrawn account, a loss). "" -> 0. */
+export function signedMinor(value: string | null | undefined): number {
+  const v = (value ?? '').trim();
+  if (!v) return 0;
+  return v.startsWith('-') ? -toMinor(v.slice(1)) : toMinor(v);
+}
+
+/** -125050 -> "-1250.50" */
+export function signedFromMinor(minor: number): string {
+  return (minor < 0 ? '-' : '') + fromMinor(Math.abs(minor));
+}
+
+/** A rate or percentage without trailing zeros: "16.00" -> "16", "7.50" -> "7.5", "15" -> "15". */
+export function rateLabel(rate: string): string {
+  return rate.includes('.') ? rate.replace(/\.?0+$/, '') : rate;
+}

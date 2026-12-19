@@ -108,6 +108,12 @@ button {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  // Page transitions are pseudo-elements of the document, outside the selector above.
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
 }
 
 // Lock page scroll while a modal sheet is open.

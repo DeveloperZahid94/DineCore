@@ -29,9 +29,16 @@ const GUEST_TOPICS = new Set([
 const joinSchema = z.object({ branchId: z.uuid() });
 
 /**
+ * A staff branch room is named by tenant AND branch: an owner's `allBranches` claim
+ * covers only their own restaurant, so another restaurant's branch id must never
+ * name a room they share.
+ */
+const branchRoom = (tenantId: string, branchId: string) => `t:${tenantId}:branch:${branchId}`;
+
+/**
  * Socket.IO is a NOTIFICATION channel only: events carry ids/statuses and clients
  * re-fetch through the authorised REST API. Rooms are assigned by the server:
- *   /staff  -> `branch:{id}` (only branches in the verified token)
+ *   /staff  -> `t:{tenant}:branch:{id}` (only branches in the verified token, within its tenant)
  *   /guest  -> `session:{id}` (from the verified guest token)
  */
 export class Realtime {
@@ -84,8 +91,8 @@ export class Realtime {
         const auth = socket.data['auth'];
         const allowed = parsed.success && (auth.allBranches || auth.branchIds.includes(parsed.data.branchId));
         if (allowed) {
-          for (const room of socket.rooms) if (room.startsWith('branch:')) socket.leave(room);
-          socket.join(`branch:${parsed.data.branchId}`);
+          for (const room of socket.rooms) if (room.startsWith('t:')) socket.leave(room);
+          socket.join(branchRoom(auth.tenantId, parsed.data.branchId));
         }
         if (typeof ack === 'function') ack({ ok: !!allowed });
       });
@@ -129,7 +136,7 @@ export class Realtime {
       return;
     }
     const message = { topic: e.topic, payload: e.payload, at: Date.now() };
-    if (e.branch_id) this.staff.to(`branch:${e.branch_id}`).emit('event', message);
+    if (e.branch_id) this.staff.to(branchRoom(e.tenant_id, e.branch_id)).emit('event', message);
     if (e.session_id && GUEST_TOPICS.has(e.topic)) this.guest.to(`session:${e.session_id}`).emit('event', message);
     // Merged tables: guests' phones now belong to the main session, so their sockets follow it.
     const into = e.topic === 'table.session.merged' ? e.payload['intoSessionId'] : null;

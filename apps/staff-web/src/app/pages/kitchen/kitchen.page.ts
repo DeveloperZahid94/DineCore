@@ -3,7 +3,7 @@ import {
   ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked,
 } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService } from '@dinecore/web-core';
+import { API_URL, AuthStore, BranchStore, RealtimeService, ToastService, safeStorage } from '@dinecore/web-core';
 import { debounce, elapsedLabel, minutesSince, opsError, timeIn } from '../orders/ops-shared';
 import { IconComponent, type IconName } from '@dinecore/ui';
 import { DEFAULT_VOICE, renderAnnouncement, speak, speechAvailable, type VoiceSettings } from './voice';
@@ -61,7 +61,7 @@ export class KitchenPage {
   protected readonly connected = this.realtime.connected;
   protected readonly tickets = signal<KdsTicket[]>([]);
   protected readonly stations = signal<Station[]>([]);
-  protected readonly stationId = signal<string | null>(localStorage.getItem(STATION_KEY));
+  protected readonly stationId = signal<string | null>(safeStorage.get(STATION_KEY));
   protected readonly loading = signal(true);
   protected readonly error = signal('');
   protected readonly lastSynced = signal<Date | null>(null);
@@ -69,12 +69,12 @@ export class KitchenPage {
   protected readonly flash = signal<ReadonlySet<string>>(new Set());
   protected readonly busy = signal<ReadonlySet<string>>(new Set());
   /** The saved choice on this device: stays on until someone turns it off. */
-  protected readonly soundOn = signal(localStorage.getItem(SOUND_KEY) === '1');
+  protected readonly soundOn = signal(safeStorage.get(SOUND_KEY) === '1');
   /**
    * Sound is on, but the browser has not let this page play it yet (every page load
    * needs one touch). The first touch anywhere starts it; nothing has to be set again.
    */
-  protected readonly soundBlocked = signal(localStorage.getItem(SOUND_KEY) === '1');
+  protected readonly soundBlocked = signal(safeStorage.get(SOUND_KEY) === '1');
   protected readonly fullscreen = signal(false);
   protected readonly announcement = signal('');
   protected readonly canOperate = this.auth.can('kitchen.operate');
@@ -182,7 +182,8 @@ export class KitchenPage {
       if (seq !== this.loadSeq) return;
       const items = res.items.map((t) => ({ ...t, items: t.items ?? [] }));
       const fresh = items.filter((t) => !this.known.has(t.id));
-      items.forEach((t) => this.known.add(t.id));
+      // Only the tickets on the board now: an all-day screen must not collect every id it ever saw.
+      this.known = new Set(items.map((t) => t.id));
       if (!this.firstLoad && fresh.length) this.announce(fresh);
       this.firstLoad = false;
       this.tickets.set(items);
@@ -310,8 +311,8 @@ export class KitchenPage {
 
   protected pickStation(id: string | null) {
     this.stationId.set(id);
-    if (id) localStorage.setItem(STATION_KEY, id);
-    else localStorage.removeItem(STATION_KEY);
+    if (id) safeStorage.set(STATION_KEY, id);
+    else safeStorage.remove(STATION_KEY);
   }
 
   protected elapsed(t: KdsTicket): string {
@@ -379,7 +380,7 @@ export class KitchenPage {
     }
     const on = !this.soundOn();
     this.soundOn.set(on);
-    localStorage.setItem(SOUND_KEY, on ? '1' : '0');
+    safeStorage.set(SOUND_KEY, on ? '1' : '0');
     if (on) {
       try {
         this.soundBlocked.set(true);   // this tap starts it (and primes the voice)

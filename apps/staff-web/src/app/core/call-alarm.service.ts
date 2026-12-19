@@ -44,6 +44,7 @@ export class CallAlarmService {
   private beepTimer: ReturnType<typeof setInterval> | undefined;
   private pollTimer: ReturnType<typeof setInterval> | undefined;
   private offEvents: (() => void) | undefined;
+  private offUnlock: (() => void) | undefined;
   private readonly started = signal(false);
 
   constructor() {
@@ -75,6 +76,11 @@ export class CallAlarmService {
     };
     document.addEventListener('pointerdown', unlock, { capture: true });
     document.addEventListener('keydown', unlock, { capture: true });
+    // Removed on sign-out, or every sign-in would add another pair.
+    this.offUnlock = () => {
+      document.removeEventListener('pointerdown', unlock, { capture: true });
+      document.removeEventListener('keydown', unlock, { capture: true });
+    };
     this.offEvents = this.realtime.on(['service.request.created', 'service.request.updated', 'table.assigned', 'staff.shift', 'table.session.closed'],
       () => void this.load());
     // Calls escalate by time (no event), so look again regularly.
@@ -160,6 +166,8 @@ export class CallAlarmService {
     this.pollTimer = undefined;
     this.offEvents?.();
     this.offEvents = undefined;
+    this.offUnlock?.();
+    this.offUnlock = undefined;
     this.open.set([]);
     this.started.set(false);
   }

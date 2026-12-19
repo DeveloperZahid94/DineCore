@@ -50,11 +50,12 @@ export class TenantInfoService {
     return this.pending;
   }
 
+  /** Before the restaurant loads (or if it cannot): one default for every page. */
   currency() {
-    return this.tenant()?.currency ?? 'USD';
+    return this.tenant()?.currency?.trim() || 'PKR';
   }
 
   locale() {
-    return this.tenant()?.locale ?? 'en';
+    return this.tenant()?.locale || 'en';
   }
 }

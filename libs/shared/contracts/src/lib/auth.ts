@@ -82,10 +82,6 @@ export const sessionResponseSchema = z.object({
 });
 export type SessionResponse = z.infer<typeof sessionResponseSchema>;
 
-/** Why a sign-in ended, as error codes on 401 responses. */
-export const SESSION_END_CODES = ['session_replaced', 'session_idle', 'session_ended'] as const;
-export type SessionEndCode = (typeof SESSION_END_CODES)[number];
-
 /** Answer to a sign-in while the account is in use elsewhere (409 'session_active'). */
 export interface SessionActiveDetails {
   device: string;

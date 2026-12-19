@@ -8,8 +8,27 @@ const OPTIONS = {
   parallelism: 1,
 } as const;
 
+/**
+ * Each hash or verify takes 64 MiB and a libuv thread for a few hundred ms. At most
+ * two at once, so a burst of sign-ins cannot exhaust a small instance's memory or
+ * starve file and DNS work that shares the same thread pool.
+ */
+const MAX_CONCURRENT = 2;
+let active = 0;
+const waiting: (() => void)[] = [];
+async function slot<T>(work: () => Promise<T>): Promise<T> {
+  while (active >= MAX_CONCURRENT) await new Promise<void>((resolve) => waiting.push(resolve));
+  active++;
+  try {
+    return await work();
+  } finally {
+    active--;
+    waiting.shift()?.();
+  }
+}
+
 export const hashPassword = (password: string) =>
-  argon2.hash(password, OPTIONS);
+  slot(() => argon2.hash(password, OPTIONS));
 
 let dummyHash: Promise<string> | undefined;
 
@@ -24,8 +43,9 @@ export async function verifyPassword(
 ): Promise<boolean> {
   if (!hash) {
     dummyHash ??= hashPassword('dinecore-timing-equaliser');
-    await argon2.verify(await dummyHash, password).catch(() => false);
+    const dummy = await dummyHash;
+    await slot(() => argon2.verify(dummy, password)).catch(() => false);
     return false;
   }
-  return argon2.verify(hash, password).catch(() => false);
+  return slot(() => argon2.verify(hash, password)).catch(() => false);
 }

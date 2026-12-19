@@ -1,10 +1,10 @@
-import { formatMoney, toMinor } from '@dinecore/domain';
+import { formatMoney, signedMinor } from '@dinecore/domain';
 
-/** Safe minor-units conversion for decimal strings coming from the API. */
+/** Safe minor-units conversion for decimal strings coming from the API (negative amounts included). */
 export function minor(value: string | number | null | undefined): number {
   if (value === null || value === undefined || value === '') return 0;
   try {
-    return toMinor(String(value));
+    return signedMinor(String(value));
   } catch {
     return Math.round(Number(value) * 100) || 0;
   }

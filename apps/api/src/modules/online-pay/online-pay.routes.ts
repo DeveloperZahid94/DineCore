@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { payClaimRejectSchema, payOptionSchema, PAY_CLAIM_STATUSES } from '@dinecore/contracts';
 import { requirePermission, tenantContext } from '../../common/middleware/authenticate';
 import { validateBody } from '../../common/middleware/validate';
-import { idParam } from '../../common/http';
+import { bodyVersion, idParam } from '../../common/http';
 import { call, type Database } from '../../infrastructure/database/db';
 
 /**
@@ -26,7 +26,7 @@ export function onlinePayRoutes(db: Database) {
     res.json(await db.tenant(T(req), (q) => call(q, 'app.pay_option_save', [idParam(req), version ?? null, JSON.stringify(doc)])));
   });
   r.post('/pay-options/:id/archive', requirePermission('tenant.manage'), async (req, res) => {
-    await db.tenant(T(req), (q) => call(q, 'app.pay_option_archive', [idParam(req), Number(req.body?.version)]));
+    await db.tenant(T(req), (q) => call(q, 'app.pay_option_archive', [idParam(req), bodyVersion(req)]));
     res.status(204).end();
   });
 

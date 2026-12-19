@@ -8,7 +8,7 @@
 --   * writes are wrapped in WITH (...), where PostgreSQL accepts no DDL.
 --
 -- After adding a table or column in a migration, touch this file so the views are
--- rebuilt (db/tests/T021 fails until then). Last change: branch location columns, session_guests.location (V034).
+-- rebuilt (db/tests/T021 fails until then). Last change: pay_options, payment_claims, tables.online_pay_allowed (V037), users.pages / shift columns (V038).
 -- Run as dinecore_owner.
 -- =============================================================================
 \set ON_ERROR_STOP on
@@ -20,8 +20,9 @@ DECLARE
     secrets   text[] := '{password_hash,token_hash,token,stop_token,secret_enc,mfa_secret_enc,doc}';
     hidden    text[] := '{refresh_tokens,password_reset_tokens,platform_sessions}';
     -- History, money records and security: readable, never editable here.
-    read_only text[] := '{audit_logs,sql_changes,bill_charges,bill_counters,order_counters,bill_items,consent_events,order_events,
-                          outbox_events,payment_reversals,payments,expense_payments,table_moves,table_qr_tokens,tenant_backups}';
+    read_only text[] := '{audit_logs,sql_changes,bill_charges,bill_counters,order_counters,bill_items,bills,consent_events,order_events,
+                          outbox_events,payment_claims,payment_reversals,payments,expense_payments,expenses,account_transfers,
+                          pay_runs,pay_slips,pay_adjustments,table_moves,table_qr_tokens,tenant_backups}';
     fixed     text[] := '{id,tenant_id,created_at}';
     t record; cols text; upd text; scope text;
 BEGIN
@@ -72,9 +73,14 @@ CREATE OR REPLACE FUNCTION data._write(p_sql text) RETURNS jsonb
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER
 SET search_path = data, pg_temp
 AS $$
-DECLARE v jsonb;
+DECLARE c refcursor; v jsonb;
 BEGIN
-    EXECUTE 'WITH w AS (' || p_sql || E'\nRETURNING to_jsonb(old.*) AS o) SELECT coalesce(jsonb_agg(o), ''[]'') FROM w' INTO v;
+    -- A cursor, not EXECUTE … INTO: EXECUTE runs every statement in p_sql and keeps only the last
+    -- result, so 'UPDATE … ) SELECT …; DELETE …' would slip past the row cap and the undo copy.
+    -- A cursor refuses several statements ("cannot open multi-query plan as cursor").
+    OPEN c FOR EXECUTE 'WITH w AS (' || p_sql || E'\nRETURNING to_jsonb(old.*) AS o) SELECT coalesce(jsonb_agg(o), ''[]'') FROM w';
+    FETCH c INTO v;
+    CLOSE c;
     RETURN v;
 END $$;
 

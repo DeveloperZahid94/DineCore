@@ -68,7 +68,7 @@ Store secrets in your platform's secret manager and inject them as environment v
 3. Start the API and the three web containers.
 4. Create the first platform admin **on a trusted machine**:
    `npm run platform:create-admin -- --email ops@example.com --name "Ops"`. Store the password immediately; it is shown only once.
-5. Smoke test: `API_URL=https://api.example.com npm run test:api`. It creates two test restaurants; suspend or close them in the platform admin afterwards.
+5. Smoke test, read-only: `API=https://api.example.com SITES=https://order.example.com,https://app.example.com,https://admin.example.com node tools/deploy/check.mjs`. Never point `npm run test:api` at production: it creates platform admins, restaurants and payments, and rewrites migration bookkeeping (it refuses a non-local `API_URL`).
 
 ## Releases
 

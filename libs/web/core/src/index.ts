@@ -8,3 +8,4 @@ export * from './lib/realtime.service';
 export * from './lib/service-status.store';
 export * from './lib/idempotency';
 export * from './lib/speech';
+export * from './lib/storage';

@@ -7,10 +7,23 @@
 # Secrets come from an .env file that is NOT committed (see docs/DEPLOYMENT.md).
 name: dinecore
 
+# Bounded container logs (Docker's default json-file driver grows without limit).
+x-logging: &logging
+  driver: json-file
+  options: { max-size: '10m', max-file: '5' }
+
+# The web images run nginx unprivileged (uid 101), so they need no capabilities.
+x-web: &web
+  restart: always
+  logging: *logging
+  security_opt: ['no-new-privileges:true']
+  cap_drop: ['ALL']
+
 services:
   db:
     image: postgres:18-alpine
     restart: always
+    logging: *logging
     environment:
       POSTGRES_DB: dinecore
       POSTGRES_USER: postgres
@@ -28,6 +41,7 @@ services:
 
   migrate:
     image: node:24-alpine
+    logging: *logging
     working_dir: /repo
     command: ['sh', '-c', 'npm ci --ignore-scripts --no-audit --no-fund && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tools/db/migrate.mjs']
     environment:
@@ -42,6 +56,7 @@ services:
   api:
     image: ${REGISTRY:-dinecore}/api:${TAG:-latest}
     restart: always
+    logging: *logging
     env_file: .env.production
     environment:
       NODE_ENV: production
@@ -57,18 +72,20 @@ services:
     cap_drop: ['ALL']
 
   customer:
+    <<: *web
     image: ${REGISTRY:-dinecore}/customer-web:${TAG:-latest}
-    restart: always
     environment:
       API_ORIGIN: ${API_ORIGIN:?}
       EXTRA_CONNECT_SRC: https://raw.githubusercontent.com   # only needed for the demo 3D model
+      FRAME_ANCESTORS: "'self'"                             # /preview frames /demo
+      X_FRAME_OPTIONS: SAMEORIGIN
   staff:
+    <<: *web
     image: ${REGISTRY:-dinecore}/staff-web:${TAG:-latest}
-    restart: always
     environment: { API_ORIGIN: '${API_ORIGIN:?}' }
   platform:
+    <<: *web
     image: ${REGISTRY:-dinecore}/platform-admin:${TAG:-latest}
-    restart: always
     environment: { API_ORIGIN: '${API_ORIGIN:?}' }
 
 volumes:

@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
+import multer from 'multer';
 import { ZodError } from 'zod';
 import { AppError, fromDatabaseError } from '../errors';
 
@@ -35,6 +36,13 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
       'payload_too_large',
       'Request body is too large',
     );
+  } else if (err instanceof multer.MulterError) {
+    appError = err.code === 'LIMIT_FILE_SIZE'
+      ? new AppError(413, 'file_too_large', 'Files must be under 15 MB')
+      : new AppError(400, 'invalid_upload', 'Upload one file in the "file" field');
+  } else if (err?.expose === true && typeof err.status === 'number' && err.status >= 400 && err.status < 500) {
+    // Any other body-parser refusal (unsupported charset or encoding, aborted request): the client's fault, not ours.
+    appError = new AppError(err.status, 'invalid_request', 'The request could not be read');
   } else {
     appError = fromDatabaseError(err);
   }

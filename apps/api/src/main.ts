@@ -70,11 +70,27 @@ async function main() {
 
   // Automatic backups (off until switched on in the platform console). Also soon after start,
   // because a free-plan server sleeps and may have missed its time.
+  // Most overdue restaurant first. One that fails (e.g. too big for the time limit) is skipped
+  // for this run, so it cannot stop the backups of every restaurant after it.
   const backups = async () => {
+    const skip: string[] = [];
     for (let i = 0; i < 1000; i++) {
-      const [row] = await db.system({ requestId: 'backups' }, (q) => q<{ id: string | null }>('SELECT sys.backups_run_due() AS id'));
-      if (!row?.id) return;
-      logger.info({ tenantId: row.id }, 'Automatic backup saved');
+      const [next] = await db.system({ requestId: 'backups' }, (q) =>
+        q<{ id: string | null }>('SELECT sys.backups_next_due($1::uuid[]) AS id', [skip]),
+      );
+      if (!next?.id) return;
+      try {
+        const [row] = await db.system({ requestId: 'backups' }, async (q) => {
+          // A whole restaurant's copy can take longer than the API role's 15 s statement limit.
+          await q("SELECT set_config('statement_timeout', '5min', true)");
+          return q<{ done: boolean }>('SELECT sys.backups_run_for($1) AS done', [next.id]);
+        });
+        if (row?.done) logger.info({ tenantId: next.id }, 'Automatic backup saved');
+        else skip.push(next.id); // taken by another server, or no longer due
+      } catch (err) {
+        logger.error({ tenantId: next.id, err: (err as Error).message }, 'Automatic backup failed');
+        skip.push(next.id);
+      }
     }
   };
   const runBackups = () => void backups().catch((err: Error) => logger.error({ err: err.message }, 'Automatic backup failed'));

@@ -1,7 +1,6 @@
-import { HttpClient } from '@angular/common/http';
-import { Injectable, inject, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
-import { API_URL, errorCode, errorMessage } from '@dinecore/web-core';
+import { Injectable, computed, inject } from '@angular/core';
+import { errorCode, errorMessage } from '@dinecore/web-core';
+import { TenantInfoService } from '../dashboard/shared/tenant-info.service';
 
 // ---------------------------------------------------------------- API shapes (jsonb builders in db/functions)
 export interface OrderOption { group: string; name: string; price: string }
@@ -66,7 +65,7 @@ export interface BillDoc {
 }
 
 /** "16.000" -> "16", "7.500" -> "7.5" for display. */
-export const rateLabel = (rate: string) => (rate.includes('.') ? rate.replace(/\.?0+$/, '') : rate);
+export { rateLabel } from '@dinecore/domain';
 
 // ---------------------------------------------------------------- presentation helpers
 export const ORDER_STATUS: Record<OrderStatus, { label: string; badge: string }> = {
@@ -151,25 +150,23 @@ export function opsError(err: unknown): string {
   return (code && FRIENDLY[code]) || errorMessage(err);
 }
 
-/** Restaurant currency & locale (cached once per app session). */
+/**
+ * Restaurant currency & locale for money on the operations pages. A view of TenantInfoService,
+ * so the app asks for the restaurant once, and the shell's reload after every sign-in also
+ * reaches these pages (a different restaurant signing in on this tab gets its own currency).
+ */
 @Injectable({ providedIn: 'root' })
 export class TenantFormat {
-  private readonly http = inject(HttpClient);
-  private readonly api = inject(API_URL);
-  readonly currency = signal('PKR');
-  readonly locale = signal('en');
-  private loaded?: Promise<void>;
+  private readonly info = inject(TenantInfoService);
+  readonly currency = computed(() => this.info.currency());
+  readonly locale = computed(() => this.info.locale());
 
+  /** Never rejects: until the restaurant loads, money shows in the default currency. */
   load(): Promise<void> {
-    this.loaded ??= firstValueFrom(this.http.get<{ currency: string; locale: string }>(`${this.api}/api/v1/tenant`))
-      .then((t) => {
-        this.currency.set(t.currency?.trim() || 'PKR');
-        this.locale.set(t.locale || 'en');
-      })
-      .catch(() => {
-        this.loaded = undefined;
-      });
-    return this.loaded;
+    return this.info.load().then(
+      () => undefined,
+      () => undefined,
+    );
   }
 }
 

@@ -103,7 +103,7 @@ RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
-DECLARE v_branch uuid; v_tz text; v_period date;
+DECLARE v_branch uuid; v_tz text; v_period date; v_from timestamptz;
 BEGIN
     PERFORM core.assert_module('payroll');
     PERFORM core.require_tenant();
@@ -111,16 +111,17 @@ BEGIN
                          (SELECT branch_id FROM core.user_branch_assignments WHERE user_id = core.ctx_user_id() LIMIT 1));
     v_tz := coalesce((SELECT timezone FROM core.branches WHERE id = v_branch), 'UTC');
     v_period := date_trunc('month', (now() AT TIME ZONE v_tz)::date)::date;
+    v_from := v_period::timestamp AT TIME ZONE v_tz;     -- sargable month start (db/README.md)
     RETURN jsonb_build_object(
         'name', (SELECT full_name FROM core.users WHERE id = core.ctx_user_id()),
         'month', jsonb_build_object(
             'label', app._month_label(v_period),
             'shifts', (SELECT count(*) FROM core.staff_shifts sh WHERE sh.user_id = core.ctx_user_id()
-                        AND (sh.started_at AT TIME ZONE v_tz)::date >= v_period),
+                        AND sh.started_at >= v_from),
             'days', (SELECT count(DISTINCT (sh.started_at AT TIME ZONE v_tz)::date) FROM core.staff_shifts sh
-                      WHERE sh.user_id = core.ctx_user_id() AND (sh.started_at AT TIME ZONE v_tz)::date >= v_period),
+                      WHERE sh.user_id = core.ctx_user_id() AND sh.started_at >= v_from),
             'hours', round(coalesce((SELECT sum(extract(epoch FROM coalesce(sh.ended_at, now()) - sh.started_at)) FROM core.staff_shifts sh
-                      WHERE sh.user_id = core.ctx_user_id() AND (sh.started_at AT TIME ZONE v_tz)::date >= v_period), 0) / 3600, 2),
+                      WHERE sh.user_id = core.ctx_user_id() AND sh.started_at >= v_from), 0) / 3600, 2),
             'leaveDays', (SELECT coalesce(sum(least(l.end_date, (v_period + interval '1 month')::date - 1) - greatest(l.start_date, v_period) + 1), 0)
                            FROM core.staff_leave l WHERE l.user_id = core.ctx_user_id() AND l.status = 'approved'
                             AND l.start_date < (v_period + interval '1 month')::date AND l.end_date >= v_period)),

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { rateLimit } from 'express-rate-limit';
+import { limiter } from '../../common/rate-limit';
 import QRCode from 'qrcode';
 import {
   aiDescribeSchema,
@@ -32,7 +32,7 @@ import {
 } from '@dinecore/contracts';
 import { requirePermission, tenantContext } from '../../common/middleware/authenticate';
 import { validateBody } from '../../common/middleware/validate';
-import { idParam } from '../../common/http';
+import { bodyVersion, idParam } from '../../common/http';
 import { AppError } from '../../common/errors';
 import { newOpaqueToken } from '../../common/security/tokens';
 import { hashPassword } from '../../common/security/passwords';
@@ -60,6 +60,14 @@ const newQrToken = () => newOpaqueToken().token;
 export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl, exposeDevLinks }: AdminDeps) {
   const r = Router();
   const T = (req: Parameters<typeof tenantContext>[0]) => tenantContext(req);
+  // Emails go out from the platform's own mail server and anyone can register a restaurant:
+  // a per-restaurant cap keeps one from using it to send spam.
+  const mailLimiter = limiter({
+    windowMinutes: 60, limit: exposeDevLinks ? 300 : 30, key: (req) => `mail:${req.auth?.tenantId ?? 'anon'}`,
+    // Counts only requests that send mail: an invite always does; a temporary password only when asked to.
+    skip: (req) => (req.path === '/staff' ? req.body?.access === 'password' && req.body?.sendEmail !== true : req.body?.sendEmail === false),
+    message: 'Too many emails sent. Try again later.',
+  });
 
   // ---------------------------------------------------------------- me & tenant
   r.get('/me', async (req, res) => {
@@ -168,7 +176,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
   const setAccess = (q: Parameters<typeof call>[0], userId: string, pages: string[] | null, shift: StaffShift | null) =>
     call<number>(q, 'app.staff_set_access', [userId, pages, shift?.code ?? null, shift?.starts ?? null, shift?.ends ?? null]);
 
-  r.post('/staff', requirePermission('staff.manage'), validateBody(staffInviteSchema), async (req, res) => {
+  r.post('/staff', requirePermission('staff.manage'), mailLimiter, validateBody(staffInviteSchema), async (req, res) => {
     const b = req.body;
     if (b.access === 'password') {
       const out = await withTempPassword(req, b.sendEmail, 'staff', (hash, expiresAt) =>
@@ -199,7 +207,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     res.status(201).json({ id: result.userId, ...(exposeDevLinks ? { inviteUrl: url } : {}) });
   });
 
-  r.post('/staff/:id/reinvite', requirePermission('staff.manage'), async (req, res) => {
+  r.post('/staff/:id/reinvite', requirePermission('staff.manage'), mailLimiter, async (req, res) => {
     const invite = newOpaqueToken();
     const result = await db.tenant(T(req), (q) =>
       call<{ email: string; fullName: string; tenantName: string; inviterName: string; roleName: string }>(q, 'app.staff_reinvite', [
@@ -214,7 +222,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
   });
 
   // Forgotten password, or an invitation never accepted (this activates them).
-  r.post('/staff/:id/reset-password', requirePermission('staff.manage'), validateBody(userPasswordResetSchema), async (req, res) => {
+  r.post('/staff/:id/reset-password', requirePermission('staff.manage'), mailLimiter, validateBody(userPasswordResetSchema), async (req, res) => {
     const out = await withTempPassword(req, req.body.sendEmail, 'reset', (hash, expiresAt) =>
       db.tenant(T(req), (q) => call<StaffNotice>(q, 'app.staff_reset_password', [idParam(req), hash, expiresAt])),
     );
@@ -234,7 +242,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
   });
 
   r.post('/staff/:id/archive', requirePermission('staff.manage'), async (req, res) => {
-    await db.tenant(T(req), (q) => call(q, 'app.staff_archive', [idParam(req), Number(req.body?.version)]));
+    await db.tenant(T(req), (q) => call(q, 'app.staff_archive', [idParam(req), bodyVersion(req)]));
     res.status(204).end();
   });
 
@@ -266,7 +274,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     res.json({ version: v });
   });
   r.post('/areas/:id/archive', requirePermission('table.manage'), async (req, res) => {
-    await db.tenant(T(req), (q) => call(q, 'app.area_archive', [idParam(req), Number(req.body?.version)]));
+    await db.tenant(T(req), (q) => call(q, 'app.area_archive', [idParam(req), bodyVersion(req)]));
     res.status(204).end();
   });
 
@@ -295,7 +303,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     res.json({ saved });
   });
   r.post('/tables/:id/archive', requirePermission('table.manage'), async (req, res) => {
-    await db.tenant(T(req), (q) => call(q, 'app.table_archive', [idParam(req), Number(req.body?.version)]));
+    await db.tenant(T(req), (q) => call(q, 'app.table_archive', [idParam(req), bodyVersion(req)]));
     res.status(204).end();
   });
   r.post('/tables/:id/qr/regenerate', requirePermission('table.manage'), async (req, res) => {
@@ -342,7 +350,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     res.json({ version: await db.tenant(T(req), (q) => call<number>(q, 'app.station_update', [idParam(req), b.version, b.name, b.color, b.sortOrder])) });
   });
   r.post('/stations/:id/archive', requirePermission('kitchen.manage'), async (req, res) => {
-    await db.tenant(T(req), (q) => call(q, 'app.station_archive', [idParam(req), Number(req.body?.version)]));
+    await db.tenant(T(req), (q) => call(q, 'app.station_archive', [idParam(req), bodyVersion(req)]));
     res.status(204).end();
   });
 
@@ -363,7 +371,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     });
   });
   r.post('/menu/categories/:id/archive', requirePermission('menu.manage'), async (req, res) => {
-    await db.tenant(T(req), (q) => call(q, 'app.category_archive', [idParam(req), Number(req.body?.version)]));
+    await db.tenant(T(req), (q) => call(q, 'app.category_archive', [idParam(req), bodyVersion(req)]));
     res.status(204).end();
   });
   r.post('/menu/items', requirePermission('menu.manage'), validateBody(menuItemSchema), async (req, res) => {
@@ -374,7 +382,7 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
     res.json(await db.tenant(T(req), (q) => call(q, 'app.menu_item_save', [idParam(req), version, JSON.stringify(data)])));
   });
   r.post('/menu/items/:id/archive', requirePermission('menu.manage'), async (req, res) => {
-    await db.tenant(T(req), (q) => call(q, 'app.menu_item_archive', [idParam(req), Number(req.body?.version)]));
+    await db.tenant(T(req), (q) => call(q, 'app.menu_item_archive', [idParam(req), bodyVersion(req)]));
     res.status(204).end();
   });
   r.post('/menu/items/:id/availability', validateBody(availabilitySchema), async (req, res) => {
@@ -391,13 +399,8 @@ export function adminRoutes({ db, mailer, media, ai, publicOrderUrl, staffAppUrl
   });
 
   // ---------------------------------------------------------------- AI menu copy
-  const aiLimiter = rateLimit({
-    windowMs: 60 * 60 * 1000,
-    limit: 60,
-    keyGenerator: (req) => req.auth?.userId ?? 'anon',
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    message: { error: { code: 'rate_limited', message: 'AI limit reached. Try again later.' } },
+  const aiLimiter = limiter({
+    windowMinutes: 60, limit: 60, key: (req) => req.auth?.userId ?? 'anon', message: 'AI limit reached. Try again later.',
   });
   r.post('/menu/ai/describe', requirePermission('ai.use'), aiLimiter, validateBody(aiDescribeSchema), async (req, res) => {
     if (!ai) throw new AppError(503, 'ai_disabled', 'AI features are not configured for this server');

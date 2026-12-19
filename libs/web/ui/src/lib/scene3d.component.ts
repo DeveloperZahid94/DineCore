@@ -29,6 +29,8 @@ export class SceneComponent implements OnDestroy {
   private readonly canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('c');
   private readonly zone = inject(NgZone);
   private dispose?: () => void;
+  /** Set on destroy: three.js may still be downloading, and must not start a scene for a gone page. */
+  private destroyed = false;
 
   constructor() {
     afterNextRender(() => this.zone.runOutsideAngular(() => void this.init()));
@@ -36,6 +38,7 @@ export class SceneComponent implements OnDestroy {
 
   private async init() {
     const THREE = await import('three');
+    if (this.destroyed) return;
     const canvas = this.canvas().nativeElement;
     let renderer: import('three').WebGLRenderer;
     try {
@@ -166,10 +169,27 @@ export class SceneComponent implements OnDestroy {
 
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let visible = true;
-    const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting));
-    io.observe(canvas);
     const clock = new THREE.Clock();
     let frame = 0;
+    // No frames at all while off screen or in a background tab (not just skipped renders).
+    let running = false;
+    const start = () => {
+      if (running || frozen || !visible || document.hidden) return;
+      running = true;
+      frame = requestAnimationFrame(loop);
+    };
+    const stop = () => {
+      running = false;
+      cancelAnimationFrame(frame);
+    };
+    const io = new IntersectionObserver(([e]) => {
+      visible = e.isIntersecting;
+      if (visible) start();
+      else stop();
+    });
+    io.observe(canvas);
+    const onVisibility = () => (document.hidden ? stop() : start());
+    document.addEventListener('visibilitychange', onVisibility);
     // Adaptive quality: ~30 fps cap; if the device is struggling (slow frames),
     // freeze on a still frame instead of draining the battery or janking the UI.
     let last = 0;
@@ -177,7 +197,7 @@ export class SceneComponent implements OnDestroy {
     let frames = 0;
     let frozen = still;
     const loop = (now = 0) => {
-      if (!frozen) frame = requestAnimationFrame(loop);
+      if (!frozen && running) frame = requestAnimationFrame(loop);
       if (now - last < 32 && !frozen) return;
       const dt = now - last;
       last = now;
@@ -198,7 +218,7 @@ export class SceneComponent implements OnDestroy {
     if (frozen) {
       renderer.render(scene, camera);
     } else {
-      frame = requestAnimationFrame(loop);
+      start();
     }
     requestAnimationFrame(() => canvas.classList.add('on'));
 
@@ -212,9 +232,10 @@ export class SceneComponent implements OnDestroy {
 
     this.dispose = () => {
       stopLook();
-      cancelAnimationFrame(frame);
+      stop();
       ro.disconnect();
       io.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pointermove', onMove);
       scene.traverse((o) => {
         const m = o as import('three').Mesh;
@@ -223,10 +244,13 @@ export class SceneComponent implements OnDestroy {
         mat?.dispose?.();
       });
       renderer.dispose();
+      // Give the WebGL context back now: browsers allow only a few, and GC may take a while.
+      renderer.forceContextLoss();
     };
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     this.dispose?.();
   }
 }

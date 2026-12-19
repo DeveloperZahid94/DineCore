@@ -110,8 +110,25 @@ export class AuroraComponent implements OnDestroy {
 
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let visible = true;
-    const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting));
+    // No frames at all while off screen or in a background tab (not just skipped draws).
+    let running = true;
+    const resume = () => {
+      if (running || frozen || !visible || document.hidden) return;
+      running = true;
+      this.frame = requestAnimationFrame(draw);
+    };
+    const pause = () => {
+      running = false;
+      cancelAnimationFrame(this.frame);
+    };
+    const io = new IntersectionObserver(([e]) => {
+      visible = e.isIntersecting;
+      if (visible) resume();
+      else pause();
+    });
     io.observe(canvas);
+    const onVisibility = () => (document.hidden ? pause() : resume());
+    document.addEventListener('visibilitychange', onVisibility);
     const t0 = performance.now() - 20_000;
     let last = 0;
     let slow = 0;
@@ -119,7 +136,7 @@ export class AuroraComponent implements OnDestroy {
     let shownAt = 40;
     const draw = (now: number) => {
       // ~30 fps is plenty for a slow drift; freeze if the device can't keep up.
-      if (!frozen) this.frame = requestAnimationFrame(draw);
+      if (!frozen && running) this.frame = requestAnimationFrame(draw);
       if (now - last < 32 && last) return;
       if (last && now - last > 80) slow++;
       if (slow > 10) frozen = true;
@@ -140,7 +157,7 @@ export class AuroraComponent implements OnDestroy {
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
     });
-    this.cleanup.push(stopLook, () => ro.disconnect(), () => io.disconnect(), () => gl.getExtension('WEBGL_lose_context')?.loseContext());
+    this.cleanup.push(stopLook, () => ro.disconnect(), () => io.disconnect(), () => document.removeEventListener('visibilitychange', onVisibility), () => gl.getExtension('WEBGL_lose_context')?.loseContext());
   }
 
   ngOnDestroy(): void {

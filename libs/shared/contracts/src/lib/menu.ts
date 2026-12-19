@@ -1,7 +1,10 @@
 import { z } from 'zod';
 
 /** Money crosses the wire as a decimal string ("1250.00"), never a float. */
-export const moneySchema = z.string().regex(/^\d{1,10}(\.\d{1,2})?$/);
+export const MONEY_PATTERN = /^\d{1,10}(\.\d{1,2})?$/;
+/** The same, signed (opening balances can be negative). */
+export const SIGNED_MONEY_PATTERN = /^-?\d{1,10}(\.\d{1,2})?$/;
+export const moneySchema = z.string().regex(MONEY_PATTERN);
 
 export const dietaryTagSchema = z.enum([
   'veg',

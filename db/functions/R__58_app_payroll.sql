@@ -59,17 +59,21 @@ DECLARE
     v_base numeric; v_otpay numeric; v_comm numeric; v_rating numeric; v_gross numeric; v_due numeric;
     v_paid_leave int; v_unpaid_leave int; v_leave_pay numeric; v_leave_deduct numeric;
     v_month_days int := (date_trunc('month', p_period) + interval '1 month' - interval '1 day')::date - p_period + 1;
+    v_from timestamptz; v_to timestamptz;
 BEGIN
     SELECT * INTO p FROM core.staff_pay WHERE user_id = p_user_id;
     IF p.user_id IS NULL THEN RETURN NULL; END IF;
     SELECT timezone INTO v_tz FROM core.branches WHERE id = p.branch_id;
+    -- The month in branch-local time, as instants, so the filters can use an index (db/README.md).
+    v_from := p_period::timestamp AT TIME ZONE v_tz;
+    v_to   := v_end::timestamp AT TIME ZONE v_tz;
 
     WITH d AS (
         SELECT (sh.started_at AT TIME ZONE v_tz)::date AS day,
                sum(extract(epoch FROM sh.ended_at - sh.started_at)) / 3600 AS h
           FROM core.staff_shifts sh
          WHERE sh.user_id = p_user_id AND sh.ended_at IS NOT NULL
-           AND (sh.started_at AT TIME ZONE v_tz)::date >= p_period AND (sh.started_at AT TIME ZONE v_tz)::date < v_end
+           AND sh.started_at >= v_from AND sh.started_at < v_to
          GROUP BY 1)
     SELECT count(*), coalesce(sum(h), 0),
            coalesce(sum(CASE WHEN p.overtime_after IS NULL THEN 0 ELSE greatest(h - p.overtime_after, 0) END), 0)
@@ -80,11 +84,11 @@ BEGIN
     SELECT coalesce(sum(b.total), 0) INTO v_sales
       FROM core.bills b JOIN core.table_sessions s ON s.id = b.session_id
      WHERE s.waiter_id = p_user_id AND b.status = 'paid'
-       AND (b.paid_at AT TIME ZONE v_tz)::date >= p_period AND (b.paid_at AT TIME ZONE v_tz)::date < v_end;
+       AND b.paid_at >= v_from AND b.paid_at < v_to;
     SELECT count(*) INTO v_five
       FROM core.reviews r JOIN core.table_sessions s ON s.id = r.session_id
      WHERE s.waiter_id = p_user_id AND r.rating = 5
-       AND (r.created_at AT TIME ZONE v_tz)::date >= p_period AND (r.created_at AT TIME ZONE v_tz)::date < v_end;
+       AND r.created_at >= v_from AND r.created_at < v_to;
     SELECT coalesce(sum(amount) FILTER (WHERE kind = 'bonus'), 0), coalesce(sum(amount) FILTER (WHERE kind = 'deduction'), 0),
            coalesce(sum(amount) FILTER (WHERE kind = 'advance'), 0)
       INTO v_bonus, v_deduct, v_adv

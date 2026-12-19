@@ -8,6 +8,7 @@
 --   * bad limits and stale versions are refused; waiters cannot change the rules;
 --     another restaurant neither sees nor changes them
 --   * logout and a password change end sessions
+--   * disabling or removing a staff member ends their sessions at once
 -- =============================================================================
 \set ON_ERROR_STOP on
 BEGIN;
@@ -16,7 +17,7 @@ DO $$
 DECLARE
     a record; b record; c record; r jsonb; v_ver int; v_ali uuid;
     v_hint text; v_detail text;
-    s1 uuid; s2 uuid; s3 uuid; s4 uuid;
+    s1 uuid; s2 uuid; s3 uuid; s4 uuid; s5 uuid; v_bo uuid;
     h1 bytea := sha256('t026-1'); h2 bytea := sha256('t026-2'); h3 bytea := sha256('t026-3');
     h4 bytea := sha256('t026-4'); h5 bytea := sha256('t026-5'); h6 bytea := sha256('t026-6');
     v_exp timestamptz := now() + interval '7 days';
@@ -128,6 +129,26 @@ BEGIN
 
     -- 9. A session id nobody issued reads as ended.
     IF sys.auth_session_state(gen_random_uuid()) <> 'ended' THEN RAISE EXCEPTION 'FAIL 26: unknown session'; END IF;
+
+    -- 10. Disabling a staff member ends their sign-in now, not when the access token expires.
+    SELECT * INTO c FROM sys.auth_login_complete(v_ali, true, sha256('t026-ali-1'), v_exp, '10.0.0.4', 'Waiter phone');
+    s5 := c.session_id;
+    IF sys.auth_session_state(s5) <> 'active' THEN RAISE EXCEPTION 'FAIL 27: waiter session not active'; END IF;
+    PERFORM set_config('app.tenant_id', a.tenant_id::text, true);
+    PERFORM set_config('app.user_id', a.user_id::text, true);
+    SELECT e INTO r FROM jsonb_array_elements(app.staff_list()) e WHERE (e->>'id')::uuid = v_ali;
+    PERFORM app.staff_update(v_ali, (r->>'version')::int, 'Ali Raza', NULL, 'waiter', ARRAY[a.branch_id], 'disabled');
+    IF sys.auth_session_state(s5) <> 'ended' THEN RAISE EXCEPTION 'FAIL 28: disabled waiter still signed in'; END IF;
+
+    -- 11. Removing a staff member ends their sign-in too.
+    r := app.staff_invite('bo@t026.test', 'Bo Cook', 'waiter', ARRAY[a.branch_id], sha256('t26-bo'), now() + interval '1 day');
+    v_bo := (r->>'userId')::uuid;
+    PERFORM sys.auth_accept_invite(sha256('t26-bo'), '$argon2id$v=19$m=65536,t=3,p=4$y');
+    SELECT * INTO c FROM sys.auth_login_complete(v_bo, true, sha256('t026-bo-1'), v_exp, '10.0.0.5', 'Kitchen tablet');
+    s5 := c.session_id;
+    SELECT e INTO r FROM jsonb_array_elements(app.staff_list()) e WHERE (e->>'id')::uuid = v_bo;
+    PERFORM app.staff_archive(v_bo, (r->>'version')::int);
+    IF sys.auth_session_state(s5) <> 'ended' THEN RAISE EXCEPTION 'FAIL 29: removed staff member still signed in'; END IF;
 
     RAISE NOTICE 'ALL CHECKS PASSED';
 END $$;

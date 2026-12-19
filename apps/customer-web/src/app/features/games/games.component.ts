@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy, Component, ElementRef, afterNextRender, effect, input, output, signal, untracked, viewChild,
 } from '@angular/core';
 import { IconComponent } from '@dinecore/ui';
+import { safeStorage } from '@dinecore/web-core';
 import { MemoryGameComponent } from './memory-game.component';
 import { CatchGameComponent } from './catch-game.component';
 import { TicTacToeComponent } from './tictactoe.component';
@@ -105,7 +106,7 @@ export class GamesComponent {
   readonly showOrders = output<void>();
 
   protected readonly games = GAMES;
-  protected readonly game = signal<Game>((localStorage.getItem(LAST_KEY) as Game) || 'memory');
+  protected readonly game = signal<Game>((safeStorage.get(LAST_KEY) as Game) || 'memory');
   protected readonly current = () => GAMES.find((g) => g.id === this.game()) ?? GAMES[0];
   protected readonly banner = signal<string | null>(null);
   private readonly dlg = viewChild.required<ElementRef<HTMLDialogElement>>('dlg');
@@ -125,6 +126,6 @@ export class GamesComponent {
 
   protected choose(g: Game) {
     this.game.set(g);
-    localStorage.setItem(LAST_KEY, g);
+    safeStorage.set(LAST_KEY, g);
   }
 }

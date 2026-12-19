@@ -9,7 +9,8 @@ const BATCH = 100;
  * Transactional outbox -> Socket.IO. Events are written by the database in the
  * same transaction as the business change, so nothing is announced that was
  * not committed. Delivery is at-least-once (clients re-fetch, so duplicates are harmless).
- * Wakes on NOTIFY, with a polling fallback.
+ * Wakes on NOTIFY. Polls every 2 s only while LISTEN is down; with a healthy
+ * listener a 30 s safety-net poll is enough (and keeps an idle database idle).
  */
 export class OutboxDispatcher {
   private listener?: pg.Client;
@@ -18,6 +19,8 @@ export class OutboxDispatcher {
   private draining = false;
   private again = false;
   private stopped = false;
+  private listening = false;
+  private lastDrain = 0;
 
   constructor(
     private readonly connectionString: string,
@@ -28,7 +31,9 @@ export class OutboxDispatcher {
 
   async start() {
     await this.listen();
-    this.timer = setInterval(() => void this.drain(), 2_000);
+    this.timer = setInterval(() => {
+      if (!this.listening || Date.now() - this.lastDrain >= 30_000) void this.drain();
+    }, 2_000);
     this.purgeTimer = setInterval(
       () => void this.db.system({ requestId: 'outbox-purge' }, (q) => q('SELECT sys.outbox_purge()')).catch(() => undefined),
       60 * 60 * 1000,
@@ -43,12 +48,15 @@ export class OutboxDispatcher {
       this.listener.on('notification', () => void this.drain());
       this.listener.on('error', (err) => {
         this.logger.warn({ err }, 'Outbox listener lost; reconnecting');
+        this.listening = false;
         this.listener = undefined;
         setTimeout(() => void this.listen(), 2_000);
       });
       await this.listener.connect();
       await this.listener.query('LISTEN dinecore_outbox');
+      this.listening = true;
     } catch (err) {
+      this.listening = false;
       this.logger.warn({ err }, 'Outbox listener unavailable; relying on polling');
       setTimeout(() => void this.listen(), 5_000);
     }
@@ -60,6 +68,7 @@ export class OutboxDispatcher {
       return;
     }
     this.draining = true;
+    this.lastDrain = Date.now();
     try {
       for (;;) {
         const count = await this.db.system({ requestId: 'outbox' }, async (q) => {
@@ -83,6 +92,7 @@ export class OutboxDispatcher {
 
   async stop() {
     this.stopped = true;
+    this.listening = false;
     clearInterval(this.timer);
     clearInterval(this.purgeTimer);
     await this.listener?.end().catch(() => undefined);

@@ -59,7 +59,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_class c WHERE c.relnamespace = 'data'::regnamespace AND has_table_privilege('dinecore_sql', c.oid, 'INSERT, TRUNCATE')) THEN
         RAISE EXCEPTION 'FAIL 3c: dinecore_sql can insert or truncate';
     END IF;
-    IF EXISTS (SELECT 1 FROM pg_class c WHERE c.relnamespace = 'data'::regnamespace AND c.relname IN ('audit_logs', 'sql_changes', 'payments', 'platform_admins')
+    IF EXISTS (SELECT 1 FROM pg_class c WHERE c.relnamespace = 'data'::regnamespace AND c.relname IN ('audit_logs', 'sql_changes', 'payments', 'payment_claims', 'bills', 'expenses', 'pay_slips', 'platform_admins')
                 AND (has_any_column_privilege('dinecore_sql', c.oid, 'UPDATE') OR has_table_privilege('dinecore_sql', c.oid, 'DELETE'))) THEN
         RAISE EXCEPTION 'FAIL 3d: protected history is editable';
     END IF;

@@ -102,11 +102,11 @@ export const SHEET_CLOSE_ON_BACKDROP = new InjectionToken<boolean>('SHEET_CLOSE_
       top: 14px;
       right: 14px;
       z-index: 4;
-      width: 40px;
-      height: 40px;
+      width: 44px;
+      height: 44px;
       border-radius: 50%;
       border: 1px solid var(--dc-border-strong);
-      background: rgb(12 11 10 / 0.55); display: grid; place-items: center;
+      background: var(--dc-chrome); display: grid; place-items: center;
       backdrop-filter: var(--dc-blur);
       transition: transform var(--dc-dur-fast) var(--dc-ease-out);
     }

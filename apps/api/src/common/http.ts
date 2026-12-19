@@ -21,3 +21,7 @@ export function idempotencyKey(req: Request): string {
 }
 
 export const requestMeta = (req: Request) => ({ requestId: String(req.id), ip: req.ip });
+
+/** `{ version }` body of an optimistic-lock write such as an archive (400 when missing or not a positive integer). */
+export const versionBodySchema = z.object({ version: z.number().int().positive() });
+export const bodyVersion = (req: Request): number => versionBodySchema.parse(req.body ?? {}).version;

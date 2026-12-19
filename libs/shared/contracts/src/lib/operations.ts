@@ -1,38 +1,17 @@
 import { z } from 'zod';
 import { emailSchema, passwordSchema } from './auth';
-import { allergenSchema } from './menu';
+import { MONEY_PATTERN, SIGNED_MONEY_PATTERN, allergenSchema } from './menu';
 import { restaurantThemeSchema } from './themes';
+import { STAFF_PAGES, type StaffPage } from './staff-pages';
 
 const name = (max = 100) => z.string().trim().min(1).max(max);
-const money = z.string().trim().regex(/^\d{1,10}(\.\d{1,2})?$/, 'Enter an amount like 1250 or 1250.50');
+const money = z.string().trim().regex(MONEY_PATTERN, 'Enter an amount like 1250 or 1250.50');
 const version = z.number().int().positive();
 const percent = z.number().min(0).max(100);
 
 // ---------------------------------------------------------------- staff
 export const ROLE_CODES = ['admin', 'branch_manager', 'kitchen_manager', 'cashier', 'waiter', 'chef', 'auditor'] as const;
 
-/**
- * Menu pages a manager can give someone (V038). "My dashboard" is always there.
- * Pages only narrow the role: the database (core.page_allows) refuses anything the
- * role lacks, and anything a page not chosen would need. Keep in step with it.
- */
-export const STAFF_PAGES = [
-  { code: 'dashboard', label: 'Dashboard', path: '/dashboard' },
-  { code: 'orders', label: 'Orders', path: '/orders' },
-  { code: 'kitchen', label: 'Kitchen', path: '/kitchen' },
-  { code: 'floor', label: 'Floor', path: '/waiter' },
-  { code: 'cashier', label: 'Cashier', path: '/cashier' },
-  { code: 'bills', label: 'Bills', path: '/bills' },
-  { code: 'expenses', label: 'Expenses', path: '/expenses' },
-  { code: 'menu', label: 'Menu', path: '/menu' },
-  { code: 'tables', label: 'Tables & QR', path: '/tables' },
-  { code: 'staff', label: 'Staff', path: '/staff' },
-  { code: 'payroll', label: 'Payroll', path: '/payroll' },
-  { code: 'settings', label: 'Settings', path: '/settings' },
-  { code: 'reports', label: 'Reports', path: '/reports' },
-  { code: 'audit', label: 'Audit log', path: '/audit' },
-] as const;
-export type StaffPage = (typeof STAFF_PAGES)[number]['code'];
 const PAGE_CODES = STAFF_PAGES.map((p) => p.code) as [StaffPage, ...StaffPage[]];
 /** null = everything the role allows (people added before pages existed). */
 export const staffPagesSchema = z.array(z.enum(PAGE_CODES)).max(STAFF_PAGES.length).nullable();
@@ -808,7 +787,7 @@ export const moneyAccountSaveSchema = z.object({
   /** null = every branch uses it (e.g. one bank account). */
   branchId: z.uuid().nullish(),
   number: z.string().trim().max(60).nullish(),
-  openingBalance: z.union([z.string().trim().regex(/^-?\d{1,10}(\.\d{1,2})?$/, 'Enter an amount like 25000 or -1500.50'), z.literal('')]).optional(),
+  openingBalance: z.union([z.string().trim().regex(SIGNED_MONEY_PATTERN, 'Enter an amount like 25000 or -1500.50'), z.literal('')]).optional(),
   openingDate: z.iso.date().optional(),
   version: z.number().int().min(1).optional(),
 });
